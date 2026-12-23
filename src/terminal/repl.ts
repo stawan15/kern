@@ -1,0 +1,143 @@
+import readline from "node:readline";
+import type { Agent } from "../agent/loop.ts";
+import type { SessionStore, SessionWriter } from "../session.ts";
+import { errorMessage } from "../util/format.ts";
+import type { Style } from "./style.ts";
+import { formatError, formatReceipt, formatToolLine, StreamRenderer } from "./transcript.ts";
+
+export const REPL_HELP = `Commands:
+  /help    show this help
+  /clear   clear the conversation and start a new session
+  /exit    quit (also /quit)
+End a line with \\ to continue on the next line.
+`;
+
+export interface ReplRuntime {
+  cwd: string;
+  provider: string;
+  model: string;
+  store: SessionStore;
+  secrets: string[];
+  session?: SessionWriter;
+  noSession: boolean;
+}
+
+export interface ReplOptions {
+  agent: Agent;
+  style: Style;
+  errorStyle?: Style;
+  banner: string;
+  notes?: string[];
+  runtime: ReplRuntime;
+}
+
+export async function runRepl(opts: ReplOptions): Promise<number> {
+  const errorStyle = opts.errorStyle ?? opts.style;
+  const rl = readline.createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    historySize: 200,
+    removeHistoryDuplicates: true,
+  });
+
+  let busy = false;
+  let controller: AbortController | undefined;
+  let closed = false;
+  rl.on("close", () => {
+    closed = true;
+  });
+  rl.on("SIGINT", () => {
+    if (busy) {
+      controller?.abort();
+      process.stdout.write("\n");
+    } else {
+      process.stdout.write("\n");
+      rl.close();
+    }
+  });
+
+  process.stdout.write(opts.banner + "\n");
+  for (const note of opts.notes ?? []) process.stdout.write(opts.style.dim(note) + "\n");
+
+  const prompt = (continuation = false) => {
+    if (closed) return;
+    rl.setPrompt(continuation ? "... " : "> ");
+    rl.prompt();
+  };
+
+  let collecting: string[] = [];
+  prompt();
+  for await (const rawLine of rl) {
+    const line = rawLine;
+    if (line.endsWith("\\") && !line.endsWith("\\\\")) {
+      collecting.push(line.slice(0, -1));
+      prompt(true);
+      continue;
+    }
+    let input = line;
+    if (collecting.length > 0) {
+      input = [...collecting, line].join("\n");
+      collecting = [];
+    }
+    const trimmed = input.trim();
+    if (!trimmed) {
+      prompt();
+      continue;
+    }
+    if (trimmed === "/exit" || trimmed === "/quit") {
+      rl.close();
+      break;
+    }
+    if (trimmed === "/help") {
+      process.stdout.write(REPL_HELP);
+      prompt();
+      continue;
+    }
+    if (trimmed === "/clear") {
+      opts.agent.clear();
+      if (opts.runtime.session && !opts.runtime.noSession) {
+        opts.runtime.session = await opts.runtime.store.create(
+          { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
+          opts.runtime.secrets,
+        );
+        opts.agent.setSession(opts.runtime.session);
+      }
+      process.stdout.write("conversation cleared\n");
+      prompt();
+      continue;
+    }
+    if (trimmed.startsWith("/")) {
+      process.stdout.write(`unknown command: ${trimmed.split(/\s/)[0] ?? trimmed} (try /help)\n`);
+      prompt();
+      continue;
+    }
+
+    busy = true;
+    controller = new AbortController();
+    const renderer = new StreamRenderer(opts.style, (s) => process.stdout.write(s));
+    try {
+      for await (const event of opts.agent.run(input, controller.signal)) {
+        if (event.type === "text") {
+          renderer.push(event.text);
+        } else if (event.type === "tool") {
+          renderer.finish();
+          process.stdout.write(formatToolLine(event.display, opts.style) + "\n");
+        } else if (event.type === "turn_end") {
+          renderer.finish();
+          process.stdout.write(formatReceipt(event, opts.style) + "\n");
+        } else if (event.type === "error") {
+          renderer.finish();
+          process.stderr.write(formatError(event.message, errorStyle) + "\n");
+        }
+      }
+    } catch (error) {
+      renderer.finish();
+      process.stderr.write(formatError(errorMessage(error), errorStyle) + "\n");
+    }
+    busy = false;
+    controller = undefined;
+    prompt();
+  }
+  return 0;
+}

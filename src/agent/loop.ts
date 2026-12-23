@@ -1,0 +1,168 @@
+import { errorMessage } from "../util/format.ts";
+import { describeTool, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
+import type { ToolDisplay } from "../tools/index.ts";
+import { buildSystemPrompt } from "./prompt.ts";
+import type { SessionWriter } from "../session.ts";
+import type { AssistantMessage, Message, Mode, Provider, ToolCall, ToolMessage, Usage } from "../types.ts";
+
+export interface AgentOptions {
+  provider: Provider;
+  model: string;
+  cwd: string;
+  mode: Mode;
+  maxSteps?: number;
+  messages?: Message[];
+  projectInstructions?: string;
+  session?: SessionWriter;
+}
+
+export type AgentEvent =
+  | { type: "text"; text: string }
+  | { type: "tool"; display: ToolDisplay }
+  | {
+      type: "turn_end";
+      durationMs: number;
+      tools: number;
+      usage: Usage;
+      steps: number;
+      text: string;
+    }
+  | { type: "error"; message: string };
+
+function mergeUsage(target: Usage, next: Usage): void {
+  if (next.inputTokens !== undefined) target.inputTokens = (target.inputTokens ?? 0) + next.inputTokens;
+  if (next.outputTokens !== undefined) target.outputTokens = (target.outputTokens ?? 0) + next.outputTokens;
+  if (next.cacheReadTokens !== undefined) target.cacheReadTokens = (target.cacheReadTokens ?? 0) + next.cacheReadTokens;
+}
+
+function parseToolArguments(raw: string): Record<string, unknown> {
+  if (!raw.trim()) return {};
+  const parsed: unknown = JSON.parse(raw);
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new Error("tool arguments must be a JSON object");
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export class Agent {
+  readonly messages: Message[];
+  private session?: SessionWriter;
+  private readonly systemPrompt: string;
+  private readonly maxSteps: number;
+
+  constructor(private readonly opts: AgentOptions) {
+    this.messages = [...(opts.messages ?? [])];
+    this.session = opts.session;
+    this.maxSteps = opts.maxSteps ?? 40;
+    this.systemPrompt = buildSystemPrompt({
+      cwd: opts.cwd,
+      mode: opts.mode,
+      ...(opts.projectInstructions ? { projectInstructions: opts.projectInstructions } : {}),
+    });
+  }
+
+  setSession(session?: SessionWriter): void {
+    this.session = session;
+  }
+
+  clear(): void {
+    this.messages.length = 0;
+  }
+
+  private async persist(message: Message): Promise<void> {
+    if (this.session) await this.session.append(message);
+  }
+
+  async *run(userText: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, void> {
+    const started = Date.now();
+    const usage: Usage = {};
+    let toolCount = 0;
+    let steps = 0;
+
+    const user: Message = { role: "user", content: userText };
+    this.messages.push(user);
+    await this.persist(user);
+
+    while (steps < this.maxSteps) {
+      steps++;
+      let stepText = "";
+      const calls: ToolCall[] = [];
+
+      try {
+        const events = this.opts.provider.stream({
+          model: this.opts.model,
+          system: this.systemPrompt,
+          messages: this.messages,
+          tools: TOOL_SCHEMAS,
+          ...(signal ? { signal } : {}),
+        });
+        for await (const event of events) {
+          if (event.type === "text") {
+            stepText += event.text;
+            yield { type: "text", text: event.text };
+          } else if (event.type === "tool_call") {
+            calls.push(event.call);
+          } else if (event.type === "usage") {
+            mergeUsage(usage, event.usage);
+          }
+        }
+      } catch (error) {
+        const message = signal?.aborted ? "interrupted" : errorMessage(error);
+        yield { type: "error", message };
+        return;
+      }
+
+      if (stepText.length > 0 || calls.length > 0) {
+        const assistant: AssistantMessage = {
+          role: "assistant",
+          content: stepText,
+          ...(calls.length > 0 ? { toolCalls: calls } : {}),
+        };
+        this.messages.push(assistant);
+        await this.persist(assistant);
+      }
+
+      if (calls.length === 0) {
+        yield {
+          type: "turn_end",
+          durationMs: Date.now() - started,
+          tools: toolCount,
+          usage,
+          steps,
+          text: stepText,
+        };
+        return;
+      }
+
+      for (const call of calls) {
+        const toolStarted = Date.now();
+        let args: Record<string, unknown> = {};
+        let result;
+        try {
+          args = parseToolArguments(call.arguments);
+          result = await executeTool(call.name, args, {
+            cwd: this.opts.cwd,
+            mode: this.opts.mode,
+            ...(signal ? { signal } : {}),
+          });
+        } catch (error) {
+          result = { content: errorMessage(error), isError: true };
+        }
+        const durationMs = Date.now() - toolStarted;
+        toolCount++;
+        const toolMessage: ToolMessage = {
+          role: "tool",
+          toolCallId: call.id,
+          toolName: call.name,
+          content: result.content,
+          ...(result.isError ? { isError: true } : {}),
+        };
+        this.messages.push(toolMessage);
+        await this.persist(toolMessage);
+        yield { type: "tool", display: describeTool(call.name, args, result, durationMs) };
+      }
+    }
+
+    yield { type: "error", message: `stopped after ${this.maxSteps} steps without a final answer` };
+  }
+}

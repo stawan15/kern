@@ -1,0 +1,206 @@
+import crypto from "node:crypto";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import type { Message } from "./types.ts";
+
+export interface SessionMeta {
+  id: string;
+  cwd: string;
+  provider: string;
+  model: string;
+  created: string;
+}
+
+type SessionLine =
+  | ({ type: "meta" } & SessionMeta)
+  | { type: "message"; message: Message };
+
+export interface LoadedSession {
+  meta: SessionMeta;
+  messages: Message[];
+}
+
+export function configDir(env: Record<string, string | undefined> = process.env): string {
+  return env.KERN_CONFIG_DIR || path.join(os.homedir(), ".config", "kern");
+}
+
+export function redactString(text: string, secrets: string[]): string {
+  let out = text;
+  for (const secret of secrets) {
+    if (secret.length >= 8) out = out.split(secret).join("[REDACTED]");
+  }
+  return out;
+}
+
+export function redactValue<T>(value: T, secrets: string[]): T {
+  if (typeof value === "string") return redactString(value, secrets) as T;
+  if (Array.isArray(value)) return value.map((item) => redactValue(item, secrets)) as T;
+  if (value !== null && typeof value === "object") {
+    const out: Record<string, unknown> = {};
+    for (const [key, child] of Object.entries(value as Record<string, unknown>)) {
+      out[key] = redactValue(child, secrets);
+    }
+    return out as T;
+  }
+  return value;
+}
+
+function makeId(): string {
+  const stamp = new Date().toISOString().replace(/[-:.TZ]/g, "").slice(0, 14);
+  return `${stamp}-${crypto.randomBytes(3).toString("hex")}`;
+}
+
+function validId(id: string): boolean {
+  return /^[A-Za-z0-9_-]+$/.test(id);
+}
+
+export class SessionWriter {
+  private constructor(
+    readonly id: string,
+    readonly file: string,
+    private readonly secrets: string[],
+  ) {}
+
+  static async create(
+    root: string,
+    meta: Omit<SessionMeta, "id" | "created">,
+    secrets: string[] = [],
+  ): Promise<SessionWriter> {
+    const dir = path.join(root, "sessions");
+    await fs.mkdir(dir, { recursive: true, mode: 0o700 });
+    for (let attempt = 0; attempt < 5; attempt++) {
+      const id = makeId();
+      const file = path.join(dir, `${id}.jsonl`);
+      const fullMeta: SessionMeta = { ...meta, id, created: new Date().toISOString() };
+      try {
+        await fs.writeFile(file, JSON.stringify({ type: "meta", ...redactValue(fullMeta, secrets) }) + "\n", {
+          encoding: "utf8",
+          mode: 0o600,
+          flag: "wx",
+        });
+        await fs.chmod(file, 0o600).catch(() => {});
+        return new SessionWriter(id, file, secrets);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      }
+    }
+    throw new Error("could not allocate a session file");
+  }
+
+  static attach(root: string, id: string, secrets: string[] = []): SessionWriter {
+    if (!validId(id)) throw new Error(`invalid session id: ${id}`);
+    return new SessionWriter(id, path.join(root, "sessions", `${id}.jsonl`), secrets);
+  }
+
+  async append(message: Message): Promise<void> {
+    const safe = redactValue(message, this.secrets);
+    const line = JSON.stringify({ type: "message", message: safe } satisfies SessionLine) + "\n";
+    await fs.appendFile(this.file, line, { encoding: "utf8", mode: 0o600 });
+    await fs.chmod(this.file, 0o600).catch(() => {});
+  }
+}
+
+export class SessionStore {
+  readonly root: string;
+  readonly dir: string;
+
+  constructor(root: string) {
+    this.root = root;
+    this.dir = path.join(root, "sessions");
+  }
+
+  async create(meta: Omit<SessionMeta, "id" | "created">, secrets: string[] = []): Promise<SessionWriter> {
+    return SessionWriter.create(this.root, meta, secrets);
+  }
+
+  attach(id: string, secrets: string[] = []): SessionWriter {
+    return SessionWriter.attach(this.root, id, secrets);
+  }
+
+  async load(id: string, secrets: string[] = []): Promise<LoadedSession | undefined> {
+    if (!validId(id)) throw new Error(`invalid session id: ${id}`);
+    const file = path.join(this.dir, `${id}.jsonl`);
+    let text: string;
+    try {
+      text = await fs.readFile(file, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    return parseSession(id, text, secrets);
+  }
+
+  async latest(cwd: string, secrets: string[] = []): Promise<LoadedSession | undefined> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    const entries: { id: string; mtime: number }[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".jsonl")) continue;
+      const id = name.slice(0, -".jsonl".length);
+      if (!validId(id)) continue;
+      try {
+        const stat = await fs.stat(path.join(this.dir, name));
+        entries.push({ id, mtime: stat.mtimeMs });
+      } catch {
+        // disappeared or unreadable
+      }
+    }
+    entries.sort((a, b) => b.mtime - a.mtime);
+    for (const entry of entries) {
+      const loaded = await this.load(entry.id, secrets).catch(() => undefined);
+      if (loaded && loaded.meta.cwd === cwd) return loaded;
+    }
+    return undefined;
+  }
+}
+
+function parseSession(id: string, text: string, secrets: string[]): LoadedSession | undefined {
+  let meta: SessionMeta | undefined;
+  const messages: Message[] = [];
+  for (const line of text.split("\n")) {
+    if (!line.trim()) continue;
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(line);
+    } catch {
+      continue; // tolerate a torn final line
+    }
+    if (parsed === null || typeof parsed !== "object") continue;
+    const record = parsed as Record<string, unknown>;
+    if (record.type === "meta" && !meta) {
+      const restored = redactValue(record, secrets) as Record<string, unknown>;
+      meta = {
+        id,
+        cwd: typeof restored.cwd === "string" ? restored.cwd : "",
+        provider: typeof restored.provider === "string" ? restored.provider : "",
+        model: typeof restored.model === "string" ? restored.model : "",
+        created: typeof restored.created === "string" ? restored.created : "",
+      };
+    } else if (record.type === "message" && record.message && typeof record.message === "object") {
+      messages.push(redactValue(record.message as Message, secrets));
+    }
+  }
+  return meta ? { meta, messages } : undefined;
+}
+
+export function secretsFromEnv(env: Record<string, string | undefined> = process.env): string[] {
+  const secrets: string[] = [];
+  for (const [key, value] of Object.entries(env)) {
+    if (typeof value !== "string" || value.length < 8) continue;
+    if (
+      key === "KERN_API_KEY" ||
+      /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI)_API_KEY$/.test(key) ||
+      (key.startsWith("KERN_") && key.includes("KEY")) ||
+      /_API_KEY$/.test(key)
+    ) {
+      secrets.push(value);
+    }
+  }
+  return secrets;
+}

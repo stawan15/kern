@@ -1,0 +1,161 @@
+import type { Mode } from "./types.ts";
+
+export interface CliOptions {
+  help: boolean;
+  version: boolean;
+  provider?: string;
+  model?: string;
+  baseUrl?: string;
+  mode: Mode;
+  print?: string;
+  continueSession: boolean;
+  session?: string;
+  noSession: boolean;
+  maxSteps?: number;
+}
+
+export class ArgsError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "ArgsError";
+  }
+}
+
+function takeValue(argv: string[], index: number, flag: string, inline?: string): { value: string; next: number } {
+  if (inline !== undefined) return { value: inline, next: index };
+  const value = argv[index + 1];
+  if (value === undefined) throw new ArgsError(`${flag} needs a value`);
+  return { value, next: index + 1 };
+}
+
+export function parseArgs(argv: string[]): CliOptions {
+  const opts: CliOptions = {
+    help: false,
+    version: false,
+    mode: "auto",
+    continueSession: false,
+    noSession: false,
+  };
+
+  for (let i = 0; i < argv.length; i++) {
+    const raw = argv[i] ?? "";
+    if (!raw.startsWith("-")) throw new ArgsError(`unexpected argument: ${raw}`);
+    let flag = raw;
+    let inline: string | undefined;
+    const eq = raw.indexOf("=");
+    if (eq >= 0) {
+      flag = raw.slice(0, eq);
+      inline = raw.slice(eq + 1);
+    }
+
+    switch (flag) {
+      case "-h":
+      case "--help":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.help = true;
+        break;
+      case "-v":
+      case "--version":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.version = true;
+        break;
+      case "--provider": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        opts.provider = value;
+        i = next;
+        break;
+      }
+      case "--model": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        opts.model = value;
+        i = next;
+        break;
+      }
+      case "--base-url": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        opts.baseUrl = value;
+        i = next;
+        break;
+      }
+      case "--mode": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        if (value !== "auto" && value !== "plan") throw new ArgsError(`--mode must be auto or plan (got "${value}")`);
+        opts.mode = value;
+        i = next;
+        break;
+      }
+      case "-p":
+      case "--print": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        if (value.trim() === "") throw new ArgsError(`${flag} needs a non-empty prompt`);
+        opts.print = value;
+        i = next;
+        break;
+      }
+      case "-c":
+      case "--continue":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.continueSession = true;
+        break;
+      case "--session": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        if (value.trim() === "") throw new ArgsError(`${flag} needs a session id`);
+        opts.session = value;
+        i = next;
+        break;
+      }
+      case "--no-session":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.noSession = true;
+        break;
+      case "--max-steps": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        const parsed = Number(value);
+        if (!Number.isInteger(parsed) || parsed < 1 || parsed > 500) {
+          throw new ArgsError("--max-steps must be an integer between 1 and 500");
+        }
+        opts.maxSteps = parsed;
+        i = next;
+        break;
+      }
+      default:
+        throw new ArgsError(`unknown option: ${flag}`);
+    }
+  }
+
+  if (opts.continueSession && opts.session) throw new ArgsError("--continue and --session cannot be combined");
+  if (opts.noSession && (opts.continueSession || opts.session)) {
+    throw new ArgsError("--no-session cannot be combined with --continue or --session");
+  }
+  return opts;
+}
+
+export const HELP = `kern - a small, clean coding harness
+
+Usage:
+  kern [options]
+  kern -p "prompt" [options]
+
+Options:
+  --provider <name>    provider preset: openai, anthropic, openrouter, groq,
+                       deepseek, xai, mistral, gemini, ollama, lmstudio, custom
+  --model <id>         model id (default: provider default; env KERN_MODEL)
+  --base-url <url>     override provider API base URL (env KERN_BASE_URL)
+  --mode <mode>        auto (default: tools run) or plan (read-only)
+  -p, --print <text>   run one prompt without the interactive REPL
+  -c, --continue       resume the latest session for this workspace
+  --session <id>       resume a specific session id
+  --no-session         do not save this conversation
+  --max-steps <n>      maximum model steps per turn (default 40)
+  -h, --help           show this help
+  -v, --version        show version
+
+Provider API keys come from environment variables:
+  OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY,
+  DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY
+  KERN_API_KEY for custom OpenAI-compatible endpoints
+  ollama and lmstudio are keyless local presets.
+
+REPL commands: /help, /clear, /exit
+End a line with \\ to continue on the next line.
+`;
