@@ -1,0 +1,174 @@
+# Kern
+
+A small, clean coding harness for the terminal.
+
+Kern takes a plain problem statement, streams an answer, and uses four tools to
+read, write, edit and run code in the current project. It runs on Bun with
+TypeScript (strict ESM), has zero runtime dependencies, and uses a plain
+line-based scrollback interface. No alternate screen, no decorative glyphs, no
+telemetry, no update checks.
+
+## Requirements
+
+- [Bun](https://bun.sh) 1.3+ (developed on Bun 1.4)
+
+## Quick start
+
+```sh
+bun install
+bun run src/cli.ts
+```
+
+Set a provider API key (or use the keyless `ollama` / `lmstudio` presets):
+
+```sh
+OPENAI_API_KEY=sk-... bun run src/cli.ts
+ANTHROPIC_API_KEY=sk-ant-... bun run src/cli.ts --provider anthropic --model claude-sonnet-4-5
+bun run src/cli.ts --provider ollama --model qwen3-coder
+```
+
+One-shot, pipe-friendly mode (final answer on stdout, tool activity on stderr):
+
+```sh
+bun run src/cli.ts -p "summarize this repo"
+```
+
+Build a standalone binary:
+
+```sh
+bun run build
+./dist/kern --help
+```
+
+## Providers
+
+Presets are selected with `--provider` or `KERN_PROVIDER`. When omitted, Kern
+picks the first configured provider key in this order:
+`openai`, `anthropic`, `openrouter`, `groq`, `deepseek`, `xai`, `mistral`,
+`gemini`. If `KERN_BASE_URL` is set without a provider, `custom` is used.
+
+| provider | protocol | default base URL | API key env |
+| --- | --- | --- | --- |
+| `openai` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
+| `anthropic` | Anthropic Messages | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| `openrouter` | OpenAI-compatible | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
+| `groq` | OpenAI-compatible | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
+| `deepseek` | OpenAI-compatible | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
+| `xai` | OpenAI-compatible | `https://api.x.ai/v1` | `XAI_API_KEY` |
+| `mistral` | OpenAI-compatible | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
+| `gemini` | OpenAI-compatible | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` |
+| `ollama` | OpenAI-compatible | `http://localhost:11434/v1` | keyless |
+| `lmstudio` | OpenAI-compatible | `http://localhost:1234/v1` | keyless |
+| `custom` | OpenAI-compatible | `--base-url` required | `KERN_API_KEY` (optional) |
+
+Overrides:
+- `--provider <name>` / `KERN_PROVIDER`
+- `--model <id>` / `KERN_MODEL`
+- `--base-url <url>` / `KERN_BASE_URL`
+- `--max-steps <n>` / `KERN_MAX_STEPS` (default 40 per turn)
+
+API keys are read from the environment only. They are never written to disk
+or logged, and are redacted from session files.
+
+## CLI
+
+```
+kern [options]
+kern -p "prompt" [options]
+```
+
+| option | meaning |
+| --- | --- |
+| `--provider <name>` | provider preset |
+| `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
+| `--base-url <url>` | override provider API base URL |
+| `--mode <mode>` | `auto` (default) or `plan` (read-only) |
+| `-p, --print <text>` | run one prompt without the interactive REPL |
+| `-c, --continue` | resume the latest session for this workspace |
+| `--session <id>` | resume a specific session id |
+| `--no-session` | do not save this conversation |
+| `--max-steps <n>` | maximum model steps per turn |
+| `-h, --help` | show help |
+| `-v, --version` | show version |
+
+Interactive commands:
+
+- `/help` — list commands
+- `/clear` — clear the conversation and start a new session
+- `/exit`, `/quit` — leave Kern
+
+End a line with `\` to continue on the next line. Press Ctrl-C during a turn to
+interrupt it; press Ctrl-C at an empty prompt to exit.
+
+The interactive interface is plain scrollback (`> ` prompt, `ok` / `failed`
+marks, tool activity lines and a one-line turn receipt). It reflows naturally
+when the terminal is resized or tiled. `NO_COLOR` and `TERM=dumb` disable ANSI
+styling.
+
+## Modes and tools
+
+Only two modes exist:
+
+- **auto** (default): tools run without permission prompts inside the workspace.
+- **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
+  message and the model is told to produce a plan instead. `read` still works.
+
+Tools:
+
+- `read` — read a UTF-8 file inside the workspace, numbered lines with optional
+  `offset` and `limit`; output is capped.
+- `write` — create or replace a file inside the workspace; creates parent
+  directories.
+- `edit` — exact string replacement; fails when the old text is missing or
+  ambiguous unless `replace_all` is true.
+- `bash` — run a shell command in the workspace root with a timeout (default
+  30s, max 300s) and capped output.
+
+File tools reject paths that escape the workspace, including through symlinks.
+`bash` starts in the workspace root but is a normal shell command, not a
+sandbox: it can still access anything your user account can access. Use `plan`
+mode or review commands when you need a read-only guarantee.
+
+## Sessions
+
+Sessions are stored as JSONL in `~/.config/kern/sessions/<id>.jsonl`, or
+`$KERN_CONFIG_DIR/sessions` when `KERN_CONFIG_DIR` is set. Directories are
+created `0700` and files `0600`. Each session stores a metadata line and the
+canonical conversation messages (including tool calls and tool results).
+
+- Default: a new session is created for each run.
+- `--continue`: resume the latest session for the current workspace.
+- `--session <id>`: resume a specific session.
+- `--no-session`: keep the conversation in memory only.
+
+API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables
+are replaced with `[REDACTED]` before messages are written.
+
+## Privacy and safety
+
+- No telemetry, no update checks, no background network calls. The only
+  outbound HTTP requests are chat completion requests to the provider you
+  configure.
+- File tools stay inside the workspace (including symlink resolution checks).
+- Plan mode is read-only at the tool execution layer, not just in the prompt.
+- Tool output, file reads and shell output are capped.
+- The project `AGENTS.md` in the current workspace is loaded into the system
+  prompt (up to 12,000 characters).
+
+## Development
+
+```sh
+bun run typecheck
+bun test
+bun run build
+```
+
+Tests are deterministic and offline: providers are exercised against local mock
+HTTP/SSE servers, and file/session tests use temporary directories.
+
+Repository workflow: **plan -> process -> MR -> review -> approve -> merge**.
+See `AGENTS.md` and `docs/plan.md`, and the role files in `.opencode/agents/`.
+
+## License
+
+MIT
