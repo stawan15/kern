@@ -10,9 +10,12 @@ export interface ProviderPreset {
   protocol: Protocol;
   baseUrl: string;
   apiKeyEnv?: string;
+  apiKeyEnvFallbacks?: string[];
   defaultModel: string;
   keyless?: boolean;
   requiresBaseUrl?: boolean;
+  /** Header that receives the stable conversation id (ChatRequest.sessionId). */
+  sessionHeader?: string;
 }
 
 export const PRESETS: Record<string, ProviderPreset> = {
@@ -29,6 +32,15 @@ export const PRESETS: Record<string, ProviderPreset> = {
     baseUrl: "https://api.anthropic.com",
     apiKeyEnv: "ANTHROPIC_API_KEY",
     defaultModel: "claude-sonnet-4-5",
+  },
+  "opencode-go": {
+    id: "opencode-go",
+    protocol: "openai",
+    baseUrl: "https://opencode.ai/inference/go/openai/v1",
+    apiKeyEnv: "OPENCODE_API_KEY",
+    apiKeyEnvFallbacks: ["OPENCODE_GO_API_KEY"],
+    defaultModel: "deepseek-v4.1-flash",
+    sessionHeader: "x-opencode-session",
   },
   openrouter: {
     id: "openrouter",
@@ -97,7 +109,17 @@ export const PRESETS: Record<string, ProviderPreset> = {
   },
 };
 
-const AUTO_ORDER = ["openai", "anthropic", "openrouter", "groq", "deepseek", "xai", "mistral", "gemini"];
+const AUTO_ORDER = [
+  "openai",
+  "anthropic",
+  "openrouter",
+  "groq",
+  "deepseek",
+  "xai",
+  "mistral",
+  "gemini",
+  "opencode-go",
+];
 
 export interface ResolveOptions {
   provider?: string;
@@ -112,6 +134,16 @@ export interface ResolvedProvider {
   baseUrl: string;
   apiKey: string;
   model: string;
+  sessionHeader?: string;
+}
+
+function configuredKey(preset: ProviderPreset, env: Record<string, string | undefined>): string {
+  const names = preset.apiKeyEnv ? [preset.apiKeyEnv, ...(preset.apiKeyEnvFallbacks ?? [])] : [];
+  for (const name of names) {
+    const value = env[name];
+    if (typeof value === "string" && value.length > 0) return value;
+  }
+  return "";
 }
 
 export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
@@ -123,7 +155,7 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
     } else {
       const detected = AUTO_ORDER.find((id) => {
         const preset = PRESETS[id];
-        return Boolean(preset?.apiKeyEnv && env[preset.apiKeyEnv]);
+        return preset ? configuredKey(preset, env).length > 0 : false;
       });
       if (detected) name = detected;
     }
@@ -142,22 +174,35 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
   const baseUrl = (opts.baseUrl ?? env.KERN_BASE_URL ?? preset.baseUrl).trim().replace(/\/+$/, "");
   if (!baseUrl) throw new ConfigError(`provider "${name}" needs --base-url or KERN_BASE_URL`);
 
-  const apiKey = (preset.apiKeyEnv ? env[preset.apiKeyEnv] : "") ?? "";
+  const apiKey = configuredKey(preset, env);
   if (!preset.keyless && !apiKey) {
-    throw new ConfigError(`missing ${preset.apiKeyEnv ?? "API key"} for provider "${name}"`);
+    const keyName = preset.apiKeyEnv ?? "API key";
+    const alternatives = preset.apiKeyEnvFallbacks ? ` (or ${preset.apiKeyEnvFallbacks.join(" / ")})` : "";
+    throw new ConfigError(`missing ${keyName}${alternatives} for provider "${name}"`);
   }
 
   const model = (opts.model ?? env.KERN_MODEL ?? preset.defaultModel).trim();
   if (!model) throw new ConfigError(`no model selected for provider "${name}"; pass --model`);
 
-  return { name, protocol: preset.protocol, baseUrl, apiKey, model };
+  return {
+    name,
+    protocol: preset.protocol,
+    baseUrl,
+    apiKey,
+    model,
+    ...(preset.sessionHeader ? { sessionHeader: preset.sessionHeader } : {}),
+  };
 }
 
 export function createProvider(resolved: ResolvedProvider): Provider {
   if (resolved.protocol === "anthropic") {
     return new AnthropicProvider({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey });
   }
-  return new OpenAIProvider({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey });
+  return new OpenAIProvider({
+    baseUrl: resolved.baseUrl,
+    apiKey: resolved.apiKey,
+    ...(resolved.sessionHeader ? { sessionHeader: resolved.sessionHeader } : {}),
+  });
 }
 
 export function modelLabel(resolved: ResolvedProvider): string {

@@ -137,8 +137,9 @@ Usage:
   kern -p "prompt" [options]
 
 Options:
-  --provider <name>    provider preset: openai, anthropic, openrouter, groq,
-                       deepseek, xai, mistral, gemini, ollama, lmstudio, custom
+  --provider <name>    provider preset: openai, anthropic, opencode-go,
+                       openrouter, groq, deepseek, xai, mistral, gemini,
+                       ollama, lmstudio, custom
   --model <id>         model id (default: provider default; env KERN_MODEL)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)

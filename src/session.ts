@@ -189,6 +189,14 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
   return meta ? { meta, messages } : undefined;
 }
 
+export function providerSessionId(sessionId: string): string {
+  return `ses_${sessionId.replace(/[^A-Za-z0-9]/g, "")}`;
+}
+
+export function ephemeralProviderSessionId(): string {
+  return `ses_${crypto.randomBytes(12).toString("hex")}`;
+}
+
 export function secretsFromEnv(env: Record<string, string | undefined> = process.env): string[] {
   const secrets: string[] = [];
   for (const [key, value] of Object.entries(env)) {

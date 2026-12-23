@@ -1,12 +1,15 @@
 import type { ChatRequest, Message, Provider, StreamEvent, ToolCall, Usage } from "../types.ts";
 import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
+import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
   apiKey: string;
   headers?: Record<string, string>;
+  /** Optional header that receives ChatRequest.sessionId (for example x-opencode-session). */
+  sessionHeader?: string;
 }
 
 function parseArguments(raw: string): Record<string, unknown> {
@@ -60,20 +63,24 @@ export class OpenAIProvider implements Provider {
   private readonly baseUrl: string;
   private readonly apiKey: string;
   private readonly extraHeaders: Record<string, string>;
+  private readonly sessionHeader?: string;
 
   constructor(opts: OpenAIProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
     this.extraHeaders = opts.headers ?? {};
+    if (opts.sessionHeader) this.sessionHeader = opts.sessionHeader;
   }
 
   async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
     const url = `${this.baseUrl}/chat/completions`;
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
+      "User-Agent": `kern/${VERSION}`,
       ...this.extraHeaders,
     };
     if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+    if (this.sessionHeader && req.sessionId) headers[this.sessionHeader] = req.sessionId;
 
     const body = {
       model: req.model,

@@ -55,6 +55,8 @@ export interface ChatRequest {
   system: string;
   messages: Message[];
   tools: ToolSchema[];
+  /** Stable conversation id used by providers that route/cache by session. */
+  sessionId?: string;
   signal?: AbortSignal;
 }
 

@@ -5,7 +5,7 @@ import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
 import { createProvider, modelLabel } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
-import { secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
+import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl } from "./terminal/repl.ts";
 import { colorEnabled, createStyle } from "./terminal/style.ts";
@@ -75,6 +75,7 @@ export async function main(argv: string[]): Promise<number> {
       mode: cfg.mode,
       maxSteps: cfg.maxSteps,
       projectInstructions,
+      sessionId: session ? providerSessionId(session.id) : ephemeralProviderSessionId(),
       ...(messages ? { messages } : {}),
       ...(session ? { session } : {}),
     });
