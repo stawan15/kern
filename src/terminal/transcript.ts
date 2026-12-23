@@ -143,7 +143,7 @@ export function formatToolLine(tool: ToolDisplay, style: Style): string {
   const name = sanitizeTerminalText(tool.name).padEnd(5, " ");
   const target = sanitizeTerminalText(tool.target);
   const detail = tool.detail ? sanitizeTerminalText(tool.detail) : undefined;
-  let line = `  ${name}  ${target}`;
+  let line = `  ${style.cyan(name)}  ${target}`;
   if (detail) line += `  ${detail}`;
   if (!tool.ok) {
     line += `  ${style.red("failed")}`;
@@ -182,7 +182,26 @@ export interface BannerInfo {
 
 export function formatBanner(info: BannerInfo, style: Style): string {
   const clean = (value: string) => sanitizeTerminalText(value);
-  return `${style.bold("kern")} ${clean(info.version)}  ${clean(info.model)}  mode=${clean(info.mode)}  ${style.dim(clean(info.cwd))}`;
+  const mark = `${style.bold(style.cyan(">"))}${style.bold(style.green("_"))}`;
+  return [
+    `  ${mark}  ${style.bold("kern")} ${style.dim(clean(info.version))}`,
+    `      ${style.dim("model")}  ${clean(info.model)}`,
+    `      ${style.dim("mode")}   ${clean(info.mode)}`,
+    `      ${style.dim("cwd")}    ${style.dim(clean(info.cwd))}`,
+  ].join("\n");
+}
+
+export function formatReplHelp(style: Style): string {
+  const row = (command: string, label: string) => `  ${style.cyan(command.padEnd(8, " "))} ${label}`;
+  return (
+    [
+      style.bold("Commands:"),
+      row("/help", "show this help"),
+      row("/clear", "clear the conversation and start a new session"),
+      row("/exit", "quit (also /quit)"),
+      style.dim("End a line with \\ to continue on the next line."),
+    ].join("\n") + "\n"
+  );
 }
 
 export function formatError(message: string, style: Style): string {
