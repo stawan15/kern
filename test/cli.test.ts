@@ -2,12 +2,15 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { VERSION } from "../src/version.ts";
 
 const CLI = path.resolve(import.meta.dir, "../src/cli.ts");
 
 interface MockRequest {
   path: string;
   auth: string;
+  session: string;
+  userAgent: string;
   body: Record<string, unknown>;
 }
 
@@ -31,7 +34,13 @@ beforeAll(async () => {
     async fetch(request) {
       const body = (await request.json()) as Record<string, unknown>;
       const url = new URL(request.url);
-      requests.push({ path: url.pathname, auth: request.headers.get("authorization") ?? "", body });
+      requests.push({
+        path: url.pathname,
+        auth: request.headers.get("authorization") ?? "",
+        session: request.headers.get("x-opencode-session") ?? "",
+        userAgent: request.headers.get("user-agent") ?? "",
+        body,
+      });
       const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
       const isAnthropic = url.pathname.endsWith("/messages");
 
@@ -133,6 +142,7 @@ describe("CLI", () => {
     expect(help.code).toBe(0);
     expect(help.stdout).toContain("Usage:");
     expect(help.stdout).toContain("--mode <mode>");
+    expect(help.stdout).toContain("opencode-go");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);
@@ -211,6 +221,39 @@ describe("CLI", () => {
     expect(result.stdout).toBe("OK from anthropic\n");
     expect(requests[0]?.path).toBe("/v1/messages");
     expect(requests[0]?.body.model).toBe("claude-mock");
+  });
+
+  test("opencode-go preset sends key, user-agent and stable session header", async () => {
+    requests = [];
+    mode = "text";
+    const workspace = path.join(tmpRoot, "ws-opencode-go");
+    await fs.mkdir(workspace, { recursive: true });
+    const configDir = path.join(tmpRoot, "config-opencode-go");
+    const env = { OPENCODE_API_KEY: "oc_sk_test_key", KERN_CONFIG_DIR: configDir };
+    const args = [
+      "--provider",
+      "opencode-go",
+      "--base-url",
+      baseUrl,
+      "--model",
+      "deepseek-v4.1-flash",
+    ];
+
+    const first = await runCli(["-p", "hello", ...args], { cwd: workspace, env });
+    expect(first.code).toBe(0);
+    expect(first.stdout).toBe("OK from mock\n");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.path).toBe("/v1/chat/completions");
+    expect(requests[0]?.auth).toBe("Bearer oc_sk_test_key");
+    expect(requests[0]?.userAgent).toBe(`kern/${VERSION}`);
+    const firstSession = requests[0]?.session ?? "";
+    expect(firstSession).toMatch(/^ses_[A-Za-z0-9]+$/);
+
+    requests = [];
+    const second = await runCli(["-p", "again", "--continue", ...args], { cwd: workspace, env });
+    expect(second.code).toBe(0);
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.session).toBe(firstSession);
   });
 
   test("sessions are saved with 0600 perms, redact keys, and resume with --session and --continue", async () => {

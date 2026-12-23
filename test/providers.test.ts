@@ -3,6 +3,7 @@ import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthro
 import { ConfigError, ProviderError, resolveProvider } from "../src/providers/index.ts";
 import { mapOpenAIMessages, OpenAIProvider } from "../src/providers/openai.ts";
 import type { ChatRequest, Message, StreamEvent, ToolSchema } from "../src/types.ts";
+import { VERSION } from "../src/version.ts";
 
 const tools: ToolSchema[] = [
   {
@@ -79,6 +80,32 @@ describe("OpenAI-compatible provider", () => {
       outputTokens: 4,
       cacheReadTokens: 3,
     });
+  });
+
+  test("sends kern User-Agent and configured session header", async () => {
+    let seenUserAgent = "";
+    let seenSession = "";
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        seenUserAgent = request.headers.get("user-agent") ?? "";
+        seenSession = request.headers.get("x-opencode-session") ?? "";
+        return sseBody(["[DONE]"]);
+      },
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      apiKey: "oc_sk_test",
+      sessionHeader: "x-opencode-session",
+    });
+    const request: ChatRequest = {
+      ...req([{ role: "user", content: "hi" }]),
+      sessionId: "ses_abc123",
+    };
+    expect(await collect(provider.stream(request))).toEqual([]);
+    expect(seenUserAgent).toBe(`kern/${VERSION}`);
+    expect(seenSession).toBe("ses_abc123");
   });
 
   test("throws a readable ProviderError on HTTP errors", async () => {
@@ -269,5 +296,26 @@ describe("resolveProvider", () => {
     expect(() => resolveProvider({ provider: "openai", env: {} })).toThrow("OPENAI_API_KEY");
     expect(() => resolveProvider({ provider: "nope", env: { OPENAI_API_KEY: "k" } })).toThrow("unknown provider");
     expect(() => resolveProvider({ provider: "custom", env: {} })).toThrow("--base-url");
+  });
+
+  test("resolves opencode-go preset, key fallback, auto-detect and session header", () => {
+    const go = resolveProvider({ provider: "opencode-go", env: { OPENCODE_API_KEY: "oc_sk_main" } });
+    expect(go).toMatchObject({
+      name: "opencode-go",
+      protocol: "openai",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      apiKey: "oc_sk_main",
+      model: "deepseek-v4.1-flash",
+      sessionHeader: "x-opencode-session",
+    });
+    expect(resolveProvider({ provider: "opencode-go", env: { OPENCODE_GO_API_KEY: "oc_sk_alt" } }).apiKey).toBe(
+      "oc_sk_alt",
+    );
+    expect(
+      resolveProvider({ provider: "opencode-go", env: { OPENCODE_API_KEY: "oc_sk_main", OPENCODE_GO_API_KEY: "oc_sk_alt" } })
+        .apiKey,
+    ).toBe("oc_sk_main");
+    expect(resolveProvider({ env: { OPENCODE_API_KEY: "oc_sk_main" } }).name).toBe("opencode-go");
+    expect(() => resolveProvider({ provider: "opencode-go", env: {} })).toThrow("OPENCODE_API_KEY");
   });
 });
