@@ -2,7 +2,15 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { redactString, redactValue, secretsFromEnv, SessionStore, SessionWriter } from "../src/session.ts";
+import {
+  ephemeralProviderSessionId,
+  providerSessionId,
+  redactString,
+  redactValue,
+  secretsFromEnv,
+  SessionStore,
+  SessionWriter,
+} from "../src/session.ts";
 
 let root: string;
 beforeEach(async () => {
@@ -89,8 +97,23 @@ describe("session store", () => {
       OTHER_TOKEN: "not-collected-1234",
       OPENROUTER_API_KEY: "short",
       EMPTY_API_KEY: "",
+      OPENCODE_API_KEY: "oc_sk_12345678",
+      OPENCODE_GO_API_KEY: "oc_sk_go_12345678",
     });
-    expect(secrets).toEqual(["sk-12345678", "abcdefgh", "kern-12345678", "foo-12345678", "short"]);
+    expect(secrets).toEqual([
+      "sk-12345678",
+      "abcdefgh",
+      "kern-12345678",
+      "foo-12345678",
+      "short",
+      "oc_sk_12345678",
+      "oc_sk_go_12345678",
+    ]);
+  });
+
+  test("providerSessionId helpers build stable ses_ ids", () => {
+    expect(providerSessionId("20261224-123456-abc")).toBe("ses_20261224123456abc");
+    expect(ephemeralProviderSessionId()).toMatch(/^ses_[0-9a-f]{24}$/);
   });
 
   test("latest picks the most recent session for the same cwd", async () => {

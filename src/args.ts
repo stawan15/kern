@@ -137,8 +137,9 @@ Usage:
   kern -p "prompt" [options]
 
 Options:
-  --provider <name>    provider preset: openai, anthropic, openrouter, groq,
-                       deepseek, xai, mistral, gemini, ollama, lmstudio, custom
+  --provider <name>    provider preset: openai, anthropic, opencode-go,
+                       openrouter, groq, deepseek, xai, mistral, gemini,
+                       ollama, lmstudio, custom
   --model <id>         model id (default: provider default; env KERN_MODEL)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)
@@ -154,6 +155,7 @@ Provider API keys come from environment variables:
   OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY,
   DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY
   KERN_API_KEY for custom OpenAI-compatible endpoints
+  OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) for opencode-go
   ollama and lmstudio are keyless local presets.
 
 REPL commands: /help, /clear, /exit

@@ -1,6 +1,7 @@
 import type { ChatRequest, Message, Provider, StreamEvent, ToolCall, Usage } from "../types.ts";
 import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
+import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
 
 export interface AnthropicProviderOptions {
@@ -105,6 +106,7 @@ export class AnthropicProvider implements Provider {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "User-Agent": `kern/${VERSION}`,
           "x-api-key": this.apiKey,
           "anthropic-version": "2023-06-01",
         },

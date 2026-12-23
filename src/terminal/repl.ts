@@ -1,6 +1,6 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
-import type { SessionStore, SessionWriter } from "../session.ts";
+import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatReceipt, formatToolLine, StreamRenderer } from "./transcript.ts";
@@ -97,11 +97,15 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     if (trimmed === "/clear") {
       opts.agent.clear();
       if (opts.runtime.session && !opts.runtime.noSession) {
-        opts.runtime.session = await opts.runtime.store.create(
+        const next = await opts.runtime.store.create(
           { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
           opts.runtime.secrets,
         );
-        opts.agent.setSession(opts.runtime.session);
+        opts.runtime.session = next;
+        opts.agent.setSession(next);
+        opts.agent.setSessionId(providerSessionId(next.id));
+      } else {
+        opts.agent.setSessionId(ephemeralProviderSessionId());
       }
       process.stdout.write("conversation cleared\n");
       prompt();

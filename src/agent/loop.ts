@@ -14,6 +14,7 @@ export interface AgentOptions {
   messages?: Message[];
   projectInstructions?: string;
   session?: SessionWriter;
+  sessionId?: string;
 }
 
 export type AgentEvent =
@@ -47,12 +48,14 @@ function parseToolArguments(raw: string): Record<string, unknown> {
 export class Agent {
   readonly messages: Message[];
   private session?: SessionWriter;
+  private sessionId?: string;
   private readonly systemPrompt: string;
   private readonly maxSteps: number;
 
   constructor(private readonly opts: AgentOptions) {
     this.messages = [...(opts.messages ?? [])];
     this.session = opts.session;
+    this.sessionId = opts.sessionId;
     this.maxSteps = opts.maxSteps ?? 40;
     this.systemPrompt = buildSystemPrompt({
       cwd: opts.cwd,
@@ -63,6 +66,10 @@ export class Agent {
 
   setSession(session?: SessionWriter): void {
     this.session = session;
+  }
+
+  setSessionId(sessionId?: string): void {
+    this.sessionId = sessionId;
   }
 
   clear(): void {
@@ -117,6 +124,7 @@ export class Agent {
           system: this.systemPrompt,
           messages: this.messages,
           tools: TOOL_SCHEMAS,
+          ...(this.sessionId ? { sessionId: this.sessionId } : {}),
           ...(signal ? { signal } : {}),
         });
         for await (const event of events) {
