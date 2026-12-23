@@ -24,6 +24,7 @@ Set a provider API key (or use the keyless `ollama` / `lmstudio` presets):
 ```sh
 OPENAI_API_KEY=sk-... bun run src/cli.ts
 ANTHROPIC_API_KEY=sk-ant-... bun run src/cli.ts --provider anthropic --model claude-sonnet-4-5
+OPENCODE_API_KEY=oc_sk_... bun run src/cli.ts --provider opencode-go --model deepseek-v4.1-flash
 bun run src/cli.ts --provider ollama --model qwen3-coder
 ```
 
@@ -45,12 +46,14 @@ bun run build
 Presets are selected with `--provider` or `KERN_PROVIDER`. When omitted, Kern
 picks the first configured provider key in this order:
 `openai`, `anthropic`, `openrouter`, `groq`, `deepseek`, `xai`, `mistral`,
-`gemini`. If `KERN_BASE_URL` is set without a provider, `custom` is used.
+`gemini`, `opencode-go`. If `KERN_BASE_URL` is set without a provider, `custom`
+is used.
 
 | provider | protocol | default base URL | API key env |
 | --- | --- | --- | --- |
 | `openai` | OpenAI-compatible | `https://api.openai.com/v1` | `OPENAI_API_KEY` |
 | `anthropic` | Anthropic Messages | `https://api.anthropic.com` | `ANTHROPIC_API_KEY` |
+| `opencode-go` | OpenAI-compatible | `https://opencode.ai/inference/go/openai/v1` | `OPENCODE_API_KEY` (or `OPENCODE_GO_API_KEY`) |
 | `openrouter` | OpenAI-compatible | `https://openrouter.ai/api/v1` | `OPENROUTER_API_KEY` |
 | `groq` | OpenAI-compatible | `https://api.groq.com/openai/v1` | `GROQ_API_KEY` |
 | `deepseek` | OpenAI-compatible | `https://api.deepseek.com` | `DEEPSEEK_API_KEY` |
@@ -69,6 +72,13 @@ Overrides:
 
 API keys are read from the environment only. They are never written to disk
 or logged, and are redacted from session files.
+
+`opencode-go` uses an OpenCode Go subscription and a Console personal/service
+API key from a workspace with Go enabled. Kern sends `User-Agent: kern/<version>`
+and a stable `x-opencode-session` header (derived from the Kern session id, or
+random per run with `--no-session`) as required by OpenCode Go. The default
+model is `deepseek-v4.1-flash`; override it with `--model` (for example
+`kimi-k3`, `qwen3.8-max`).
 
 ## CLI
 

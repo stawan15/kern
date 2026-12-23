@@ -79,6 +79,10 @@ with every message also appended to an optional JSONL session.
 Preset profiles (all overridable via `--provider`, `--model`, `--base-url`):
 - **openai** — `OPENAI_API_KEY`, `https://api.openai.com/v1` (OpenAI-compatible)
 - **anthropic** — `ANTHROPIC_API_KEY`, native Messages API
+- **opencode-go** — `OPENCODE_API_KEY` (or `OPENCODE_GO_API_KEY`),
+  `https://opencode.ai/inference/go/openai/v1` (OpenAI-compatible; sends
+  `x-opencode-session` and a `kern/<version>` User-Agent; default model
+  `deepseek-v4.1-flash`)
 - **openrouter** — `OPENROUTER_API_KEY`
 - **groq** — `GROQ_API_KEY`
 - **deepseek** — `DEEPSEEK_API_KEY`
