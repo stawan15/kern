@@ -20,13 +20,17 @@ describe("session store", () => {
     const writer = await store.create(meta);
     expect(writer.id).toMatch(/^[A-Za-z0-9_-]+$/);
     const stat = await fs.stat(writer.file);
-    expect(stat.mode & 0o777).toBe(0o600);
-    const dirStat = await fs.stat(path.join(root, "sessions"));
-    expect(dirStat.mode & 0o777).toBe(0o700);
+    if (process.platform !== "win32") {
+      expect(stat.mode & 0o777).toBe(0o600);
+      const dirStat = await fs.stat(path.join(root, "sessions"));
+      expect(dirStat.mode & 0o777).toBe(0o700);
+    }
 
     await writer.append({ role: "user", content: "hello" });
     await writer.append({ role: "assistant", content: "hi" });
-    expect((await fs.stat(writer.file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await fs.stat(writer.file)).mode & 0o777).toBe(0o600);
+    }
 
     const loaded = await store.load(writer.id);
     expect(loaded?.meta).toMatchObject({ id: writer.id, ...meta });

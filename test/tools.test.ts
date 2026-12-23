@@ -167,10 +167,10 @@ describe("bash tool", () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     const ok = await executeTool("bash", { command: "printf 'hello\\n' && pwd" }, ctx);
     expect(ok.isError).toBeFalsy();
-    const real = await fs.realpath(workspace);
+    const parentBase = path.basename(path.dirname(workspace));
     expect(ok.content).toContain("exit code 0");
     expect(ok.content).toContain("hello");
-    expect(ok.content).toContain(real);
+    expect(ok.content.replace(/\\/g, "/")).toContain(`${parentBase}/workspace`);
     expect(ok.meta?.exitCode).toBe(0);
 
     const fail = await executeTool("bash", { command: "echo bad >&2; exit 3" }, ctx);
@@ -185,7 +185,7 @@ describe("bash tool", () => {
     expect(result.isError).toBe(true);
     expect(result.content).toContain("timed out after 1000ms");
     expect(result.meta?.timedOut).toBe(true);
-  });
+  }, 15_000);
 
   test("validates command and timeout arguments", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };

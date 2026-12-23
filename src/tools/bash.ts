@@ -39,6 +39,8 @@ export const bashTool: Tool = {
         shell: true,
         env: { ...process.env, KERN_WORKSPACE: ctx.cwd },
         stdio: ["ignore", "pipe", "pipe"],
+        detached: process.platform !== "win32",
+        windowsHide: true,
       });
 
       let output = "";
@@ -76,6 +78,32 @@ export const bashTool: Tool = {
       };
 
       const kill = () => {
+        if (child.pid && process.platform !== "win32") {
+          try {
+            process.kill(-child.pid, "SIGKILL");
+            return;
+          } catch {
+            // fall through to direct kill
+          }
+        }
+        if (child.pid && process.platform === "win32") {
+          try {
+            const killer = spawn("taskkill", ["/pid", String(child.pid), "/t", "/f"], {
+              stdio: "ignore",
+              windowsHide: true,
+            });
+            killer.on("error", () => {
+              try {
+                child.kill("SIGKILL");
+              } catch {
+                // already gone
+              }
+            });
+            return;
+          } catch {
+            // fall through to direct kill
+          }
+        }
         try {
           child.kill("SIGKILL");
         } catch {

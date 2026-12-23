@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import path from "node:path";
 import { parseArgs, ArgsError } from "../src/args.ts";
 import { buildRuntimeConfig } from "../src/config.ts";
 
@@ -32,7 +33,7 @@ test("buildRuntimeConfig resolves provider, cwd and env", () => {
     model: "m1",
     apiKey: "sk-test",
   });
-  expect(cfg.cwd).toBe("/tmp/workspace");
+  expect(cfg.cwd).toBe(path.resolve("/tmp/workspace"));
   expect(cfg.configDir).toBe("/tmp/kern-cfg");
 });
 

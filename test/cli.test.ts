@@ -218,7 +218,9 @@ describe("CLI", () => {
     const raw = await fs.readFile(file, "utf8");
     expect(raw).not.toContain(secret);
     expect(raw).toContain("[REDACTED]");
-    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    if (process.platform !== "win32") {
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    }
     const id = files[0]!.replace(/\.jsonl$/, "");
 
     const byId = await runCli(
