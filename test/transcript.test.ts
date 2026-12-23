@@ -79,6 +79,14 @@ describe("markdown line renderer", () => {
     expect(out).toContain("\x1b[");
     expect(out?.replace(/\x1b\[[0-9;]*m/g, "")).toBe("Use code and bold docs (https://x.test)");
   });
+
+  test("passes non-ASCII content such as Thai and emoji through untouched", () => {
+    const state = createLineState();
+    const text = "สวัสดีครับ วันนี้ช่วยตรวจโค้ดหน่อย 😀";
+    expect(formatMarkdownLine(text, plain, state)).toBe(text);
+    const colored = formatMarkdownLine(text, color, createLineState());
+    expect(colored?.replace(/\x1b\[[0-9;]*m/g, "")).toBe(text);
+  });
 });
 
 describe("StreamRenderer", () => {

@@ -91,6 +91,18 @@ describe("OpenAI-compatible provider", () => {
     await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(ProviderError);
   });
 
+  test("throws on stream error payloads", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => sseBody([JSON.stringify({ error: { message: "quota exceeded" } })]),
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "k" });
+    await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(
+      "quota exceeded",
+    );
+  });
+
   test("maps assistant tool calls and tool results", () => {
     const mapped = mapOpenAIMessages("sys", [
       { role: "user", content: "u" },
