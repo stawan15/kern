@@ -1,0 +1,272 @@
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+
+const CLI = path.resolve(import.meta.dir, "../src/cli.ts");
+
+interface MockRequest {
+  path: string;
+  auth: string;
+  body: Record<string, unknown>;
+}
+
+let server: ReturnType<typeof Bun.serve>;
+let requests: MockRequest[] = [];
+let mode: "text" | "tool" = "text";
+let baseUrl = "";
+let tmpRoot = "";
+
+function sse(events: Array<string | Record<string, unknown>>): Response {
+  const payload = events
+    .map((event) => `data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`)
+    .join("");
+  return new Response(payload, { headers: { "content-type": "text/event-stream" } });
+}
+
+beforeAll(async () => {
+  tmpRoot = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-"));
+  server = Bun.serve({
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as Record<string, unknown>;
+      const url = new URL(request.url);
+      requests.push({ path: url.pathname, auth: request.headers.get("authorization") ?? "", body });
+      const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
+      const isAnthropic = url.pathname.endsWith("/messages");
+
+      if (mode === "tool" && messages.at(-1)?.role === "user") {
+        if (isAnthropic) {
+          return sse([
+            { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "toolu_1", name: "write" } },
+            {
+              type: "content_block_delta",
+              index: 0,
+              delta: { type: "input_json_delta", partial_json: JSON.stringify({ path: "note.txt", content: "from model\n" }) },
+            },
+            { type: "message_delta", usage: { output_tokens: 7 } },
+          ]);
+        }
+        return sse([
+          { choices: [{ delta: { content: "Working on it..." } }] },
+          { choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "write", arguments: JSON.stringify({ path: "note.txt", content: "from model\n" }) } }] } }] },
+          "[DONE]",
+        ]);
+      }
+
+      if (isAnthropic) {
+        return sse([
+          { type: "message_start", message: { usage: { input_tokens: 9 } } },
+          { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK from anthropic" } },
+          { type: "message_delta", usage: { output_tokens: 3 } },
+        ]);
+      }
+      return sse([
+        { choices: [{ delta: { content: "OK from " } }] },
+        { choices: [{ delta: { content: `mock${mode === "tool" ? " after tool" : ""}` } }] },
+        { usage: { prompt_tokens: 11, completion_tokens: 4 } },
+        "[DONE]",
+      ]);
+    },
+  });
+  baseUrl = `http://127.0.0.1:${server.port}/v1`;
+});
+
+afterAll(async () => {
+  server.stop(true);
+  await fs.rm(tmpRoot, { recursive: true, force: true });
+});
+
+interface RunResult {
+  code: number;
+  stdout: string;
+  stderr: string;
+}
+
+async function runCli(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string } = {}): Promise<RunResult> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries({
+    PATH: process.env.PATH,
+    HOME: process.env.HOME,
+    KERN_CONFIG_DIR: path.join(tmpRoot, "config"),
+    ...opts.env,
+  })) {
+    if (value !== undefined) env[key] = value;
+  }
+  const proc = Bun.spawn(["bun", CLI, ...args], {
+    cwd: opts.cwd ?? tmpRoot,
+    env,
+    stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
+    stdout: "pipe",
+    stderr: "pipe",
+  });
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ]);
+  return { code, stdout, stderr };
+}
+
+function baseArgs(): string[] {
+  return ["--provider", "custom", "--base-url", baseUrl, "--model", "mock-model", "--no-session"];
+}
+
+describe("CLI", () => {
+  test("prints help and version", async () => {
+    const help = await runCli(["--help"]);
+    expect(help.code).toBe(0);
+    expect(help.stdout).toContain("Usage:");
+    expect(help.stdout).toContain("--mode <mode>");
+    expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
+
+    const version = await runCli(["--version"]);
+    expect(version.code).toBe(0);
+    expect(version.stdout).toBe("kern 0.1.0\n");
+  });
+
+  test("reports argument errors with exit code 2", async () => {
+    const result = await runCli(["--bogus"]);
+    expect(result.code).toBe(2);
+    expect(result.stderr).toContain("unknown option: --bogus");
+  });
+
+  test("reports missing provider configuration with exit code 1", async () => {
+    const result = await runCli(["-p", "hi"], { env: { KERN_CONFIG_DIR: path.join(tmpRoot, "config") } });
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("no provider configured");
+  });
+
+  test("headless -p streams the answer to stdout and keeps tool activity on stderr", async () => {
+    requests = [];
+    mode = "text";
+    const result = await runCli(["-p", "hello", ...baseArgs()], {
+      env: { KERN_API_KEY: "kern-secret-key" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("OK from mock\n");
+    expect(result.stderr).toBe("");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.auth).toBe("Bearer kern-secret-key");
+    expect(requests[0]?.path).toBe("/v1/chat/completions");
+  });
+
+  test("headless -p runs tools and reports them on stderr", async () => {
+    requests = [];
+    mode = "tool";
+    const workspace = path.join(tmpRoot, "ws-tool");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(["-p", "write a note", ...baseArgs()], {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("OK from mock after tool\n");
+    expect(result.stdout).not.toContain("Working on it");
+    expect(result.stderr).toContain("write");
+    expect(result.stderr).toContain("note.txt");
+    expect(await fs.readFile(path.join(workspace, "note.txt"), "utf8")).toBe("from model\n");
+    expect(requests).toHaveLength(2);
+  });
+
+  test("plan mode blocks mutating tools in headless mode", async () => {
+    requests = [];
+    mode = "tool";
+    const workspace = path.join(tmpRoot, "ws-plan");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(["-p", "write a note", "--mode", "plan", ...baseArgs()], {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain("failed");
+    await expect(fs.stat(path.join(workspace, "note.txt"))).rejects.toThrow();
+    const toolMessage = ((requests[1]?.body.messages ?? []) as Array<Record<string, unknown>>).at(-1);
+    expect(String(toolMessage?.content)).toContain("Plan mode is read-only");
+  });
+
+  test("anthropic provider streams via native messages API", async () => {
+    requests = [];
+    mode = "text";
+    const result = await runCli(
+      ["-p", "hi", "--provider", "anthropic", "--base-url", baseUrl, "--model", "claude-mock", "--no-session"],
+      { env: { ANTHROPIC_API_KEY: "anthropic-secret-key" } },
+    );
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("OK from anthropic\n");
+    expect(requests[0]?.path).toBe("/v1/messages");
+    expect(requests[0]?.body.model).toBe("claude-mock");
+  });
+
+  test("sessions are saved with 0600 perms, redact keys, and resume with --session and --continue", async () => {
+    requests = [];
+    mode = "text";
+    const workspace = path.join(tmpRoot, "ws-session");
+    await fs.mkdir(workspace, { recursive: true });
+    const configDir = path.join(tmpRoot, "config-session");
+    const secret = "super-secret-api-key-123";
+    const first = await runCli(
+      ["-p", `remember ${secret}`, "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      { cwd: workspace, env: { KERN_API_KEY: secret, KERN_CONFIG_DIR: configDir } },
+    );
+    expect(first.code).toBe(0);
+
+    const sessionsDir = path.join(configDir, "sessions");
+    const files = (await fs.readdir(sessionsDir)).filter((name) => name.endsWith(".jsonl"));
+    expect(files).toHaveLength(1);
+    const file = path.join(sessionsDir, files[0]!);
+    const raw = await fs.readFile(file, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw).toContain("[REDACTED]");
+    expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    const id = files[0]!.replace(/\.jsonl$/, "");
+
+    const byId = await runCli(
+      ["-p", "second", "--session", id, "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      { cwd: workspace, env: { KERN_API_KEY: secret, KERN_CONFIG_DIR: configDir } },
+    );
+    expect(byId.code).toBe(0);
+    const secondMessages = (requests.at(-1)?.body.messages ?? []) as Array<Record<string, unknown>>;
+    expect(secondMessages.some((m) => m.role === "user" && String(m.content).includes("remember"))).toBe(true);
+
+    const continued = await runCli(
+      ["-p", "third", "--continue", "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      { cwd: workspace, env: { KERN_API_KEY: secret, KERN_CONFIG_DIR: configDir } },
+    );
+    expect(continued.code).toBe(0);
+    expect((await fs.readFile(file, "utf8")).match(/"role":"user"/g)?.length).toBe(3);
+  });
+
+  test("--continue fails clearly when there is no session", async () => {
+    const workspace = path.join(tmpRoot, "ws-none");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(
+      ["--continue", "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      {
+        cwd: workspace,
+        env: { KERN_API_KEY: "key-12345678", KERN_CONFIG_DIR: path.join(tmpRoot, "empty-config") },
+      },
+    );
+    expect(result.code).toBe(1);
+    expect(result.stderr).toContain("no previous session");
+  });
+
+  test("interactive REPL handles /help, a prompt, /clear and /exit", async () => {
+    requests = [];
+    mode = "text";
+    const workspace = path.join(tmpRoot, "ws-repl");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(baseArgs(), {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1", KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl") },
+      stdin: "/help\nhello\n/clear\n/exit\n",
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("kern 0.1.0  custom/mock-model  mode=auto");
+    expect(result.stdout).toContain("Commands:");
+    expect(result.stdout).toContain("OK from mock");
+    expect(result.stdout).toContain("conversation cleared");
+    expect(result.stdout).toContain("ok  ");
+    expect(requests).toHaveLength(1);
+  });
+});
