@@ -130,11 +130,21 @@ export function parseArgs(argv: string[]): CliOptions {
   return opts;
 }
 
-export const HELP = `kern - a small, clean coding harness
+export const HELP = `  >_  kern - a small, clean coding harness
 
 Usage:
   kern [options]
   kern -p "prompt" [options]
+
+Modes:
+  auto    tools run directly inside the workspace (default)
+  plan    read-only; only the read tool is available
+
+Examples:
+  kern
+  kern --mode plan
+  kern -p "summarize this repo"
+  kern --provider opencode-go --model deepseek-v4.1-flash
 
 Options:
   --provider <name>    provider preset: openai, anthropic, opencode-go,

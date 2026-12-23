@@ -70,6 +70,10 @@ src/util/
   sse.ts                   SSE line parser
   paths.ts                 workspace boundary checks
   format.ts                UTF-8-safe truncation, terminal sanitizing, formatting
+assets/
+  logo.svg / logo.png      horizontal brand lockup
+  logo-mark.svg / .png     square terminal mark
+  logo.txt                 plain-text ASCII mark
 ```
 Data flow:
 `CLI -> config -> Provider stream -> Agent loop -> tool registry -> events -> transcript renderer -> terminal`
@@ -119,7 +123,9 @@ read implicitly; secrets are never stored in config or sessions.
 
 ## CLI / TUI
 - Interactive scrollback REPL on a TTY:
-  - startup: `kern 0.1.0 · provider/model · mode · cwd` (one quiet line)
+  - startup: compact multi-line header with `>_` mark, version, model, mode
+    and cwd, plus a dim `/help` hint (`assets/logo.svg` / `logo-mark.svg` are
+    the matching brand assets)
   - prompt: `> ` with readline editing/history; `\` continuation for a second
     line; `/exit`, `/quit`, `/clear`, `/help` local commands
   - assistant text streamed through a line renderer: sentence-case bold

@@ -3,14 +3,13 @@ import type { Agent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
-import { formatError, formatReceipt, formatToolLine, StreamRenderer } from "./transcript.ts";
-
-export const REPL_HELP = `Commands:
-  /help    show this help
-  /clear   clear the conversation and start a new session
-  /exit    quit (also /quit)
-End a line with \\ to continue on the next line.
-`;
+import {
+  formatError,
+  formatReceipt,
+  formatReplHelp,
+  formatToolLine,
+  StreamRenderer,
+} from "./transcript.ts";
 
 export interface ReplRuntime {
   cwd: string;
@@ -59,6 +58,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
 
   process.stdout.write(opts.banner + "\n");
   for (const note of opts.notes ?? []) process.stdout.write(opts.style.dim(note) + "\n");
+  process.stdout.write(opts.style.dim("  Type /help for commands, /exit to quit.") + "\n");
 
   const prompt = (continuation = false) => {
     if (closed) return;
@@ -90,7 +90,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       break;
     }
     if (trimmed === "/help") {
-      process.stdout.write(REPL_HELP);
+      process.stdout.write(formatReplHelp(opts.style));
       prompt();
       continue;
     }
@@ -107,13 +107,13 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       } else {
         opts.agent.setSessionId(ephemeralProviderSessionId());
       }
-      process.stdout.write("conversation cleared\n");
+      process.stdout.write(opts.style.dim("conversation cleared") + "\n");
       prompt();
       continue;
     }
     if (trimmed.startsWith("/")) {
       const command = sanitizeTerminalText(trimmed.split(/\s/)[0] ?? trimmed);
-      process.stdout.write(`unknown command: ${command} (try /help)\n`);
+      process.stdout.write(`${opts.style.yellow("unknown command:")} ${command} (try /help)\n`);
       prompt();
       continue;
     }
