@@ -69,7 +69,7 @@ src/terminal/
 src/util/
   sse.ts                   SSE line parser
   paths.ts                 workspace boundary checks
-  format.ts                truncation/line counting helpers
+  format.ts                UTF-8-safe truncation, terminal sanitizing, formatting
 ```
 Data flow:
 `CLI -> config -> Provider stream -> Agent loop -> tool registry -> events -> transcript renderer -> terminal`

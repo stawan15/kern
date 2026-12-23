@@ -28,7 +28,7 @@ export function configDir(env: Record<string, string | undefined> = process.env)
 export function redactString(text: string, secrets: string[]): string {
   let out = text;
   for (const secret of secrets) {
-    if (secret.length >= 8) out = out.split(secret).join("[REDACTED]");
+    if (secret.length > 0) out = out.split(secret).join("[REDACTED]");
   }
   return out;
 }
@@ -192,7 +192,7 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
 export function secretsFromEnv(env: Record<string, string | undefined> = process.env): string[] {
   const secrets: string[] = [];
   for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== "string" || value.length < 8) continue;
+    if (typeof value !== "string" || value.length === 0) continue;
     if (
       key === "KERN_API_KEY" ||
       /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI)_API_KEY$/.test(key) ||

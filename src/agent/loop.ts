@@ -73,7 +73,26 @@ export class Agent {
     if (this.session) await this.session.append(message);
   }
 
+  private async persistSkipped(calls: ToolCall[]): Promise<void> {
+    for (const call of calls) {
+      const toolMessage: ToolMessage = {
+        role: "tool",
+        toolCallId: call.id,
+        toolName: call.name,
+        content: "Interrupted before execution.",
+        isError: true,
+      };
+      this.messages.push(toolMessage);
+      await this.persist(toolMessage);
+    }
+  }
+
   async *run(userText: string, signal?: AbortSignal): AsyncGenerator<AgentEvent, void> {
+    if (signal?.aborted) {
+      yield { type: "error", message: "interrupted" };
+      return;
+    }
+
     const started = Date.now();
     const usage: Usage = {};
     let toolCount = 0;
@@ -84,6 +103,10 @@ export class Agent {
     await this.persist(user);
 
     while (steps < this.maxSteps) {
+      if (signal?.aborted) {
+        yield { type: "error", message: "interrupted" };
+        return;
+      }
       steps++;
       let stepText = "";
       const calls: ToolCall[] = [];
@@ -112,6 +135,16 @@ export class Agent {
         return;
       }
 
+      if (signal?.aborted) {
+        yield { type: "error", message: "interrupted" };
+        return;
+      }
+
+      if (stepText.trim().length === 0 && calls.length === 0) {
+        yield { type: "error", message: "provider returned no content" };
+        return;
+      }
+
       if (stepText.length > 0 || calls.length > 0) {
         const assistant: AssistantMessage = {
           role: "assistant",
@@ -134,7 +167,14 @@ export class Agent {
         return;
       }
 
-      for (const call of calls) {
+      for (let index = 0; index < calls.length; index++) {
+        const call = calls[index];
+        if (!call) continue;
+        if (signal?.aborted) {
+          await this.persistSkipped(calls.slice(index));
+          yield { type: "error", message: "interrupted" };
+          return;
+        }
         const toolStarted = Date.now();
         let args: Record<string, unknown> = {};
         let result;
@@ -160,6 +200,12 @@ export class Agent {
         this.messages.push(toolMessage);
         await this.persist(toolMessage);
         yield { type: "tool", display: describeTool(call.name, args, result, durationMs) };
+
+        if (signal?.aborted) {
+          if (index + 1 < calls.length) await this.persistSkipped(calls.slice(index + 1));
+          yield { type: "error", message: "interrupted" };
+          return;
+        }
       }
     }
 

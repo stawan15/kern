@@ -44,3 +44,20 @@ test("parseSSE stops when aborted", async () => {
   controller.abort();
   await expect(iter.next()).rejects.toThrow("aborted");
 });
+
+test("parseSSE cancels the underlying stream when consumer stops early", async () => {
+  const encoder = new TextEncoder();
+  let cancelled = false;
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      controller.enqueue(encoder.encode("data: first\n\ndata: second\n\n"));
+    },
+    cancel() {
+      cancelled = true;
+    },
+  });
+  const iter = parseSSE(stream);
+  expect((await iter.next()).value).toBe("first");
+  await iter.return(undefined);
+  expect(cancelled).toBe(true);
+});

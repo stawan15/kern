@@ -11,7 +11,7 @@ import { runRepl } from "./terminal/repl.ts";
 import { colorEnabled, createStyle } from "./terminal/style.ts";
 import { formatBanner } from "./terminal/transcript.ts";
 import type { Message } from "./types.ts";
-import { errorMessage } from "./util/format.ts";
+import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
 
 export async function main(argv: string[]): Promise<number> {
@@ -20,7 +20,7 @@ export async function main(argv: string[]): Promise<number> {
     options = parseArgs(argv);
   } catch (error) {
     if (error instanceof ArgsError) {
-      process.stderr.write(`error: ${error.message}\n\n${HELP}`);
+      process.stderr.write(`error: ${sanitizeTerminalText(error.message)}\n\n${HELP}`);
       return 2;
     }
     throw error;
@@ -41,6 +41,9 @@ export async function main(argv: string[]): Promise<number> {
     const provider = createProvider(cfg.provider);
     const store = new SessionStore(cfg.configDir);
     const secrets = secretsFromEnv();
+    if (cfg.provider.apiKey && !secrets.includes(cfg.provider.apiKey)) {
+      secrets.push(cfg.provider.apiKey);
+    }
 
     let messages: Message[] | undefined;
     let session: SessionWriter | undefined;
@@ -115,7 +118,7 @@ export async function main(argv: string[]): Promise<number> {
       },
     });
   } catch (error) {
-    process.stderr.write(`error: ${errorMessage(error)}\n`);
+    process.stderr.write(`error: ${sanitizeTerminalText(errorMessage(error))}\n`);
     return 1;
   }
 }
@@ -126,7 +129,7 @@ if (import.meta.main) {
       process.exitCode = code;
     })
     .catch((error: unknown) => {
-      process.stderr.write(`error: ${errorMessage(error)}\n`);
+      process.stderr.write(`error: ${sanitizeTerminalText(errorMessage(error))}\n`);
       process.exitCode = 1;
     });
 }

@@ -23,22 +23,49 @@ export function firstLine(s: string): string {
 
 export function truncate(s: string, max: number): string {
   if (max <= 0) return "";
-  if (s.length <= max) return s;
+  const chars = Array.from(s);
+  if (chars.length <= max) return s;
   if (max <= 3) return ".".repeat(max);
-  return s.slice(0, max - 3) + "...";
+  return chars.slice(0, max - 3).join("") + "...";
+}
+
+function sliceUtf8(text: string, maxBytes: number): string {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
+  let out = "";
+  let bytes = 0;
+  for (const ch of text) {
+    const len = Buffer.byteLength(ch, "utf8");
+    if (bytes + len > maxBytes) break;
+    out += ch;
+    bytes += len;
+  }
+  return out;
 }
 
 export function clipLines(s: string, maxLines: number, maxBytes: number): string {
+  const totalBytes = Buffer.byteLength(s, "utf8");
   let out = s;
-  if (out.length > maxBytes) {
-    const note = `\n... output truncated (${out.length} bytes)`;
-    out = out.slice(0, maxBytes) + note;
+  if (totalBytes > maxBytes) {
+    out = sliceUtf8(out, maxBytes) + `\n... output truncated (${totalBytes} bytes)`;
   }
   const lines = out.split("\n");
   if (lines.length > maxLines) {
     return lines.slice(0, maxLines).join("\n") + `\n... ${lines.length - maxLines} more lines`;
   }
   return out;
+}
+
+/**
+ * Removes terminal escape sequences and control characters from untrusted
+ * text (model output, tool arguments, provider errors) while preserving
+ * newlines, tabs and all printable Unicode (Thai, emoji, SARA AM, ...).
+ */
+export function sanitizeTerminalText(text: string): string {
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[ -/]*[0-~]/g, "")
+    .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
 }
 
 export function errorMessage(error: unknown): string {

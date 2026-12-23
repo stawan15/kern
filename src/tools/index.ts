@@ -1,4 +1,4 @@
-import { truncate, firstLine } from "../util/format.ts";
+import { firstLine, sanitizeTerminalText, truncate } from "../util/format.ts";
 import { bashTool } from "./bash.ts";
 import { editTool } from "./edit.ts";
 import { readTool } from "./read.ts";
@@ -27,12 +27,14 @@ export function describeTool(
   durationMs: number,
 ): ToolDisplay {
   const ok = !result.isError;
-  const rawTarget = name === "bash" ? firstLine(String(args.command ?? "")) : String(args.path ?? "");
+  const rawTarget = sanitizeTerminalText(
+    name === "bash" ? firstLine(String(args.command ?? "")) : String(args.path ?? ""),
+  );
   const target = truncate(rawTarget.replace(/\s+/g, " ").trim() || "(no arguments)", 72);
   let detail: string | undefined;
 
   if (!ok) {
-    detail = truncate(firstLine(result.content), 72);
+    detail = truncate(sanitizeTerminalText(firstLine(result.content)), 72);
   } else if (name === "read") {
     detail = `${String(result.meta?.lines ?? 0)} lines`;
   } else if (name === "write") {
@@ -51,6 +53,9 @@ export async function executeTool(
   args: Record<string, unknown>,
   ctx: ToolContext,
 ): Promise<ToolResult> {
+  if (ctx.signal?.aborted) {
+    return { content: "Aborted before execution.", isError: true };
+  }
   if (ctx.mode === "plan" && name !== "read") {
     return {
       content: `Plan mode is read-only: ${name} is disabled. Describe the change in your plan instead.`,

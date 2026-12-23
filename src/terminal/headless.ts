@@ -1,4 +1,5 @@
 import type { Agent } from "../agent/loop.ts";
+import { sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatToolLine } from "./transcript.ts";
 
@@ -27,7 +28,8 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       opts.err.write(formatError(event.message, opts.toolStyle) + "\n");
     } else if (event.type === "turn_end") {
       if (event.text) {
-        opts.out.write(event.text.endsWith("\n") ? event.text : event.text + "\n");
+        const text = sanitizeTerminalText(event.text);
+        opts.out.write(text.endsWith("\n") ? text : text + "\n");
       }
       return failed ? 1 : 0;
     }

@@ -62,8 +62,16 @@ describe("session store", () => {
     expect(assistant?.role === "assistant" ? assistant.toolCalls?.[0]?.arguments : "").toContain("[REDACTED]");
   });
 
-  test("redaction helpers skip short secrets and leave non-string values alone", () => {
-    expect(redactString("a sk-123 b", ["sk-123"])).toBe("a sk-123 b");
+  test("redacts short API keys as well", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta, ["k-1"]);
+    await writer.append({ role: "user", content: "key is k-1" });
+    expect(await fs.readFile(writer.file, "utf8")).not.toContain("key is k-1");
+  });
+
+  test("redaction helpers redact short and skip empty secrets, leave non-string values alone", () => {
+    expect(redactString("a sk-123 b", ["sk-123"])).toBe("a [REDACTED] b");
+    expect(redactString("unchanged", ["", "missing"])).toBe("unchanged");
     expect(redactString("a sk-12345678 b", ["sk-12345678"])).toBe("a [REDACTED] b");
     expect(redactValue({ n: 1, b: true, list: ["sk-12345678"] }, ["sk-12345678"])).toEqual({
       n: 1,
@@ -72,7 +80,7 @@ describe("session store", () => {
     });
   });
 
-  test("secretsFromEnv collects known and *_API_KEY variables with length >= 8", () => {
+  test("secretsFromEnv collects known and *_API_KEY variables including short values", () => {
     const secrets = secretsFromEnv({
       OPENAI_API_KEY: "sk-12345678",
       CUSTOM_API_KEY: "abcdefgh",
@@ -80,8 +88,9 @@ describe("session store", () => {
       KERN_FOO_KEY: "foo-12345678",
       OTHER_TOKEN: "not-collected-1234",
       OPENROUTER_API_KEY: "short",
+      EMPTY_API_KEY: "",
     });
-    expect(secrets).toEqual(["sk-12345678", "abcdefgh", "kern-12345678", "foo-12345678"]);
+    expect(secrets).toEqual(["sk-12345678", "abcdefgh", "kern-12345678", "foo-12345678", "short"]);
   });
 
   test("latest picks the most recent session for the same cwd", async () => {

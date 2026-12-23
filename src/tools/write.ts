@@ -22,7 +22,9 @@ export const writeTool: Tool = {
     const content = requireString(args, "content");
     const full = await resolveWorkspacePath(ctx.cwd, input);
 
+    if (ctx.signal?.aborted) throw new Error("aborted");
     await fs.mkdir(path.dirname(full), { recursive: true });
+    if (ctx.signal?.aborted) throw new Error("aborted");
     await fs.writeFile(full, content, "utf8");
 
     const lines = content === "" ? 0 : content.split("\n").length - (content.endsWith("\n") ? 1 : 0);

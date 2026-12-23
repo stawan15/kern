@@ -141,8 +141,9 @@ canonical conversation messages (including tool calls and tool results).
 - `--session <id>`: resume a specific session.
 - `--no-session`: keep the conversation in memory only.
 
-API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables
-are replaced with `[REDACTED]` before messages are written.
+API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
+plus the active provider API key, are replaced with `[REDACTED]` before
+messages are written (regardless of key length).
 
 ## Privacy and safety
 

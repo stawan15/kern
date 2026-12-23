@@ -11,6 +11,12 @@ export async function* parseSSE(
   const decoder = new TextDecoder();
   let buffer = "";
   let dataLines: string[] = [];
+  let finished = false;
+
+  const cancel = () => {
+    void reader.cancel().catch(() => {});
+  };
+  signal?.addEventListener("abort", cancel, { once: true });
 
   const feedLine = (rawLine: string): string | null => {
     const line = rawLine.endsWith("\r") ? rawLine.slice(0, -1) : rawLine;
@@ -32,7 +38,11 @@ export async function* parseSSE(
     while (true) {
       if (signal?.aborted) throw new Error("aborted");
       const { value, done } = await reader.read();
-      if (done) break;
+      if (signal?.aborted) throw new Error("aborted");
+      if (done) {
+        finished = true;
+        break;
+      }
       if (!value) continue;
       buffer += decoder.decode(value, { stream: true });
       let newline = buffer.indexOf("\n");
@@ -51,6 +61,14 @@ export async function* parseSSE(
     }
     if (dataLines.length > 0) yield dataLines.join("\n");
   } finally {
+    signal?.removeEventListener("abort", cancel);
+    if (!finished) {
+      try {
+        await reader.cancel();
+      } catch {
+        // stream already errored or was cancelled
+      }
+    }
     try {
       reader.releaseLock();
     } catch {

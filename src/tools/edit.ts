@@ -2,6 +2,8 @@ import fs from "node:fs/promises";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { requireString, type Tool, type ToolResult } from "./types.ts";
 
+const MAX_BYTES = 2 * 1024 * 1024;
+
 export const editTool: Tool = {
   definition: {
     name: "edit",
@@ -27,6 +29,9 @@ export const editTool: Tool = {
     if (oldString === "") throw new Error("old_string must not be empty");
 
     const full = await resolveWorkspacePath(ctx.cwd, input);
+    const stat = await fs.stat(full);
+    if (!stat.isFile()) throw new Error(`not a file: ${input}`);
+    if (stat.size > MAX_BYTES) throw new Error(`file is too large (${stat.size} bytes): ${input}`);
     const original = await fs.readFile(full, "utf8");
 
     let count = 0;
@@ -47,6 +52,7 @@ export const editTool: Tool = {
       : original.slice(0, original.indexOf(oldString)) +
         newString +
         original.slice(original.indexOf(oldString) + oldString.length);
+    if (ctx.signal?.aborted) throw new Error("aborted");
     await fs.writeFile(full, updated, "utf8");
 
     const removed = oldString.split("\n").length;

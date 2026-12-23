@@ -38,6 +38,7 @@ describe("workspace paths", () => {
   });
 
   test("rejects symlinks that point outside the workspace", async () => {
+    if (process.platform === "win32") return;
     await fs.symlink(outside, path.join(workspace, "link"));
     await expect(resolveWorkspacePath(workspace, "link/secret.txt")).rejects.toThrow("outside the workspace");
     await expect(resolveWorkspacePath(workspace, "link/new-dir/new-file.txt")).rejects.toThrow(
@@ -46,6 +47,7 @@ describe("workspace paths", () => {
   });
 
   test("allows symlinks that stay inside the workspace", async () => {
+    if (process.platform === "win32") return;
     await fs.mkdir(path.join(workspace, "real"));
     await fs.symlink(path.join(workspace, "real"), path.join(workspace, "alias"));
     const resolved = await resolveWorkspacePath(workspace, "alias/file.txt");
@@ -132,6 +134,27 @@ describe("read / write / edit tools", () => {
     expect(badLimit.content).toContain("between");
   });
 
+  test("edit rejects files larger than the size cap", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+    const result = await executeTool("edit", { path: "big.txt", old_string: "a", new_string: "b" }, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("too large");
+  });
+
+  test("aborted signal prevents mutating tools from running", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await executeTool(
+      "write",
+      { path: "aborted.txt", content: "should not exist" },
+      { cwd: workspace, mode: "auto", signal: controller.signal },
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Aborted");
+    await expect(fs.stat(path.join(workspace, "aborted.txt"))).rejects.toThrow();
+  });
+
   test("rejects unknown tools", async () => {
     const result = await executeTool("nope", {}, { cwd: workspace, mode: "auto" });
     expect(result.isError).toBe(true);
@@ -183,13 +206,38 @@ describe("bash tool", () => {
     expect(fail.content).toContain("bad");
   });
 
-  test("times out long commands", async () => {
+  test("times out long commands including piped children", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
-    const result = await executeTool("bash", { command: "sleep 5", timeout_ms: 1000 }, ctx);
+    const started = Date.now();
+    const result = await executeTool("bash", { command: "sleep 5 | cat", timeout_ms: 1000 }, ctx);
+    expect(Date.now() - started).toBeLessThan(4000);
     expect(result.isError).toBe(true);
     expect(result.content).toContain("timed out after 1000ms");
     expect(result.meta?.timedOut).toBe(true);
   }, 15_000);
+
+  test("abort kills a running command promptly", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const started = Date.now();
+    const result = await executeTool(
+      "bash",
+      { command: "sleep 5 | cat" },
+      { cwd: workspace, mode: "auto", signal: controller.signal },
+    );
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("aborted");
+  }, 15_000);
+
+  test("decodes multi-byte UTF-8 split across chunks without corruption", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(() => process.stdout.write(Buffer.from([0x81])), 100)"`;
+    const result = await executeTool("bash", { command }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("ก");
+    expect(result.content).not.toContain("\uFFFD");
+  });
 
   test("validates command and timeout arguments", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };

@@ -1,5 +1,5 @@
 import type { Usage } from "../types.ts";
-import { formatDuration, formatTokens, plural } from "../util/format.ts";
+import { formatDuration, formatTokens, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 
 export interface LineState {
@@ -12,7 +12,8 @@ export function createLineState(): LineState {
 }
 
 /** Inline markdown for a single complete line: code spans, links, bold. */
-export function renderInline(text: string, style: Style): string {
+export function renderInline(input: string, style: Style): string {
+  const text = sanitizeTerminalText(input);
   const parts = text.split(/(`[^`]+`)/g);
   return parts
     .map((part) => {
@@ -34,7 +35,8 @@ export function renderInline(text: string, style: Style): string {
  * Styling is optional (NO_COLOR/pipe output still strips markdown syntax).
  * Returns null when a line should be skipped (fence markers, extra blank lines).
  */
-export function formatMarkdownLine(line: string, style: Style, state: LineState): string | null {
+export function formatMarkdownLine(input: string, style: Style, state: LineState): string | null {
+  const line = sanitizeTerminalText(input);
   const fence = line.match(/^\s*```(\S*)\s*$/);
   if (fence) {
     state.inCode = !state.inCode;
@@ -55,7 +57,7 @@ export function formatMarkdownLine(line: string, style: Style, state: LineState)
   }
   state.lastBlank = false;
 
-  const heading = line.match(/^(\s*)(#{1,6})\s+(.*?)\s*#*\s*$/);
+  const heading = line.match(/^(\s*)(#{1,6})\s+(.*?)(?:\s+#+)?\s*$/);
   if (heading) {
     const indent = heading[1] ?? "";
     const level = (heading[2] ?? "#").length;
@@ -138,9 +140,11 @@ export interface ToolDisplay {
 }
 
 export function formatToolLine(tool: ToolDisplay, style: Style): string {
-  const name = tool.name.padEnd(5, " ");
-  let line = `  ${name}  ${tool.target}`;
-  if (tool.detail) line += `  ${tool.detail}`;
+  const name = sanitizeTerminalText(tool.name).padEnd(5, " ");
+  const target = sanitizeTerminalText(tool.target);
+  const detail = tool.detail ? sanitizeTerminalText(tool.detail) : undefined;
+  let line = `  ${name}  ${target}`;
+  if (detail) line += `  ${detail}`;
   if (!tool.ok) {
     line += `  ${style.red("failed")}`;
   } else if (tool.name === "bash") {
@@ -177,9 +181,10 @@ export interface BannerInfo {
 }
 
 export function formatBanner(info: BannerInfo, style: Style): string {
-  return `${style.bold("kern")} ${info.version}  ${info.model}  mode=${info.mode}  ${style.dim(info.cwd)}`;
+  const clean = (value: string) => sanitizeTerminalText(value);
+  return `${style.bold("kern")} ${clean(info.version)}  ${clean(info.model)}  mode=${clean(info.mode)}  ${style.dim(clean(info.cwd))}`;
 }
 
 export function formatError(message: string, style: Style): string {
-  return `${style.red("error:")} ${message}`;
+  return `${style.red("error:")} ${sanitizeTerminalText(message)}`;
 }

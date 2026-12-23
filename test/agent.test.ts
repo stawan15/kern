@@ -177,6 +177,46 @@ describe("agent loop", () => {
     agent.clear();
     expect(agent.messages).toEqual([]);
   });
+
+  test("reports an empty provider stream as an error", async () => {
+    const provider = new ScriptedProvider([{ events: [] }]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    const events = await collect(agent, "hi");
+    expect(events).toEqual([{ type: "error", message: "provider returned no content" }]);
+    expect(agent.messages.map((m) => m.role)).toEqual(["user"]);
+  });
+
+  test("aborting during a tool stops remaining tool calls and prevents writes", async () => {
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          { type: "tool_call", call: { id: "c1", name: "bash", arguments: '{"command":"sleep 5"}' } },
+          {
+            type: "tool_call",
+            call: {
+              id: "c2",
+              name: "write",
+              arguments: JSON.stringify({ path: "should-not-exist.txt", content: "x" }),
+            },
+          },
+        ],
+      },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 150);
+    const events: AgentEvent[] = [];
+    for await (const event of agent.run("go", controller.signal)) events.push(event);
+    expect(events.at(-1)).toEqual({ type: "error", message: "interrupted" });
+    await expect(fs.stat(path.join(workspace, "should-not-exist.txt"))).rejects.toThrow();
+    expect(provider.requests).toHaveLength(1);
+    expect(agent.messages.at(-1)).toMatchObject({
+      role: "tool",
+      toolCallId: "c2",
+      content: "Interrupted before execution.",
+      isError: true,
+    });
+  }, 15_000);
 });
 
 describe("prompt", () => {
@@ -188,6 +228,19 @@ describe("prompt", () => {
     const loaded = await loadProjectInstructions(workspace);
     expect(loaded.length).toBeLessThan(13_000);
     expect(loaded).toContain("truncated");
+    await fs.writeFile(path.join(workspace, "AGENTS.md"), "😀".repeat(20_000));
+    const unicode = await loadProjectInstructions(workspace);
+    expect(unicode).not.toContain("\uFFFD");
+    expect(unicode).toContain("truncated");
+  });
+
+  test("rejects AGENTS.md symlinks that escape the workspace", async () => {
+    if (process.platform === "win32") return;
+    const outsideFile = path.join(workspace, "..", "outside-agents.md");
+    await fs.writeFile(outsideFile, "TOP SECRET");
+    await fs.symlink(outsideFile, path.join(workspace, "AGENTS.md"));
+    expect(await loadProjectInstructions(workspace)).toBe("");
+    await fs.unlink(outsideFile);
   });
 
   test("buildSystemPrompt includes mode and project instructions", () => {

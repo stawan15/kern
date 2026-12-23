@@ -103,6 +103,16 @@ describe("OpenAI-compatible provider", () => {
     );
   });
 
+  test("ignores malformed SSE chunks and yields no events", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => sseBody(["not json", "{}"]),
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "k" });
+    expect(await collect(provider.stream(req([{ role: "user", content: "hi" }])))).toEqual([]);
+  });
+
   test("maps assistant tool calls and tool results", () => {
     const mapped = mapOpenAIMessages("sys", [
       { role: "user", content: "u" },

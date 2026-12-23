@@ -1,0 +1,56 @@
+import { expect, test } from "bun:test";
+import {
+  clipLines,
+  formatDuration,
+  formatTokens,
+  plural,
+  sanitizeTerminalText,
+  truncate,
+} from "../src/util/format.ts";
+
+test("truncate counts code points and never splits emoji surrogate pairs", () => {
+  expect(truncate("abcdef", 5)).toBe("ab...");
+  expect(truncate("abcdef", 3)).toBe("...");
+  expect(truncate("abcdef", 1)).toBe(".");
+  expect(truncate("abcdef", 0)).toBe("");
+  expect(truncate("😀😀😀😀😀", 4)).toBe("😀...");
+  expect(truncate("😀😀", 10)).toBe("😀😀");
+  expect(truncate("น้ำ".repeat(10), 6)).not.toContain("\uFFFD");
+});
+
+test("clipLines caps by UTF-8 bytes and preserves multi-byte characters", () => {
+  const thai = "ก".repeat(30); // 90 bytes
+  const clipped = clipLines(thai, 100, 30);
+  expect(clipped).toContain("ก".repeat(10));
+  expect(clipped).toContain("output truncated (90 bytes)");
+  expect(clipped).not.toContain("\uFFFD");
+  const body = clipped.split("\n")[0] ?? "";
+  expect(Buffer.byteLength(body, "utf8")).toBeLessThanOrEqual(30);
+
+  const emoji = "😀".repeat(20); // 80 bytes
+  const emojiClipped = clipLines(emoji, 100, 21);
+  expect(emojiClipped).toBe("😀😀😀😀😀\n... output truncated (80 bytes)");
+});
+
+test("clipLines caps line count with a note", () => {
+  const input = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join("\n");
+  const clipped = clipLines(input, 3, 1000);
+  expect(clipped).toBe("line 1\nline 2\nline 3\n... 7 more lines");
+});
+
+test("sanitizeTerminalText strips escapes/controls but keeps newlines, tabs and Unicode", () => {
+  expect(sanitizeTerminalText("a\x1b[31mb\x1b[0m\x07\x00c")).toBe("abc");
+  expect(sanitizeTerminalText("\x1b]0;title\x07ok")).toBe("ok");
+  expect(sanitizeTerminalText("a\tb\nน้ำ 😀")).toBe("a\tb\nน้ำ 😀");
+});
+
+test("small formatting helpers", () => {
+  expect(formatDuration(42)).toBe("42ms");
+  expect(formatDuration(1234)).toBe("1.2s");
+  expect(formatDuration(65_000)).toBe("1m05s");
+  expect(formatTokens(999)).toBe("999");
+  expect(formatTokens(1500)).toBe("1.5k");
+  expect(formatTokens(1_500_000)).toBe("1.5m");
+  expect(plural(1, "tool")).toBe("1 tool");
+  expect(plural(2, "tool")).toBe("2 tools");
+});

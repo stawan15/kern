@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
 import type { SessionStore, SessionWriter } from "../session.ts";
-import { errorMessage } from "../util/format.ts";
+import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatReceipt, formatToolLine, StreamRenderer } from "./transcript.ts";
 
@@ -108,7 +108,8 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       continue;
     }
     if (trimmed.startsWith("/")) {
-      process.stdout.write(`unknown command: ${trimmed.split(/\s/)[0] ?? trimmed} (try /help)\n`);
+      const command = sanitizeTerminalText(trimmed.split(/\s/)[0] ?? trimmed);
+      process.stdout.write(`unknown command: ${command} (try /help)\n`);
       prompt();
       continue;
     }

@@ -1,15 +1,35 @@
 import fs from "node:fs/promises";
-import path from "node:path";
 import type { Mode } from "../types.ts";
+import { resolveWorkspacePath } from "../util/paths.ts";
 
 const MAX_PROJECT_INSTRUCTIONS = 12_000;
+const MAX_PROJECT_INSTRUCTION_BYTES = MAX_PROJECT_INSTRUCTIONS * 4;
+const MAX_READ_BYTES = MAX_PROJECT_INSTRUCTION_BYTES + 4;
 
 export async function loadProjectInstructions(cwd: string): Promise<string> {
   try {
-    const text = await fs.readFile(path.join(cwd, "AGENTS.md"), "utf8");
-    const trimmed = text.trim();
-    if (trimmed.length <= MAX_PROJECT_INSTRUCTIONS) return trimmed;
-    return trimmed.slice(0, MAX_PROJECT_INSTRUCTIONS) + "\n... (project instructions truncated)";
+    // Resolve inside the workspace (and reject symlinks escaping it) before
+    // reading, so a repo cannot point AGENTS.md at ~/.ssh or .env.
+    const full = await resolveWorkspacePath(cwd, "AGENTS.md");
+    const handle = await fs.open(full, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return "";
+      if (stat.size === 0) return "";
+      const truncatedBytes = stat.size > MAX_PROJECT_INSTRUCTION_BYTES;
+      const toRead = Math.min(stat.size, MAX_READ_BYTES);
+      const buffer = Buffer.alloc(toRead);
+      const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+      if (bytesRead === 0) return "";
+      let text = buffer.subarray(0, bytesRead).toString("utf8");
+      if (truncatedBytes) text = text.replace(/\uFFFD+$/, "");
+      const trimmed = text.trim();
+      if (trimmed.length <= MAX_PROJECT_INSTRUCTIONS && !truncatedBytes) return trimmed;
+      const chars = Array.from(trimmed).slice(0, MAX_PROJECT_INSTRUCTIONS).join("");
+      return chars + "\n... (project instructions truncated)";
+    } finally {
+      await handle.close();
+    }
   } catch {
     return "";
   }

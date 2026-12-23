@@ -85,15 +85,30 @@ interface RunResult {
 
 async function runCli(args: string[], opts: { cwd?: string; env?: Record<string, string | undefined>; stdin?: string } = {}): Promise<RunResult> {
   const env: Record<string, string> = {};
-  for (const [key, value] of Object.entries({
-    PATH: process.env.PATH,
-    HOME: process.env.HOME,
-    KERN_CONFIG_DIR: path.join(tmpRoot, "config"),
-    ...opts.env,
-  })) {
+  const inheritedKeys = [
+    "PATH",
+    "HOME",
+    "SystemRoot",
+    "SystemDrive",
+    "ComSpec",
+    "PATHEXT",
+    "TEMP",
+    "TMP",
+    "USERPROFILE",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "WINDIR",
+  ];
+  for (const key of inheritedKeys) {
+    const value = process.env[key];
     if (value !== undefined) env[key] = value;
   }
-  const proc = Bun.spawn(["bun", CLI, ...args], {
+  env.KERN_CONFIG_DIR = path.join(tmpRoot, "config");
+  for (const [key, value] of Object.entries(opts.env ?? {})) {
+    if (value === undefined) delete env[key];
+    else env[key] = value;
+  }
+  const proc = Bun.spawn([process.execPath, CLI, ...args], {
     cwd: opts.cwd ?? tmpRoot,
     env,
     stdin: opts.stdin !== undefined ? new TextEncoder().encode(opts.stdin) : "ignore",
@@ -205,9 +220,13 @@ describe("CLI", () => {
     await fs.mkdir(workspace, { recursive: true });
     const configDir = path.join(tmpRoot, "config-session");
     const secret = "super-secret-api-key-123";
+    const shortSecret = "k-1";
     const first = await runCli(
-      ["-p", `remember ${secret}`, "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
-      { cwd: workspace, env: { KERN_API_KEY: secret, KERN_CONFIG_DIR: configDir } },
+      ["-p", `remember ${secret} and ${shortSecret}`, "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      {
+        cwd: workspace,
+        env: { KERN_API_KEY: secret, OPENAI_API_KEY: shortSecret, KERN_CONFIG_DIR: configDir },
+      },
     );
     expect(first.code).toBe(0);
 
@@ -217,6 +236,7 @@ describe("CLI", () => {
     const file = path.join(sessionsDir, files[0]!);
     const raw = await fs.readFile(file, "utf8");
     expect(raw).not.toContain(secret);
+    expect(raw).not.toContain(shortSecret);
     expect(raw).toContain("[REDACTED]");
     if (process.platform !== "win32") {
       expect((await fs.stat(file)).mode & 0o777).toBe(0o600);

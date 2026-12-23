@@ -142,7 +142,7 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
   const baseUrl = (opts.baseUrl ?? env.KERN_BASE_URL ?? preset.baseUrl).trim().replace(/\/+$/, "");
   if (!baseUrl) throw new ConfigError(`provider "${name}" needs --base-url or KERN_BASE_URL`);
 
-  const apiKey = (preset.apiKeyEnv ? env[preset.apiKeyEnv] : "") ?? env.KERN_API_KEY ?? "";
+  const apiKey = (preset.apiKeyEnv ? env[preset.apiKeyEnv] : "") ?? "";
   if (!preset.keyless && !apiKey) {
     throw new ConfigError(`missing ${preset.apiKeyEnv ?? "API key"} for provider "${name}"`);
   }

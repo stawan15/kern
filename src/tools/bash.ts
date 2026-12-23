@@ -1,11 +1,13 @@
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
 import { clipLines } from "../util/format.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
-const MAX_CAPTURE = 200_000;
+const MAX_CAPTURE_BYTES = 200_000;
 const MAX_OUTPUT_LINES = 200;
 const MAX_OUTPUT_BYTES = 32_000;
+const KILL_FALLBACK_MS = 1500;
 
 export const bashTool: Tool = {
   definition: {
@@ -44,20 +46,30 @@ export const bashTool: Tool = {
       });
 
       let output = "";
+      let capturedBytes = 0;
       let truncated = false;
       let timedOut = false;
       let aborted = false;
       let settled = false;
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let killFallback: ReturnType<typeof setTimeout> | undefined;
+      const outDecoder = new StringDecoder("utf8");
+      const errDecoder = new StringDecoder("utf8");
 
       const finish = (code: number | null, signal: string | null, spawnError?: Error) => {
         if (settled) return;
         settled = true;
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
+        if (killFallback) clearTimeout(killFallback);
         ctx.signal?.removeEventListener("abort", onAbort);
         const durationMs = Date.now() - started;
         if (spawnError) {
           reject(spawnError);
           return;
+        }
+        if (!truncated) {
+          output += outDecoder.end();
+          output += errDecoder.end();
         }
         const cleanRaw = output.replace(/\s+$/, "");
         const clean = clipLines(cleanRaw, MAX_OUTPUT_LINES, MAX_OUTPUT_BYTES);
@@ -77,10 +89,28 @@ export const bashTool: Tool = {
         });
       };
 
+      const directKill = () => {
+        try {
+          child.kill("SIGKILL");
+        } catch {
+          // already gone
+        }
+      };
+
+      const scheduleFallback = () => {
+        if (killFallback) return;
+        killFallback = setTimeout(() => {
+          child.stdout?.destroy();
+          child.stderr?.destroy();
+          finish(null, "SIGKILL");
+        }, KILL_FALLBACK_MS);
+      };
+
       const kill = () => {
         if (child.pid && process.platform !== "win32") {
           try {
             process.kill(-child.pid, "SIGKILL");
+            scheduleFallback();
             return;
           } catch {
             // fall through to direct kill
@@ -92,26 +122,18 @@ export const bashTool: Tool = {
               stdio: "ignore",
               windowsHide: true,
             });
-            killer.on("error", () => {
-              try {
-                child.kill("SIGKILL");
-              } catch {
-                // already gone
-              }
-            });
+            killer.on("error", directKill);
+            scheduleFallback();
             return;
           } catch {
             // fall through to direct kill
           }
         }
-        try {
-          child.kill("SIGKILL");
-        } catch {
-          // already gone
-        }
+        directKill();
+        scheduleFallback();
       };
 
-      const timer = setTimeout(() => {
+      timer = setTimeout(() => {
         timedOut = true;
         kill();
       }, timeoutMs);
@@ -123,19 +145,24 @@ export const bashTool: Tool = {
       if (ctx.signal?.aborted) onAbort();
       else ctx.signal?.addEventListener("abort", onAbort, { once: true });
 
-      const capture = (chunk: Buffer) => {
-        if (truncated) return;
-        if (output.length + chunk.length > MAX_CAPTURE) {
+      const capture = (chunk: Buffer, decoder: StringDecoder) => {
+        if (settled || truncated) return;
+        const remaining = MAX_CAPTURE_BYTES - capturedBytes;
+        if (chunk.length > remaining) {
+          if (remaining > 0) {
+            capturedBytes += remaining;
+            output += decoder.write(chunk.subarray(0, remaining));
+          }
           truncated = true;
-          output += chunk.toString("utf8").slice(0, Math.max(0, MAX_CAPTURE - output.length));
           kill();
           return;
         }
-        output += chunk.toString("utf8");
+        capturedBytes += chunk.length;
+        output += decoder.write(chunk);
       };
 
-      child.stdout?.on("data", capture);
-      child.stderr?.on("data", capture);
+      child.stdout?.on("data", (chunk: Buffer) => capture(chunk, outDecoder));
+      child.stderr?.on("data", (chunk: Buffer) => capture(chunk, errDecoder));
       child.on("error", (error) => finish(null, null, error));
       child.on("close", (code, signal) => finish(code, signal));
     });

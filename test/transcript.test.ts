@@ -80,12 +80,31 @@ describe("markdown line renderer", () => {
     expect(out?.replace(/\x1b\[[0-9;]*m/g, "")).toBe("Use code and bold docs (https://x.test)");
   });
 
-  test("passes non-ASCII content such as Thai and emoji through untouched", () => {
+  test("passes non-ASCII content such as Thai, SARA AM and emoji through untouched", () => {
     const state = createLineState();
-    const text = "สวัสดีครับ วันนี้ช่วยตรวจโค้ดหน่อย 😀";
+    const text = "สวัสดีครับ น้ำ วันนี้ช่วยตรวจโค้ดหน่อย 😀";
     expect(formatMarkdownLine(text, plain, state)).toBe(text);
     const colored = formatMarkdownLine(text, color, createLineState());
     expect(colored?.replace(/\x1b\[[0-9;]*m/g, "")).toBe(text);
+  });
+
+  test("strips terminal escape sequences and control characters from untrusted text", () => {
+    const state = createLineState();
+    expect(formatMarkdownLine("hello \x1b[2Jworld\x07\r!", plain, state)).toBe("hello world!");
+    expect(formatMarkdownLine("\x1b]0;title\x07safe", plain, createLineState())).toBe("safe");
+    const tool = formatToolLine(
+      { name: "read", target: "a\x1b[31m.ts", detail: "42\x07 lines", ok: true, durationMs: 10 },
+      plain,
+    );
+    expect(tool).not.toContain("\x1b");
+    expect(tool).not.toContain("\x07");
+  });
+
+  test("heading parsing keeps trailing hashes that belong to the text", () => {
+    const state = createLineState();
+    expect(formatMarkdownLine("# C#", plain, state)).toBe("C#");
+    expect(formatMarkdownLine("## Title ##", plain, state)).toBe("Title");
+    expect(formatMarkdownLine("### F# notes", plain, state)).toBe("F# notes");
   });
 });
 
@@ -118,6 +137,14 @@ describe("tool, receipt and banner lines", () => {
     );
     expect(failed).toBe("  edit   a.ts  not found  failed  30ms");
     expect(failed).not.toMatch(/[^\x20-\x7e]/);
+  });
+
+  test("tool line preserves Thai/emoji targets and truncation never splits characters", () => {
+    const target = "น้ำ".repeat(40) + "😀";
+    const line = formatToolLine({ name: "read", target, detail: "1 lines", ok: true, durationMs: 10 }, plain);
+    expect(line).toContain("น้ำ");
+    expect(line).toContain("😀");
+    expect(line).not.toContain("\uFFFD");
   });
 
   test("receipt shows duration, tools and usage only when present, with ASCII separators", () => {
