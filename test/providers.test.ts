@@ -1,0 +1,273 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthropic.ts";
+import { ConfigError, ProviderError, resolveProvider } from "../src/providers/index.ts";
+import { mapOpenAIMessages, OpenAIProvider } from "../src/providers/openai.ts";
+import type { ChatRequest, Message, StreamEvent, ToolSchema } from "../src/types.ts";
+
+const tools: ToolSchema[] = [
+  {
+    name: "read",
+    description: "read a file",
+    parameters: { type: "object", properties: { path: { type: "string" } }, required: ["path"] },
+  },
+];
+
+function req(messages: Message[]): ChatRequest {
+  return { model: "mock-model", system: "system prompt", messages, tools };
+}
+
+function sseBody(events: string[]): Response {
+  return new Response(events.map((line) => `data: ${line}\n\n`).join(""), {
+    headers: { "content-type": "text/event-stream" },
+  });
+}
+
+async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[]> {
+  const out: StreamEvent[] = [];
+  for await (const event of stream) out.push(event);
+  return out;
+}
+
+const servers: ReturnType<typeof Bun.serve>[] = [];
+afterEach(() => {
+  while (servers.length > 0) servers.pop()?.stop(true);
+});
+
+describe("OpenAI-compatible provider", () => {
+  test("streams text, accumulates tool calls and reports usage", async () => {
+    let seenAuth = "";
+    let seenBody: Record<string, unknown> = {};
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        seenAuth = request.headers.get("authorization") ?? "";
+        seenBody = (await request.json()) as Record<string, unknown>;
+        return sseBody([
+          JSON.stringify({ choices: [{ delta: { content: "Hel" } }] }),
+          JSON.stringify({ choices: [{ delta: { content: "lo " } }] }),
+          JSON.stringify({
+            choices: [{ delta: { tool_calls: [{ index: 0, id: "call_1", function: { name: "read", arguments: '{"pa' } }] } }],
+          }),
+          JSON.stringify({
+            choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: 'th":"a.txt"}' } }] } }],
+          }),
+          JSON.stringify({ usage: { prompt_tokens: 12, completion_tokens: 4, prompt_tokens_details: { cached_tokens: 3 } } }),
+          JSON.stringify({ choices: [{ delta: {}, finish_reason: "tool_calls" }] }),
+          "[DONE]",
+        ]);
+      },
+    });
+    servers.push(server);
+
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1/`, apiKey: "sk-key" });
+    const events = await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+
+    expect(seenAuth).toBe("Bearer sk-key");
+    expect(seenBody.model).toBe("mock-model");
+    expect(seenBody.stream).toBe(true);
+    expect(Array.isArray(seenBody.tools)).toBe(true);
+
+    expect(events.filter((e) => e.type === "text").map((e) => (e.type === "text" ? e.text : ""))).toEqual(["Hel", "lo "]);
+    const calls = events.filter((e) => e.type === "tool_call");
+    expect(calls).toHaveLength(1);
+    if (calls[0]?.type === "tool_call") {
+      expect(calls[0].call).toMatchObject({ id: "call_1", name: "read", arguments: '{"path":"a.txt"}' });
+    }
+    const usage = events.find((e) => e.type === "usage");
+    expect(usage?.type === "usage" ? usage.usage : undefined).toEqual({
+      inputTokens: 12,
+      outputTokens: 4,
+      cacheReadTokens: 3,
+    });
+  });
+
+  test("throws a readable ProviderError on HTTP errors", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => new Response("bad key", { status: 401 }),
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "bad" });
+    await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(ProviderError);
+  });
+
+  test("throws on stream error payloads", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => sseBody([JSON.stringify({ error: { message: "quota exceeded" } })]),
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "k" });
+    await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(
+      "quota exceeded",
+    );
+  });
+
+  test("ignores malformed SSE chunks and yields no events", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => sseBody(["not json", "{}"]),
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({ baseUrl: `http://127.0.0.1:${server.port}/v1`, apiKey: "k" });
+    expect(await collect(provider.stream(req([{ role: "user", content: "hi" }])))).toEqual([]);
+  });
+
+  test("maps assistant tool calls and tool results", () => {
+    const mapped = mapOpenAIMessages("sys", [
+      { role: "user", content: "u" },
+      {
+        role: "assistant",
+        content: "calling",
+        toolCalls: [{ id: "c1", name: "read", arguments: '{"path":"x"}' }],
+      },
+      { role: "tool", toolCallId: "c1", toolName: "read", content: "1| hello" },
+    ]) as Record<string, unknown>[];
+    expect(mapped[0]).toEqual({ role: "system", content: "sys" });
+    expect(mapped[1]).toEqual({ role: "user", content: "u" });
+    expect(mapped[2]).toMatchObject({
+      role: "assistant",
+      content: "calling",
+      tool_calls: [{ id: "c1", type: "function", function: { name: "read", arguments: '{"path":"x"}' } }],
+    });
+    expect(mapped[3]).toEqual({ role: "tool", tool_call_id: "c1", content: "1| hello" });
+  });
+});
+
+describe("Anthropic provider", () => {
+  test("streams text, tool_use input JSON and usage", async () => {
+    let seenKey = "";
+    let seenBody: Record<string, unknown> = {};
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        seenKey = request.headers.get("x-api-key") ?? "";
+        seenBody = (await request.json()) as Record<string, unknown>;
+        return sseBody([
+          JSON.stringify({
+            type: "message_start",
+            message: { usage: { input_tokens: 10, cache_read_input_tokens: 3 } },
+          }),
+          JSON.stringify({ type: "content_block_start", index: 0, content_block: { type: "text", text: "" } }),
+          JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "Hi " } }),
+          JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "there" } }),
+          JSON.stringify({
+            type: "content_block_start",
+            index: 1,
+            content_block: { type: "tool_use", id: "toolu_1", name: "write" },
+          }),
+          JSON.stringify({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "input_json_delta", partial_json: '{"path":"x.txt","content":' },
+          }),
+          JSON.stringify({
+            type: "content_block_delta",
+            index: 1,
+            delta: { type: "input_json_delta", partial_json: '"ok"}' },
+          }),
+          JSON.stringify({ type: "message_delta", usage: { output_tokens: 5 } }),
+          JSON.stringify({ type: "message_stop" }),
+        ]);
+      },
+    });
+    servers.push(server);
+
+    const provider = new AnthropicProvider({ baseUrl: `http://127.0.0.1:${server.port}`, apiKey: "ak" });
+    const events = await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+
+    expect(seenKey).toBe("ak");
+    expect(seenBody.system).toBe("system prompt");
+    expect(JSON.stringify(seenBody.tools)).toContain("input_schema");
+    expect(events.filter((e) => e.type === "text").map((e) => (e.type === "text" ? e.text : ""))).toEqual(["Hi ", "there"]);
+    const call = events.find((e) => e.type === "tool_call");
+    expect(call?.type === "tool_call" ? call.call : undefined).toEqual({
+      id: "toolu_1",
+      name: "write",
+      arguments: '{"path":"x.txt","content":"ok"}',
+    });
+    const usage = events.find((e) => e.type === "usage");
+    expect(usage?.type === "usage" ? usage.usage : undefined).toEqual({
+      inputTokens: 10,
+      outputTokens: 5,
+      cacheReadTokens: 3,
+    });
+  });
+
+  test("maps consecutive tool results into one user turn", () => {
+    const mapped = mapAnthropicMessages([
+      { role: "user", content: "do" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "a", name: "read", arguments: '{"path":"x"}' },
+          { id: "b", name: "read", arguments: '{"path":"y"}' },
+        ],
+      },
+      { role: "tool", toolCallId: "a", content: "first", isError: false },
+      { role: "tool", toolCallId: "b", content: "boom", isError: true },
+    ]);
+    expect(mapped[0]).toEqual({ role: "user", content: [{ type: "text", text: "do" }] });
+    expect(mapped[1]).toEqual({
+      role: "assistant",
+      content: [
+        { type: "tool_use", id: "a", name: "read", input: { path: "x" } },
+        { type: "tool_use", id: "b", name: "read", input: { path: "y" } },
+      ],
+    });
+    expect(mapped[2]).toEqual({
+      role: "user",
+      content: [
+        { type: "tool_result", tool_use_id: "a", content: "first" },
+        { type: "tool_result", tool_use_id: "b", content: "boom", is_error: true },
+      ],
+    });
+  });
+
+  test("throws on stream error events", async () => {
+    const server = Bun.serve({
+      port: 0,
+      fetch: () => sseBody([JSON.stringify({ type: "error", error: { message: "bad things" } })]),
+    });
+    servers.push(server);
+    const provider = new AnthropicProvider({ baseUrl: `http://127.0.0.1:${server.port}`, apiKey: "ak" });
+    await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow("bad things");
+  });
+});
+
+describe("resolveProvider", () => {
+  test("auto-detects the first configured provider key", () => {
+    expect(resolveProvider({ env: { OPENROUTER_API_KEY: "or-key" } })).toMatchObject({
+      name: "openrouter",
+      apiKey: "or-key",
+      protocol: "openai",
+    });
+    expect(resolveProvider({ env: { OPENAI_API_KEY: "sk", ANTHROPIC_API_KEY: "ak" } }).name).toBe("openai");
+  });
+
+  test("supports anthropic, custom, keyless local and env model override", () => {
+    expect(
+      resolveProvider({ provider: "anthropic", env: { ANTHROPIC_API_KEY: "ak" }, model: "claude-x" }),
+    ).toMatchObject({ name: "anthropic", protocol: "anthropic", model: "claude-x" });
+    expect(
+      resolveProvider({
+        provider: "custom",
+        baseUrl: "http://localhost:9999/v1",
+        model: "my-model",
+        env: { KERN_API_KEY: "kern-key" },
+      }),
+    ).toMatchObject({ name: "custom", baseUrl: "http://localhost:9999/v1", apiKey: "kern-key", model: "my-model" });
+    expect(resolveProvider({ provider: "ollama", env: {} })).toMatchObject({ name: "ollama", apiKey: "" });
+    expect(resolveProvider({ provider: "openai", env: { OPENAI_API_KEY: "sk", KERN_MODEL: "env-model" } }).model).toBe(
+      "env-model",
+    );
+  });
+
+  test("errors clearly for missing provider/key/model", () => {
+    expect(() => resolveProvider({ env: {} })).toThrow(ConfigError);
+    expect(() => resolveProvider({ provider: "openai", env: {} })).toThrow("OPENAI_API_KEY");
+    expect(() => resolveProvider({ provider: "nope", env: { OPENAI_API_KEY: "k" } })).toThrow("unknown provider");
+    expect(() => resolveProvider({ provider: "custom", env: {} })).toThrow("--base-url");
+  });
+});

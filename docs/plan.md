@@ -43,8 +43,10 @@ Why this is the best fit:
 src/cli.ts                 CLI flags, startup, REPL/headless dispatch
 src/args.ts                tiny strict flag parser + help/version
 src/config.ts              env/flag provider+model+session resolution
+src/types.ts               Message, Provider, ChatRequest, StreamEvent types
+src/version.ts             version constant
 src/providers/
-  types.ts                 Provider, ChatRequest, StreamEvent types
+  errors.ts                ProviderError / ConfigError
   openai.ts                OpenAI-compatible streaming chat completions
   anthropic.ts             Anthropic Messages streaming
   index.ts                 provider presets, key env, auto-detection
@@ -52,6 +54,7 @@ src/agent/
   prompt.ts                minimal system prompt + project AGENTS.md
   loop.ts                  agent turn loop, tool execution, events
 src/tools/
+  types.ts                 Tool interfaces + argument validation helpers
   index.ts                 read / write / edit / bash registry + JSON schemas
   read.ts                  workspace-confined file read (offset/limit)
   write.ts                 workspace-confined file write
@@ -62,10 +65,11 @@ src/terminal/
   style.ts                 ANSI styling, NO_COLOR aware
   transcript.ts            line-based clean markdown/answer renderer
   repl.ts                  readline prompt/repl loop
+  headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
   sse.ts                   SSE line parser
   paths.ts                 workspace boundary checks
-  text.ts                  truncation/line counting helpers
+  format.ts                UTF-8-safe truncation, terminal sanitizing, formatting
 ```
 Data flow:
 `CLI -> config -> Provider stream -> Agent loop -> tool registry -> events -> transcript renderer -> terminal`
@@ -162,27 +166,27 @@ Role definitions live in `.opencode/agents/`:
 ### Phase 0 — Repo & plan
 - [x] Create repository, plan (`docs/plan.md`), role files and repo guidance.
 ### Phase 1 — Foundation
-- [ ] `package.json`, `tsconfig.json`, `.gitignore`, MIT license, README stub.
-- [ ] CLI flag parsing/help/version; config resolution from flags/env.
-- [ ] SSE parser helper + terminal style/transcript primitives.
+- [x] `package.json`, `tsconfig.json`, `.gitignore`, MIT license, README.
+- [x] CLI flag parsing/help/version; config resolution from flags/env.
+- [x] SSE parser helper + terminal style/transcript primitives.
 ### Phase 2 — Providers
-- [ ] OpenAI-compatible streaming client + presets/auto-detect.
-- [ ] Anthropic Messages streaming client.
-- [ ] Mock-server tests for text, tool calls and errors.
+- [x] OpenAI-compatible streaming client + presets/auto-detect.
+- [x] Anthropic Messages streaming client.
+- [x] Mock-server tests for text, tool calls and errors.
 ### Phase 3 — Tools & agent loop
-- [ ] read/write/edit/bash with workspace boundary, plan mode and caps.
-- [ ] minimal prompt + AGENTS.md loading.
-- [ ] agent loop with streaming events, tool iteration, errors, usage/duration.
-- [ ] tests for every tool, path escape, plan mode, mock agent turns.
+- [x] read/write/edit/bash with workspace boundary, plan mode and caps.
+- [x] minimal prompt + AGENTS.md loading.
+- [x] agent loop with streaming events, tool iteration, errors, usage/duration.
+- [x] tests for every tool, path escape, plan mode, mock agent turns.
 ### Phase 4 — UI & sessions
-- [ ] transcripts renderer (clean CLI markdown, NO_COLOR).
-- [ ] readline REPL with history, `/help`, `/clear`, `/exit`, continuation.
-- [ ] headless `-p` output; JSONL sessions + `--continue`/`--session`.
-- [ ] CLI integration test against a local mock provider server.
+- [x] transcripts renderer (clean CLI markdown, NO_COLOR).
+- [x] readline REPL with history, `/help`, `/clear`, `/exit`, continuation.
+- [x] headless `-p` output; JSONL sessions + `--continue`/`--session`.
+- [x] CLI integration test against a local mock provider server.
 ### Phase 5 — Verification & docs
-- [ ] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
-- [ ] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
-- [ ] GitHub Actions CI workflow (linux/macos/windows) and GitLab MR review flow.
+- [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
+- [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
+- [x] GitHub Actions CI workflow (linux/macos/windows) and GitLab MR review flow.
 
 ## Acceptance criteria
 1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a

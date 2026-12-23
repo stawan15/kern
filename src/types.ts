@@ -1,0 +1,64 @@
+export type Mode = "auto" | "plan";
+
+export interface ToolCall {
+  id: string;
+  name: string;
+  /** Raw JSON argument string as sent by the provider. */
+  arguments: string;
+}
+
+export interface SystemMessage {
+  role: "system";
+  content: string;
+}
+
+export interface UserMessage {
+  role: "user";
+  content: string;
+}
+
+export interface AssistantMessage {
+  role: "assistant";
+  content: string;
+  toolCalls?: ToolCall[];
+}
+
+export interface ToolMessage {
+  role: "tool";
+  toolCallId: string;
+  toolName?: string;
+  content: string;
+  isError?: boolean;
+}
+
+export type Message = SystemMessage | UserMessage | AssistantMessage | ToolMessage;
+
+export interface ToolSchema {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
+
+export interface Usage {
+  inputTokens?: number;
+  outputTokens?: number;
+  cacheReadTokens?: number;
+}
+
+export type StreamEvent =
+  | { type: "text"; text: string }
+  | { type: "tool_call"; call: ToolCall }
+  | { type: "usage"; usage: Usage };
+
+export interface ChatRequest {
+  model: string;
+  system: string;
+  messages: Message[];
+  tools: ToolSchema[];
+  signal?: AbortSignal;
+}
+
+export interface Provider {
+  readonly id: string;
+  stream(request: ChatRequest): AsyncIterable<StreamEvent>;
+}

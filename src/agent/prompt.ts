@@ -1,0 +1,57 @@
+import fs from "node:fs/promises";
+import type { Mode } from "../types.ts";
+import { resolveWorkspacePath } from "../util/paths.ts";
+
+const MAX_PROJECT_INSTRUCTIONS = 12_000;
+const MAX_PROJECT_INSTRUCTION_BYTES = MAX_PROJECT_INSTRUCTIONS * 4;
+const MAX_READ_BYTES = MAX_PROJECT_INSTRUCTION_BYTES + 4;
+
+export async function loadProjectInstructions(cwd: string): Promise<string> {
+  try {
+    // Resolve inside the workspace (and reject symlinks escaping it) before
+    // reading, so a repo cannot point AGENTS.md at ~/.ssh or .env.
+    const full = await resolveWorkspacePath(cwd, "AGENTS.md");
+    const handle = await fs.open(full, "r");
+    try {
+      const stat = await handle.stat();
+      if (!stat.isFile()) return "";
+      if (stat.size === 0) return "";
+      const truncatedBytes = stat.size > MAX_PROJECT_INSTRUCTION_BYTES;
+      const toRead = Math.min(stat.size, MAX_READ_BYTES);
+      const buffer = Buffer.alloc(toRead);
+      const { bytesRead } = await handle.read(buffer, 0, toRead, 0);
+      if (bytesRead === 0) return "";
+      let text = buffer.subarray(0, bytesRead).toString("utf8");
+      if (truncatedBytes) text = text.replace(/\uFFFD+$/, "");
+      const trimmed = text.trim();
+      const chars = Array.from(trimmed);
+      if (chars.length <= MAX_PROJECT_INSTRUCTIONS && !truncatedBytes) return trimmed;
+      return chars.slice(0, MAX_PROJECT_INSTRUCTIONS).join("") + "\n... (project instructions truncated)";
+    } finally {
+      await handle.close();
+    }
+  } catch {
+    return "";
+  }
+}
+
+export function buildSystemPrompt(opts: { cwd: string; mode: Mode; projectInstructions?: string }): string {
+  const modeText =
+    opts.mode === "plan"
+      ? "plan: read-only. Only read is available. Explain a concrete plan; do not claim to edit files or run commands."
+      : "auto: read, write, edit and bash are available and run without permission prompts.";
+  const lines = [
+    "You are Kern, a small coding agent running in a terminal.",
+    "",
+    `Workspace: ${opts.cwd}`,
+    `Mode: ${modeText}`,
+    "",
+    "Use the provided tools to inspect the project before changing it. Read relevant files first, make the smallest correct change, and run relevant tests with bash when useful.",
+    "Prefer edit for existing files and write for new files. If a tool fails, read the error and adjust. Never claim a result you did not observe.",
+    "Keep answers concise and concrete. Use plain text with simple markdown when helpful.",
+  ];
+  if (opts.projectInstructions && opts.projectInstructions.trim()) {
+    lines.push("", "Project instructions (AGENTS.md):", opts.projectInstructions.trim());
+  }
+  return lines.join("\n");
+}

@@ -1,0 +1,130 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { redactString, redactValue, secretsFromEnv, SessionStore, SessionWriter } from "../src/session.ts";
+
+let root: string;
+beforeEach(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-session-"));
+});
+afterEach(async () => {
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+const meta = { cwd: "/work", provider: "openai", model: "m" };
+
+describe("session store", () => {
+  test("creates session files with 0600 permissions and append preserves them", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    expect(writer.id).toMatch(/^[A-Za-z0-9_-]+$/);
+    const stat = await fs.stat(writer.file);
+    if (process.platform !== "win32") {
+      expect(stat.mode & 0o777).toBe(0o600);
+      const dirStat = await fs.stat(path.join(root, "sessions"));
+      expect(dirStat.mode & 0o777).toBe(0o700);
+    }
+
+    await writer.append({ role: "user", content: "hello" });
+    await writer.append({ role: "assistant", content: "hi" });
+    if (process.platform !== "win32") {
+      expect((await fs.stat(writer.file)).mode & 0o777).toBe(0o600);
+    }
+
+    const loaded = await store.load(writer.id);
+    expect(loaded?.meta).toMatchObject({ id: writer.id, ...meta });
+    expect(loaded?.messages).toEqual([
+      { role: "user", content: "hello" },
+      { role: "assistant", content: "hi" },
+    ]);
+  });
+
+  test("redacts secrets from metadata, messages and nested tool call arguments", async () => {
+    const secret = "sk-super-secret-value";
+    const store = new SessionStore(root);
+    const writer = await store.create(meta, [secret]);
+    await writer.append({ role: "user", content: `use ${secret} please` });
+    await writer.append({
+      role: "assistant",
+      content: "running",
+      toolCalls: [{ id: "1", name: "bash", arguments: JSON.stringify({ command: `echo ${secret}` }) }],
+    });
+    await writer.append({ role: "tool", toolCallId: "1", content: `key=${secret}` });
+
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw.match(/\[REDACTED\]/g)?.length).toBe(3);
+
+    const loaded = await store.load(writer.id, [secret]);
+    expect(loaded?.messages[0]).toEqual({ role: "user", content: "use [REDACTED] please" });
+    const assistant = loaded?.messages[1];
+    expect(assistant?.role === "assistant" ? assistant.toolCalls?.[0]?.arguments : "").toContain("[REDACTED]");
+  });
+
+  test("redacts short API keys as well", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta, ["k-1"]);
+    await writer.append({ role: "user", content: "key is k-1" });
+    expect(await fs.readFile(writer.file, "utf8")).not.toContain("key is k-1");
+  });
+
+  test("redaction helpers redact short and skip empty secrets, leave non-string values alone", () => {
+    expect(redactString("a sk-123 b", ["sk-123"])).toBe("a [REDACTED] b");
+    expect(redactString("unchanged", ["", "missing"])).toBe("unchanged");
+    expect(redactString("a sk-12345678 b", ["sk-12345678"])).toBe("a [REDACTED] b");
+    expect(redactValue({ n: 1, b: true, list: ["sk-12345678"] }, ["sk-12345678"])).toEqual({
+      n: 1,
+      b: true,
+      list: ["[REDACTED]"],
+    });
+  });
+
+  test("secretsFromEnv collects known and *_API_KEY variables including short values", () => {
+    const secrets = secretsFromEnv({
+      OPENAI_API_KEY: "sk-12345678",
+      CUSTOM_API_KEY: "abcdefgh",
+      KERN_API_KEY: "kern-12345678",
+      KERN_FOO_KEY: "foo-12345678",
+      OTHER_TOKEN: "not-collected-1234",
+      OPENROUTER_API_KEY: "short",
+      EMPTY_API_KEY: "",
+    });
+    expect(secrets).toEqual(["sk-12345678", "abcdefgh", "kern-12345678", "foo-12345678", "short"]);
+  });
+
+  test("latest picks the most recent session for the same cwd", async () => {
+    const store = new SessionStore(root);
+    const a = await store.create({ ...meta, cwd: "/a" });
+    const b = await store.create({ ...meta, cwd: "/b" });
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    const b2 = await store.create({ ...meta, cwd: "/b" });
+
+    expect((await store.latest("/a"))?.meta.id).toBe(a.id);
+    expect((await store.latest("/b"))?.meta.id).toBe(b2.id);
+    expect(await store.latest("/missing")).toBeUndefined();
+    expect(await store.latest("/b")).toBeDefined();
+    expect(b.id).not.toBe(b2.id);
+
+    const attached = store.attach(b2.id);
+    await attached.append({ role: "user", content: "resumed" });
+    expect((await store.load(b2.id))?.messages).toEqual([{ role: "user", content: "resumed" }]);
+  });
+
+  test("tolerates torn final JSONL lines and rejects invalid ids", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "ok" });
+    await fs.appendFile(writer.file, '{"type":"message","message":{"role":"user","cont');
+    const loaded = await store.load(writer.id);
+    expect(loaded?.messages).toEqual([{ role: "user", content: "ok" }]);
+    await expect(store.load("../escape")).rejects.toThrow("invalid session id");
+    expect(await store.load("does-not-exist")).toBeUndefined();
+    expect(() => SessionWriter.attach(root, "../escape")).toThrow("invalid session id");
+  });
+
+  test("missing sessions directory returns no latest session", async () => {
+    const store = new SessionStore(path.join(root, "nothing-here"));
+    expect(await store.latest("/x")).toBeUndefined();
+  });
+});

@@ -1,0 +1,266 @@
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { executeTool, TOOLS } from "../src/tools/index.ts";
+import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
+
+const RUN_IN_WORKSPACE = `bun -e "console.log('hello'); console.log(process.cwd())"`;
+const LONG_TREE_COMMAND = `bun -e "Bun.spawn([process.execPath, '-e', 'setTimeout(function(){}, 5000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); setTimeout(function(){}, 5000)"`;
+
+let workspace: string;
+let outside: string;
+
+beforeEach(async () => {
+  const base = await fs.mkdtemp(path.join(os.tmpdir(), "kern-tools-"));
+  workspace = path.join(base, "workspace");
+  outside = path.join(base, "outside");
+  await fs.mkdir(workspace, { recursive: true });
+  await fs.mkdir(outside, { recursive: true });
+});
+
+afterEach(async () => {
+  await fs.rm(path.dirname(workspace), { recursive: true, force: true });
+});
+
+describe("workspace paths", () => {
+  test("isWithin accepts root and descendants, rejects siblings and parents", () => {
+    const root = path.resolve("/tmp/work");
+    expect(isWithin(root, root)).toBe(true);
+    expect(isWithin(root, path.join(root, "a", "b"))).toBe(true);
+    expect(isWithin(root, path.resolve("/tmp/work-other"))).toBe(false);
+    expect(isWithin(root, path.resolve("/tmp"))).toBe(false);
+  });
+
+  test("resolves relative paths and rejects traversal or absolute escapes", async () => {
+    const resolved = await resolveWorkspacePath(workspace, "a/b.txt");
+    expect(resolved).toBe(path.join(await fs.realpath(workspace), "a", "b.txt"));
+    await expect(resolveWorkspacePath(workspace, "../outside/x.txt")).rejects.toThrow("outside the workspace");
+    await expect(resolveWorkspacePath(workspace, path.join(outside, "file.txt"))).rejects.toThrow("outside the workspace");
+    await expect(resolveWorkspacePath(workspace, "")).rejects.toThrow("path is required");
+  });
+
+  test("rejects symlinks that point outside the workspace", async () => {
+    if (process.platform === "win32") return;
+    await fs.symlink(outside, path.join(workspace, "link"));
+    await expect(resolveWorkspacePath(workspace, "link/secret.txt")).rejects.toThrow("outside the workspace");
+    await expect(resolveWorkspacePath(workspace, "link/new-dir/new-file.txt")).rejects.toThrow(
+      "outside the workspace",
+    );
+  });
+
+  test("allows symlinks that stay inside the workspace", async () => {
+    if (process.platform === "win32") return;
+    await fs.mkdir(path.join(workspace, "real"));
+    await fs.symlink(path.join(workspace, "real"), path.join(workspace, "alias"));
+    const resolved = await resolveWorkspacePath(workspace, "alias/file.txt");
+    expect(resolved.endsWith(path.join("real", "file.txt"))).toBe(true);
+  });
+});
+
+describe("read / write / edit tools", () => {
+  test("write creates parent directories, read returns numbered lines", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const written = await executeTool("write", { path: "src/a.txt", content: "one\ntwo\nthree\n" }, ctx);
+    expect(written.isError).toBeFalsy();
+    expect(written.content).toBe("Wrote src/a.txt (3 lines).");
+
+    const read = await executeTool("read", { path: "src/a.txt" }, ctx);
+    expect(read.content).toBe("1| one\n2| two\n3| three");
+
+    const slice = await executeTool("read", { path: "src/a.txt", offset: 2, limit: 1 }, ctx);
+    expect(slice.content).toBe("2| two");
+    expect(slice.meta).toMatchObject({ lines: 3, shown: 1 });
+
+    const beyond = await executeTool("read", { path: "src/a.txt", offset: 99 }, ctx);
+    expect(beyond.content).toContain("no lines at offset 99");
+  });
+
+  test("read caps very long lines to bound context", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "long.txt"), "x".repeat(100_000));
+    const result = await executeTool("read", { path: "long.txt" }, ctx);
+    expect(result.content.length).toBeLessThan(65_000);
+    expect(result.content).toContain("output truncated");
+  });
+
+  test("read handles empty files, binary and directories", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "empty.txt"), "");
+    expect((await executeTool("read", { path: "empty.txt" }, ctx)).content).toBe("(empty file)");
+    await fs.writeFile(path.join(workspace, "bin.dat"), Buffer.from([0, 1, 2, 3]));
+    expect((await executeTool("read", { path: "bin.dat" }, ctx)).content).toContain("binary");
+    await fs.mkdir(path.join(workspace, "dir"));
+    expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("not a file");
+  });
+
+  test("edit replaces a unique occurrence and reports counts", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "f.txt"), "alpha\nbeta\nalpha\n");
+    const ok = await executeTool("edit", { path: "f.txt", old_string: "beta", new_string: "BETA" }, ctx);
+    expect(ok.isError).toBeFalsy();
+    expect(ok.content).toContain("replaced 1 occurrence");
+    expect(ok.meta).toMatchObject({ added: 1, removed: 1, replaced: 1 });
+    expect(await fs.readFile(path.join(workspace, "f.txt"), "utf8")).toBe("alpha\nBETA\nalpha\n");
+
+    const duplicate = await executeTool("edit", { path: "f.txt", old_string: "alpha", new_string: "x" }, ctx);
+    expect(duplicate.isError).toBe(true);
+    expect(duplicate.content).toContain("occurs 2 times");
+
+    const missing = await executeTool("edit", { path: "f.txt", old_string: "nope", new_string: "x" }, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toContain("was not found");
+
+    const all = await executeTool(
+      "edit",
+      { path: "f.txt", old_string: "alpha", new_string: "a", replace_all: true },
+      ctx,
+    );
+    expect(all.isError).toBeFalsy();
+    expect(all.meta).toMatchObject({ replaced: 2 });
+    expect(await fs.readFile(path.join(workspace, "f.txt"), "utf8")).toBe("a\nBETA\na\n");
+  });
+
+  test("rejects edits outside the workspace and invalid argument types", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const escaped = await executeTool("write", { path: "../outside/x.txt", content: "no" }, ctx);
+    expect(escaped.isError).toBe(true);
+    expect(escaped.content).toContain("outside the workspace");
+    await expect(fs.stat(path.join(outside, "x.txt"))).rejects.toThrow();
+
+    const badType = await executeTool("read", { path: 42 }, ctx);
+    expect(badType.isError).toBe(true);
+    expect(badType.content).toContain("path must be a string");
+
+    const badLimit = await executeTool("read", { path: "x", limit: 999999 }, ctx);
+    expect(badLimit.isError).toBe(true);
+    expect(badLimit.content).toContain("between");
+  });
+
+  test("edit rejects files larger than the size cap", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "big.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, "a"));
+    const result = await executeTool("edit", { path: "big.txt", old_string: "a", new_string: "b" }, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("too large");
+  });
+
+  test("aborted signal prevents mutating tools from running", async () => {
+    const controller = new AbortController();
+    controller.abort();
+    const result = await executeTool(
+      "write",
+      { path: "aborted.txt", content: "should not exist" },
+      { cwd: workspace, mode: "auto", signal: controller.signal },
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("Aborted");
+    await expect(fs.stat(path.join(workspace, "aborted.txt"))).rejects.toThrow();
+  });
+
+  test("rejects unknown tools", async () => {
+    const result = await executeTool("nope", {}, { cwd: workspace, mode: "auto" });
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe("Unknown tool: nope");
+  });
+});
+
+describe("plan mode", () => {
+  test("only read is allowed; write, edit and bash are refused", async () => {
+    const ctx = { cwd: workspace, mode: "plan" as const };
+    await fs.writeFile(path.join(workspace, "a.txt"), "hello\n");
+
+    const read = await executeTool("read", { path: "a.txt" }, ctx);
+    expect(read.isError).toBeFalsy();
+    expect(read.content).toBe("1| hello");
+
+    for (const [name, args] of [
+      ["write", { path: "new.txt", content: "x" }],
+      ["edit", { path: "a.txt", old_string: "hello", new_string: "bye" }],
+      ["bash", { command: "echo hi" }],
+    ] as const) {
+      const result = await executeTool(name, args as Record<string, unknown>, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("Plan mode is read-only");
+    }
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("hello\n");
+    await expect(fs.stat(path.join(workspace, "new.txt"))).rejects.toThrow();
+  });
+});
+
+describe("bash tool", () => {
+  test("runs in the workspace and reports output and exit code", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const ok = await executeTool("bash", { command: RUN_IN_WORKSPACE }, ctx);
+    expect(ok.isError).toBeFalsy();
+    const parentBase = path.basename(path.dirname(workspace));
+    expect(ok.content).toContain("exit code 0");
+    expect(ok.content).toContain("hello");
+    expect(ok.content.replace(/\\/g, "/")).toContain(`${parentBase}/workspace`);
+    expect(ok.meta?.exitCode).toBe(0);
+
+    const fail = await executeTool(
+      "bash",
+      { command: `bun -e "process.stderr.write('bad'); process.exit(3)"` },
+      ctx,
+    );
+    expect(fail.isError).toBe(true);
+    expect(fail.content).toContain("exit code 3");
+    expect(fail.content).toContain("bad");
+  });
+
+  test("times out long commands including piped children", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const started = Date.now();
+    const result = await executeTool("bash", { command: LONG_TREE_COMMAND, timeout_ms: 1000 }, ctx);
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("timed out after 1000ms");
+    expect(result.meta?.timedOut).toBe(true);
+  }, 15_000);
+
+  test("abort kills a running command promptly", async () => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(), 100);
+    const started = Date.now();
+    const result = await executeTool(
+      "bash",
+      { command: LONG_TREE_COMMAND },
+      { cwd: workspace, mode: "auto", signal: controller.signal },
+    );
+    expect(Date.now() - started).toBeLessThan(4000);
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("aborted");
+  }, 15_000);
+
+  test("decodes multi-byte UTF-8 split across chunks without corruption", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(function(){ process.stdout.write(Buffer.from([0x81])); }, 100)"`;
+    const result = await executeTool("bash", { command }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("ก");
+    expect(result.content).not.toContain("\uFFFD");
+  });
+
+  test("validates command and timeout arguments", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    expect((await executeTool("bash", { command: "   " }, ctx)).isError).toBe(true);
+    const bad = await executeTool("bash", { command: "echo hi", timeout_ms: 10 }, ctx);
+    expect(bad.isError).toBe(true);
+    expect(bad.content).toContain("between");
+  });
+
+  test("caps very large output", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const result = await executeTool("bash", { command: `bun -e "console.log('abcdefghij\\n'.repeat(5000))"` }, ctx);
+    expect(result.meta?.truncated).toBe(true);
+    expect(result.content.length).toBeLessThan(40_000);
+  });
+});
+
+test("registry exposes exactly four tools with object schemas", () => {
+  expect(TOOLS.map((tool) => tool.definition.name)).toEqual(["read", "write", "edit", "bash"]);
+  for (const tool of TOOLS) {
+    expect(tool.definition.parameters.type).toBe("object");
+  }
+});
