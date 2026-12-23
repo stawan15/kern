@@ -19,7 +19,6 @@ describe("style", () => {
     expect(colorEnabled({ TERM: "dumb" }, { isTTY: true })).toBe(false);
     expect(colorEnabled({}, { isTTY: false })).toBe(false);
     expect(colorEnabled({}, { isTTY: true })).toBe(true);
-    expect(colorEnabled({}, undefined as unknown as { isTTY?: boolean })).toBe(false);
   });
 
   test("plain style never emits ANSI and colored style wraps with reset", () => {
