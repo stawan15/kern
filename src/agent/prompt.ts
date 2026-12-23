@@ -24,9 +24,9 @@ export async function loadProjectInstructions(cwd: string): Promise<string> {
       let text = buffer.subarray(0, bytesRead).toString("utf8");
       if (truncatedBytes) text = text.replace(/\uFFFD+$/, "");
       const trimmed = text.trim();
-      if (trimmed.length <= MAX_PROJECT_INSTRUCTIONS && !truncatedBytes) return trimmed;
-      const chars = Array.from(trimmed).slice(0, MAX_PROJECT_INSTRUCTIONS).join("");
-      return chars + "\n... (project instructions truncated)";
+      const chars = Array.from(trimmed);
+      if (chars.length <= MAX_PROJECT_INSTRUCTIONS && !truncatedBytes) return trimmed;
+      return chars.slice(0, MAX_PROJECT_INSTRUCTIONS).join("") + "\n... (project instructions truncated)";
     } finally {
       await handle.close();
     }

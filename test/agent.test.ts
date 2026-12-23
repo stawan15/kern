@@ -84,7 +84,7 @@ describe("agent loop", () => {
       },
       {
         events: [
-          { type: "tool_call", call: { id: "c3", name: "bash", arguments: '{"command":"cat a.txt"}' } },
+          { type: "tool_call", call: { id: "c3", name: "bash", arguments: JSON.stringify({ command: `bun -e "console.log((await Bun.file('a.txt').text()).trim())"` }) } },
         ],
       },
       { events: [{ type: "text", text: "done" }] },
@@ -190,7 +190,14 @@ describe("agent loop", () => {
     const provider = new ScriptedProvider([
       {
         events: [
-          { type: "tool_call", call: { id: "c1", name: "bash", arguments: '{"command":"sleep 5"}' } },
+          {
+            type: "tool_call",
+            call: {
+              id: "c1",
+              name: "bash",
+              arguments: JSON.stringify({ command: `bun -e "setTimeout(function(){}, 5000)"` }),
+            },
+          },
           {
             type: "tool_call",
             call: {
@@ -232,6 +239,10 @@ describe("prompt", () => {
     const unicode = await loadProjectInstructions(workspace);
     expect(unicode).not.toContain("\uFFFD");
     expect(unicode).toContain("truncated");
+    await fs.writeFile(path.join(workspace, "AGENTS.md"), "😀".repeat(7000));
+    const withinLimit = await loadProjectInstructions(workspace);
+    expect(withinLimit).toBe("😀".repeat(7000));
+    expect(withinLimit).not.toContain("truncated");
   });
 
   test("rejects AGENTS.md symlinks that escape the workspace", async () => {

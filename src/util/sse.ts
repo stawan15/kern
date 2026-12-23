@@ -50,7 +50,10 @@ export async function* parseSSE(
         const line = buffer.slice(0, newline);
         buffer = buffer.slice(newline + 1);
         const event = feedLine(line);
-        if (event !== null) yield event;
+        if (event !== null) {
+          if (signal?.aborted) throw new Error("aborted");
+          yield event;
+        }
         newline = buffer.indexOf("\n");
       }
     }

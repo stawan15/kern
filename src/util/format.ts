@@ -21,19 +21,25 @@ export function firstLine(s: string): string {
   return line.replace(/\s+$/, "");
 }
 
+const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function graphemes(text: string): string[] {
+  return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
+}
+
 export function truncate(s: string, max: number): string {
   if (max <= 0) return "";
-  const chars = Array.from(s);
-  if (chars.length <= max) return s;
+  const parts = graphemes(s);
+  if (parts.length <= max) return s;
   if (max <= 3) return ".".repeat(max);
-  return chars.slice(0, max - 3).join("") + "...";
+  return parts.slice(0, max - 3).join("") + "...";
 }
 
 function sliceUtf8(text: string, maxBytes: number): string {
   if (Buffer.byteLength(text, "utf8") <= maxBytes) return text;
   let out = "";
   let bytes = 0;
-  for (const ch of text) {
+  for (const ch of graphemes(text)) {
     const len = Buffer.byteLength(ch, "utf8");
     if (bytes + len > maxBytes) break;
     out += ch;

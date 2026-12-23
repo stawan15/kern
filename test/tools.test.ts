@@ -5,6 +5,9 @@ import path from "node:path";
 import { executeTool, TOOLS } from "../src/tools/index.ts";
 import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
 
+const RUN_IN_WORKSPACE = `bun -e "console.log('hello'); console.log(process.cwd())"`;
+const LONG_TREE_COMMAND = `bun -e "Bun.spawn([process.execPath, '-e', 'setTimeout(function(){}, 5000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); setTimeout(function(){}, 5000)"`;
+
 let workspace: string;
 let outside: string;
 
@@ -188,7 +191,7 @@ describe("plan mode", () => {
 describe("bash tool", () => {
   test("runs in the workspace and reports output and exit code", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
-    const ok = await executeTool("bash", { command: "printf 'hello\\n' && pwd" }, ctx);
+    const ok = await executeTool("bash", { command: RUN_IN_WORKSPACE }, ctx);
     expect(ok.isError).toBeFalsy();
     const parentBase = path.basename(path.dirname(workspace));
     expect(ok.content).toContain("exit code 0");
@@ -209,7 +212,7 @@ describe("bash tool", () => {
   test("times out long commands including piped children", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     const started = Date.now();
-    const result = await executeTool("bash", { command: "sleep 5 | cat", timeout_ms: 1000 }, ctx);
+    const result = await executeTool("bash", { command: LONG_TREE_COMMAND, timeout_ms: 1000 }, ctx);
     expect(Date.now() - started).toBeLessThan(4000);
     expect(result.isError).toBe(true);
     expect(result.content).toContain("timed out after 1000ms");
@@ -222,7 +225,7 @@ describe("bash tool", () => {
     const started = Date.now();
     const result = await executeTool(
       "bash",
-      { command: "sleep 5 | cat" },
+      { command: LONG_TREE_COMMAND },
       { cwd: workspace, mode: "auto", signal: controller.signal },
     );
     expect(Date.now() - started).toBeLessThan(4000);
@@ -232,7 +235,7 @@ describe("bash tool", () => {
 
   test("decodes multi-byte UTF-8 split across chunks without corruption", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
-    const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(() => process.stdout.write(Buffer.from([0x81])), 100)"`;
+    const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(function(){ process.stdout.write(Buffer.from([0x81])); }, 100)"`;
     const result = await executeTool("bash", { command }, ctx);
     expect(result.isError).toBeFalsy();
     expect(result.content).toContain("ก");
@@ -249,7 +252,7 @@ describe("bash tool", () => {
 
   test("caps very large output", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
-    const result = await executeTool("bash", { command: "yes abcdefghij | head -n 5000" }, ctx);
+    const result = await executeTool("bash", { command: `bun -e "console.log('abcdefghij\\n'.repeat(5000))"` }, ctx);
     expect(result.meta?.truncated).toBe(true);
     expect(result.content.length).toBeLessThan(40_000);
   });

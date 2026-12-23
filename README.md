@@ -121,8 +121,9 @@ Tools:
   directories.
 - `edit` — exact string replacement; fails when the old text is missing or
   ambiguous unless `replace_all` is true.
-- `bash` — run a shell command in the workspace root with a timeout (default
-  30s, max 300s) and capped output.
+- `bash` — run a command through the system shell (`/bin/sh` on macOS/Linux,
+  `cmd.exe` on Windows) in the workspace root with a timeout (default 30s, max
+  300s) and capped output.
 
 File tools reject paths that escape the workspace, including through symlinks.
 `bash` starts in the workspace root but is a normal shell command, not a

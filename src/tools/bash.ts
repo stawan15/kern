@@ -13,7 +13,7 @@ export const bashTool: Tool = {
   definition: {
     name: "bash",
     description:
-      "Run a shell command in the workspace root. Returns exit code and captured stdout/stderr. Use for searching, building and testing.",
+      "Run a command via the system shell in the workspace root. Returns exit code and captured stdout/stderr. Use for searching, building and testing.",
     parameters: {
       type: "object",
       properties: {
@@ -100,6 +100,7 @@ export const bashTool: Tool = {
       const scheduleFallback = () => {
         if (killFallback) return;
         killFallback = setTimeout(() => {
+          directKill();
           child.stdout?.destroy();
           child.stderr?.destroy();
           finish(null, "SIGKILL");
@@ -123,6 +124,9 @@ export const bashTool: Tool = {
               windowsHide: true,
             });
             killer.on("error", directKill);
+            killer.on("close", (code) => {
+              if (code !== 0) directKill();
+            });
             scheduleFallback();
             return;
           } catch {

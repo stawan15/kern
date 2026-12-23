@@ -18,6 +18,14 @@ test("truncate counts code points and never splits emoji surrogate pairs", () =>
   expect(truncate("น้ำ".repeat(10), 6)).not.toContain("\uFFFD");
 });
 
+test("truncate respects grapheme clusters for Thai marks and emoji ZWJ sequences", () => {
+  const thai = "น้ำ".repeat(6);
+  expect(truncate(thai, 5)).toBe("น้ำน้ำ...");
+  expect(truncate(thai, 5)).not.toContain("\uFFFD");
+  const family = "👨‍👩‍👧‍👦";
+  expect(truncate(family.repeat(5), 4)).toBe(`${family}...`);
+});
+
 test("clipLines caps by UTF-8 bytes and preserves multi-byte characters", () => {
   const thai = "ก".repeat(30); // 90 bytes
   const clipped = clipLines(thai, 100, 30);
@@ -30,6 +38,12 @@ test("clipLines caps by UTF-8 bytes and preserves multi-byte characters", () => 
   const emoji = "😀".repeat(20); // 80 bytes
   const emojiClipped = clipLines(emoji, 100, 21);
   expect(emojiClipped).toBe("😀😀😀😀😀\n... output truncated (80 bytes)");
+
+  const cluster = "น้ำ";
+  const clusterBytes = Buffer.byteLength(cluster, "utf8");
+  const clusterClipped = clipLines(cluster.repeat(10), 100, clusterBytes * 3 + 2);
+  expect(clusterClipped.split("\n")[0]).toBe(cluster.repeat(3));
+  expect(clusterClipped).not.toContain("\uFFFD");
 });
 
 test("clipLines caps line count with a note", () => {
