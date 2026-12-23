@@ -1,6 +1,8 @@
-# Kern
+<p align="center">
+  <img src="assets/logo.svg" alt="Kern" width="460">
+</p>
 
-A small, clean coding harness for the terminal.
+<p align="center">A small, clean coding harness for the terminal.</p>
 
 Kern takes a plain problem statement, streams an answer, and uses four tools to
 read, write, edit and run code in the current project. It runs on Bun with
@@ -111,9 +113,38 @@ End a line with `\` to continue on the next line. Press Ctrl-C during a turn to
 interrupt it; press Ctrl-C at an empty prompt to exit.
 
 The interactive interface is plain scrollback (`> ` prompt, `ok` / `failed`
-marks, tool activity lines and a one-line turn receipt). It reflows naturally
-when the terminal is resized or tiled. `NO_COLOR` and `TERM=dumb` disable ANSI
+marks, tool activity lines and a quiet turn receipt). It reflows naturally when
+the terminal is resized or tiled. `NO_COLOR` and `TERM=dumb` disable ANSI
 styling.
+
+## Interface
+
+The header is a compact ASCII mark plus model, mode and workspace. Tool calls
+get one aligned line each, and every turn ends with a quiet receipt:
+
+```text
+  >_  kern 0.1.0
+      model  opencode-go/deepseek-v4.1-flash
+      mode   auto
+      cwd    /Users/you/kern
+  Type /help for commands, /exit to quit.
+
+> add a --json flag to the CLI
+
+  read   src/args.ts  184 lines
+  edit   src/args.ts  +12 -1
+  bash   bun test  ok  1.4s
+
+  ok  3.2s  3 tools  2.4k in / 412 out
+```
+
+All terminal marks are plain ASCII and copy-friendly; styling uses basic ANSI
+only and is disabled by `NO_COLOR` or `TERM=dumb`. Brand assets live in
+`assets/`:
+
+- `assets/logo.svg` / `assets/logo.png` - horizontal lockup for README and docs
+- `assets/logo-mark.svg` / `assets/logo-mark.png` - square terminal mark
+- `assets/logo.txt` - plain-text mark
 
 ## Modes and tools
 
