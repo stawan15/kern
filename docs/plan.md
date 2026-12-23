@@ -1,0 +1,200 @@
+# Kern v0.1 — Plan
+
+## What we are building
+**Kern** is a small, clean coding harness for the terminal. It takes a plain
+problem statement, streams an answer, and uses four tools to read, write, edit
+and run code in the current project. The feel is Pi-like minimalism with a
+clean CLI/scrollback interface: no dashboard, no box-everything, no decorative
+glyph set, no telemetry.
+
+## North star
+- **Quiet shell, useful work.** The terminal transcript is the interface; user
+  prompts (`> `), tool activity and assistant text are the only persistent UI.
+- **Small and honest.** A minimal system prompt, four tools, one visible agent
+  loop, explicit errors, and no hidden upgrades, analytics or background
+  network calls.
+- **Responsive by construction.** Normal terminal scrollback (no alternate
+  screen or fixed layout) reflows naturally when the window is resized or
+  tiled.
+- **Copy-first.** User text, answers, code and tool output are plain and
+  selectable; styling never becomes part of copied content.
+
+## Tech stack (chosen)
+**Bun 1.4 + TypeScript (strict, ESM) + zero runtime dependencies.**
+
+Why this is the best fit:
+- **Pi-adjacent ecosystem:** provider APIs, streaming SSE/JSON and agent loops
+  are first-class in TypeScript; weak/absent external SDKs are not needed.
+- **Single-file binaries:** `bun build --compile` produces standalone binaries
+  for macOS/Linux/Windows without a runtime installed; startup and build are
+  fast for an interactive CLI.
+- **Tiny supply chain:** zero runtime dependencies (only `typescript` and
+  `@types/bun` as dev dependencies); Node built-ins cover readline, fs,
+  process spawning, HTTP and crypto.
+- **Fast feedback:** `bun test`, strict `tsc --noEmit` and a native Bun build
+  keep the loop instantaneous; tests can use Bun's built-in HTTP server for
+  deterministic mock provider streams.
+- **Clean TUI without a framework:** a small ANSI line renderer over normal
+  scrollback gives the Pi vibe (readable, quick, resizable) without the
+  layout/bug surface of a full-screen TUI toolkit.
+
+## Architecture
+```
+src/cli.ts                 CLI flags, startup, REPL/headless dispatch
+src/args.ts                tiny strict flag parser + help/version
+src/config.ts              env/flag provider+model+session resolution
+src/providers/
+  types.ts                 Provider, ChatRequest, StreamEvent types
+  openai.ts                OpenAI-compatible streaming chat completions
+  anthropic.ts             Anthropic Messages streaming
+  index.ts                 provider presets, key env, auto-detection
+src/agent/
+  prompt.ts                minimal system prompt + project AGENTS.md
+  loop.ts                  agent turn loop, tool execution, events
+src/tools/
+  index.ts                 read / write / edit / bash registry + JSON schemas
+  read.ts                  workspace-confined file read (offset/limit)
+  write.ts                 workspace-confined file write
+  edit.ts                  exact unique string replace (+ replace_all)
+  bash.ts                  shell command with timeout/output cap
+src/session.ts             JSONL transcript persistence (0600) + --continue
+src/terminal/
+  style.ts                 ANSI styling, NO_COLOR aware
+  transcript.ts            line-based clean markdown/answer renderer
+  repl.ts                  readline prompt/repl loop
+src/util/
+  sse.ts                   SSE line parser
+  paths.ts                 workspace boundary checks
+  text.ts                  truncation/line counting helpers
+```
+Data flow:
+`CLI -> config -> Provider stream -> Agent loop -> tool registry -> events -> transcript renderer -> terminal`
+with every message also appended to an optional JSONL session.
+
+## Providers (v0.1)
+Preset profiles (all overridable via `--provider`, `--model`, `--base-url`):
+- **openai** — `OPENAI_API_KEY`, `https://api.openai.com/v1` (OpenAI-compatible)
+- **anthropic** — `ANTHROPIC_API_KEY`, native Messages API
+- **openrouter** — `OPENROUTER_API_KEY`
+- **groq** — `GROQ_API_KEY`
+- **deepseek** — `DEEPSEEK_API_KEY`
+- **xai** — `XAI_API_KEY`
+- **mistral** — `MISTRAL_API_KEY`
+- **gemini** — `GEMINI_API_KEY` via Google's OpenAI-compatible endpoint
+- **ollama** — local `http://localhost:11434/v1` (keyless)
+- **lmstudio** — local `http://localhost:1234/v1` (keyless)
+- **custom** — `--base-url` + `KERN_API_KEY` (OpenAI-compatible)
+
+Auto-detect picks the first configured provider key when `--provider` is
+omitted; `KERN_MODEL` or `--model` overrides the default model.
+Only provider API calls leave the machine — no telemetry, update checks or
+background requests.
+
+## Modes and tools
+Only two modes, matching the user's preference.
+- **auto** (default): tools run directly inside the workspace.
+- **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
+  message; `read` still works.
+
+Tools (exactly four):
+1. **read** — read a workspace file with optional line `offset`/`limit`;
+   bounded output; returns numbered lines.
+2. **write** — write a workspace file (creates parent dirs); shows line count.
+3. **edit** — exact-string replacement; fails if old text is missing or
+   ambiguous; `replace_all` optional; reports `+added -removed`.
+4. **bash** — run a shell command in the workspace; configurable timeout
+   (default 30s); output capped (lines/bytes); returns exit code and output.
+
+Workspace boundary: file tools resolve paths against the workspace and reject
+paths outside it; bash runs with `cwd = workspace`. No credential files are
+read implicitly; secrets are never stored in config or sessions.
+
+## CLI / TUI
+- Interactive scrollback REPL on a TTY:
+  - startup: `kern 0.1.0 · provider/model · mode · cwd` (one quiet line)
+  - prompt: `> ` with readline editing/history; `\` continuation for a second
+    line; `/exit`, `/quit`, `/clear`, `/help` local commands
+  - assistant text streamed through a line renderer: sentence-case bold
+    headings, clean paragraphs, `-` bullets, subtly colored inline code, code
+    blocks with syntax-free but readable indentation; `NO_COLOR` respected
+  - tool activity: `  read  path  42 lines`, `  edit  path  +3 -1`,
+    `  bash  command  ok 1.2s` / `failed 1`; no decorative glyphs
+  - turn receipt: `  ok  2.1s · 2 tools · 1.2k in / 180 out` (metrics shown
+    only when the provider reports usage)
+- Non-interactive: `kern -p "prompt"` prints the final answer to stdout
+  (tool activity to stderr), suitable for piping/scripts.
+- `/help` and `--help` use plain ASCII text; no brackets around every tag.
+
+## Sessions
+- JSONL per session in `~/.config/kern/sessions/<id>.jsonl` (or
+  `$KERN_CONFIG_DIR/sessions`), directories/files created 0700/0600.
+- Default: new session each run; `--continue` resumes the latest session for
+  the current workspace; `--session <id>` resumes a specific one.
+- Persisted messages are the canonical conversation messages (user, assistant
+  with tool calls, tool results); on resume, tool results are replayed as
+  context.
+
+## Safety and privacy
+- No telemetry, no update checks, no hidden network calls.
+- API keys come from environment variables (or `KERN_API_KEY` for custom);
+  never written to disk, never logged. Session writer redacts configured key
+  values before writing.
+- File tools reject paths escaping the workspace; plan mode is read-only.
+- Shell tool output and file reads are capped to avoid flooding context.
+
+## Non-goals for v0.1
+No MCP, extensions, skills, images, subagents inside the harness, multiple
+session tabs, themes, permission prompt UI, streaming markdown AST, web UI,
+package manager installers, or releases. Keep the core understandable in one
+sitting.
+
+## Workflow and subagent roles
+Repository workflow: **plan → process → MR → review → approve → merge**.
+Role definitions live in `.opencode/agents/`:
+- `planner` — turns a request into a concise implementation plan (docs only).
+- `implementer` — executes the plan in small, tested changes.
+- `reviewer` — read-only correctness/security/test review with findings and a
+  verdict.
+- `qa` — runs typecheck/tests/build and reports reproducible failures.
+- `release` — release checklist and artifact verification when requested.
+
+## Task checklist
+### Phase 0 — Repo & plan
+- [x] Create repository, plan (`docs/plan.md`), role files and repo guidance.
+### Phase 1 — Foundation
+- [ ] `package.json`, `tsconfig.json`, `.gitignore`, MIT license, README stub.
+- [ ] CLI flag parsing/help/version; config resolution from flags/env.
+- [ ] SSE parser helper + terminal style/transcript primitives.
+### Phase 2 — Providers
+- [ ] OpenAI-compatible streaming client + presets/auto-detect.
+- [ ] Anthropic Messages streaming client.
+- [ ] Mock-server tests for text, tool calls and errors.
+### Phase 3 — Tools & agent loop
+- [ ] read/write/edit/bash with workspace boundary, plan mode and caps.
+- [ ] minimal prompt + AGENTS.md loading.
+- [ ] agent loop with streaming events, tool iteration, errors, usage/duration.
+- [ ] tests for every tool, path escape, plan mode, mock agent turns.
+### Phase 4 — UI & sessions
+- [ ] transcripts renderer (clean CLI markdown, NO_COLOR).
+- [ ] readline REPL with history, `/help`, `/clear`, `/exit`, continuation.
+- [ ] headless `-p` output; JSONL sessions + `--continue`/`--session`.
+- [ ] CLI integration test against a local mock provider server.
+### Phase 5 — Verification & docs
+- [ ] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
+- [ ] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
+- [ ] GitHub Actions CI workflow (linux/macos/windows) and GitLab MR review flow.
+
+## Acceptance criteria
+1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a
+   configured or mock OpenAI-compatible/Anthropic provider, with streaming in
+   the interactive REPL.
+2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
+   `bash`), reports clear errors, and is read-only in `plan` mode.
+3. File tools cannot touch paths outside the workspace; secrets are never
+   persisted; no network request happens except the chosen provider.
+4. The terminal UI is readable at 40–200 columns with Thai/emoji/SARA AM,
+   reflows naturally on resize/tiling, uses plain ASCII marks and respects
+   `NO_COLOR`.
+5. Sessions save/resume with `--continue`/`--session` and are 0600.
+6. `bun run typecheck`, `bun test`, `bun run build` all pass; no runtime
+   dependencies; CI workflow is ready.
