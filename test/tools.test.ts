@@ -173,7 +173,11 @@ describe("bash tool", () => {
     expect(ok.content.replace(/\\/g, "/")).toContain(`${parentBase}/workspace`);
     expect(ok.meta?.exitCode).toBe(0);
 
-    const fail = await executeTool("bash", { command: "echo bad >&2; exit 3" }, ctx);
+    const fail = await executeTool(
+      "bash",
+      { command: `bun -e "process.stderr.write('bad'); process.exit(3)"` },
+      ctx,
+    );
     expect(fail.isError).toBe(true);
     expect(fail.content).toContain("exit code 3");
     expect(fail.content).toContain("bad");
