@@ -140,7 +140,10 @@ describe("CLI", () => {
   test("prints help and version", async () => {
     const help = await runCli(["--help"]);
     expect(help.code).toBe(0);
+    expect(help.stdout).toContain("  >_  kern - a small, clean coding harness");
     expect(help.stdout).toContain("Usage:");
+    expect(help.stdout).toContain("Modes:");
+    expect(help.stdout).toContain("Examples:");
     expect(help.stdout).toContain("--mode <mode>");
     expect(help.stdout).toContain("opencode-go");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
@@ -361,7 +364,10 @@ describe("CLI", () => {
       stdin: "/help\nhello\n/clear\n/exit\n",
     });
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("kern 0.1.0  custom/mock-model  mode=auto");
+    expect(result.stdout).toContain("  >_  kern 0.1.0");
+    expect(result.stdout).toContain("      model  custom/mock-model");
+    expect(result.stdout).toContain("      mode   auto");
+    expect(result.stdout).toContain("  Type /help for commands, /exit to quit.");
     expect(result.stdout).toContain("Commands:");
     expect(result.stdout).toContain("OK from mock");
     expect(result.stdout).toContain("conversation cleared");

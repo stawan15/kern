@@ -5,6 +5,7 @@ import {
   formatBanner,
   formatMarkdownLine,
   formatReceipt,
+  formatReplHelp,
   formatToolLine,
   StreamRenderer,
 } from "../src/terminal/transcript.ts";
@@ -157,12 +158,40 @@ describe("tool, receipt and banner lines", () => {
     expect(full).not.toMatch(/[^\x20-\x7e]/);
   });
 
-  test("banner is one plain line with model, mode and cwd", () => {
-    const banner = formatBanner(
-      { version: "0.1.0", model: "openai/gpt", mode: "auto", cwd: "/work" },
-      plain,
+  test("banner is a compact ASCII header with mark, version, model, mode and cwd", () => {
+    const info = { version: "0.1.0", model: "openai/gpt", mode: "auto", cwd: "/work" };
+    const banner = formatBanner(info, plain);
+    expect(banner).toBe(
+      ["  >_  kern 0.1.0", "      model  openai/gpt", "      mode   auto", "      cwd    /work"].join("\n"),
     );
-    expect(banner).toBe("kern 0.1.0  openai/gpt  mode=auto  /work");
-    expect(banner).not.toMatch(/[^\x20-\x7e]/);
+    expect(banner).not.toMatch(/[^\x20-\x7e\n]/);
+    const styled = formatBanner(info, color);
+    expect(styled).toContain("\x1b[");
+    expect(styled.replace(/\x1b\[[0-9;]*m/g, "")).toBe(banner);
+  });
+
+  test("REPL help formats clean aligned commands and respects color", () => {
+    const plainHelp = formatReplHelp(plain);
+    expect(plainHelp).toBe(
+      [
+        "Commands:",
+        "  /help    show this help",
+        "  /clear   clear the conversation and start a new session",
+        "  /exit    quit (also /quit)",
+        "End a line with \\ to continue on the next line.",
+      ].join("\n") + "\n",
+    );
+    expect(plainHelp).not.toMatch(/[^\x20-\x7e\n]/);
+    const colored = formatReplHelp(color);
+    expect(colored).toContain("\x1b[");
+    expect(colored.replace(/\x1b\[[0-9;]*m/g, "")).toBe(plainHelp);
+  });
+
+  test("colored tool names keep the same plain text when ANSI is stripped", () => {
+    const tool = { name: "read", target: "a.ts", detail: "42 lines", ok: true, durationMs: 120 };
+    expect(formatToolLine(tool, plain)).toBe("  read   a.ts  42 lines");
+    const colored = formatToolLine(tool, color);
+    expect(colored).toContain("\x1b[36m");
+    expect(colored.replace(/\x1b\[[0-9;]*m/g, "")).toBe("  read   a.ts  42 lines");
   });
 });
