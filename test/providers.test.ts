@@ -316,6 +316,7 @@ describe("resolveProvider", () => {
         .apiKey,
     ).toBe("oc_sk_main");
     expect(resolveProvider({ env: { OPENCODE_API_KEY: "oc_sk_main" } }).name).toBe("opencode-go");
+    expect(resolveProvider({ env: { OPENCODE_GO_API_KEY: "oc_sk_alt" } }).name).toBe("opencode-go");
     expect(() => resolveProvider({ provider: "opencode-go", env: {} })).toThrow("OPENCODE_API_KEY");
   });
 });

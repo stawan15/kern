@@ -155,6 +155,7 @@ Provider API keys come from environment variables:
   OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY,
   DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY
   KERN_API_KEY for custom OpenAI-compatible endpoints
+  OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) for opencode-go
   ollama and lmstudio are keyless local presets.
 
 REPL commands: /help, /clear, /exit

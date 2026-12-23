@@ -316,6 +316,40 @@ describe("CLI", () => {
     expect(result.stderr).toContain("no previous session");
   });
 
+  test("interactive REPL rotates opencode-go session header on /clear with --no-session", async () => {
+    requests = [];
+    mode = "text";
+    const workspace = path.join(tmpRoot, "ws-opencode-go-repl");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(
+      [
+        "--provider",
+        "opencode-go",
+        "--base-url",
+        baseUrl,
+        "--model",
+        "deepseek-v4.1-flash",
+        "--no-session",
+      ],
+      {
+        cwd: workspace,
+        env: {
+          OPENCODE_API_KEY: "oc_sk_test_key",
+          NO_COLOR: "1",
+          KERN_CONFIG_DIR: path.join(tmpRoot, "config-opencode-go-repl"),
+        },
+        stdin: "first\n/clear\nsecond\n/exit\n",
+      },
+    );
+    expect(result.code).toBe(0);
+    expect(requests).toHaveLength(2);
+    const first = requests[0]?.session ?? "";
+    const second = requests[1]?.session ?? "";
+    expect(first).toMatch(/^ses_[0-9a-f]{24}$/);
+    expect(second).toMatch(/^ses_[0-9a-f]{24}$/);
+    expect(second).not.toBe(first);
+  });
+
   test("interactive REPL handles /help, a prompt, /clear and /exit", async () => {
     requests = [];
     mode = "text";
