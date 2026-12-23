@@ -1,0 +1,39 @@
+import type { Mode, ToolSchema } from "../types.ts";
+
+export interface ToolContext {
+  cwd: string;
+  mode: Mode;
+  signal?: AbortSignal;
+}
+
+export interface ToolResult {
+  content: string;
+  isError?: boolean;
+  meta?: Record<string, unknown>;
+}
+
+export interface Tool {
+  definition: ToolSchema;
+  execute(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
+}
+
+export function requireString(args: Record<string, unknown>, key: string): string {
+  const value = args[key];
+  if (typeof value !== "string") throw new Error(`${key} must be a string`);
+  return value;
+}
+
+export function optionalInteger(
+  args: Record<string, unknown>,
+  key: string,
+  min: number,
+  max: number,
+): number | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "number" || !Number.isInteger(value)) {
+    throw new Error(`${key} must be an integer`);
+  }
+  if (value < min || value > max) throw new Error(`${key} must be between ${min} and ${max}`);
+  return value;
+}

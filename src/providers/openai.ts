@@ -1,0 +1,178 @@
+import type { ChatRequest, Message, Provider, StreamEvent, ToolCall, Usage } from "../types.ts";
+import { truncate } from "../util/format.ts";
+import { parseSSE } from "../util/sse.ts";
+import { ProviderError } from "./errors.ts";
+
+export interface OpenAIProviderOptions {
+  baseUrl: string;
+  apiKey: string;
+  headers?: Record<string, string>;
+}
+
+function parseArguments(raw: string): Record<string, unknown> {
+  if (!raw.trim()) return {};
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : {};
+  } catch {
+    return {};
+  }
+}
+
+export function mapOpenAIMessages(system: string, messages: Message[]): unknown[] {
+  const out: unknown[] = [{ role: "system", content: system }];
+  for (const m of messages) {
+    if (m.role === "system") continue;
+    if (m.role === "user") {
+      out.push({ role: "user", content: m.content });
+      continue;
+    }
+    if (m.role === "assistant") {
+      const wire: Record<string, unknown> = {
+        role: "assistant",
+        content: m.content.length > 0 ? m.content : null,
+      };
+      if (m.toolCalls && m.toolCalls.length > 0) {
+        wire.tool_calls = m.toolCalls.map((call) => ({
+          id: call.id,
+          type: "function",
+          function: { name: call.name, arguments: call.arguments || "{}" },
+        }));
+      }
+      out.push(wire);
+      continue;
+    }
+    out.push({ role: "tool", tool_call_id: m.toolCallId, content: m.content });
+  }
+  return out;
+}
+
+interface PendingToolCall {
+  id: string;
+  name: string;
+  arguments: string;
+}
+
+export class OpenAIProvider implements Provider {
+  readonly id = "openai";
+  private readonly baseUrl: string;
+  private readonly apiKey: string;
+  private readonly extraHeaders: Record<string, string>;
+
+  constructor(opts: OpenAIProviderOptions) {
+    this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
+    this.apiKey = opts.apiKey;
+    this.extraHeaders = opts.headers ?? {};
+  }
+
+  async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
+    const url = `${this.baseUrl}/chat/completions`;
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      ...this.extraHeaders,
+    };
+    if (this.apiKey) headers.Authorization = `Bearer ${this.apiKey}`;
+
+    const body = {
+      model: req.model,
+      stream: true,
+      messages: mapOpenAIMessages(req.system, req.messages),
+      tools: req.tools.map((tool) => ({
+        type: "function",
+        function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+      })),
+    };
+
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify(body),
+        ...(req.signal ? { signal: req.signal } : {}),
+      });
+    } catch (error) {
+      if (req.signal?.aborted) throw new ProviderError("request aborted");
+      throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
+    }
+    if (!res.ok) {
+      const text = await res.text().catch(() => "");
+      throw new ProviderError(`provider request failed (${res.status}): ${truncate(text.trim(), 400)}`, res.status);
+    }
+    if (!res.body) throw new ProviderError("provider returned an empty response body");
+
+    const pending = new Map<number, PendingToolCall>();
+    for await (const data of parseSSE(res.body, req.signal)) {
+      if (data === "[DONE]") break;
+      let json: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(data);
+        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+        json = parsed as Record<string, unknown>;
+      } catch {
+        continue;
+      }
+
+      if (json.error) {
+        const err = json.error as Record<string, unknown>;
+        const message = typeof err.message === "string" ? err.message : "provider stream error";
+        throw new ProviderError(message);
+      }
+
+      if (json.usage && typeof json.usage === "object") {
+        const u = json.usage as Record<string, unknown>;
+        const usage: Usage = {};
+        if (typeof u.prompt_tokens === "number") usage.inputTokens = u.prompt_tokens;
+        if (typeof u.completion_tokens === "number") usage.outputTokens = u.completion_tokens;
+        const details = u.prompt_tokens_details as Record<string, unknown> | undefined;
+        if (details && typeof details.cached_tokens === "number") usage.cacheReadTokens = details.cached_tokens;
+        yield { type: "usage", usage };
+      }
+
+      const choices = json.choices;
+      if (!Array.isArray(choices)) continue;
+      const choice = choices[0] as Record<string, unknown> | undefined;
+      const delta = choice?.delta as Record<string, unknown> | undefined;
+      if (!delta) continue;
+
+      if (typeof delta.content === "string" && delta.content.length > 0) {
+        yield { type: "text", text: delta.content };
+      }
+
+      if (Array.isArray(delta.tool_calls)) {
+        for (const rawCall of delta.tool_calls) {
+          if (rawCall === null || typeof rawCall !== "object") continue;
+          const call = rawCall as Record<string, unknown>;
+          const index = typeof call.index === "number" ? call.index : 0;
+          let current = pending.get(index);
+          if (!current) {
+            current = { id: "", name: "", arguments: "" };
+            pending.set(index, current);
+          }
+          if (typeof call.id === "string" && call.id) current.id = call.id;
+          const fn = call.function as Record<string, unknown> | undefined;
+          if (fn) {
+            if (typeof fn.name === "string") current.name += fn.name;
+            if (typeof fn.arguments === "string") current.arguments += fn.arguments;
+          }
+        }
+      }
+    }
+
+    const indices = [...pending.keys()].sort((a, b) => a - b);
+    for (const index of indices) {
+      const call = pending.get(index);
+      if (!call || !call.name) continue;
+      const finished: ToolCall = {
+        id: call.id || `call_${index}`,
+        name: call.name,
+        arguments: call.arguments || "{}",
+      };
+      // Validate/normalize JSON only; the raw string is sent back/recorded.
+      parseArguments(finished.arguments);
+      yield { type: "tool_call", call: finished };
+    }
+  }
+}
