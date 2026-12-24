@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
+import { isSecretEnvName } from "../session.ts";
 import { clipLines } from "../util/format.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
@@ -8,6 +9,20 @@ const MAX_CAPTURE_BYTES = 200_000;
 const MAX_OUTPUT_LINES = 200;
 const MAX_OUTPUT_BYTES = 32_000;
 const KILL_FALLBACK_MS = 1500;
+
+function buildChildEnv(cwd: string, secrets: string[] = []): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env, KERN_WORKSPACE: cwd };
+  if (process.env.KERN_BASH_PASS_SECRETS === "1") return env;
+  const secretValues = new Set(secrets.filter((value) => value.length > 0));
+  for (const key of Object.keys(env)) {
+    if (key === "KERN_WORKSPACE") continue;
+    const value = env[key];
+    if (isSecretEnvName(key) || (typeof value === "string" && secretValues.has(value))) {
+      delete env[key];
+    }
+  }
+  return env;
+}
 
 export const bashTool: Tool = {
   definition: {
@@ -39,7 +54,7 @@ export const bashTool: Tool = {
       const child = spawn(command, {
         cwd: ctx.cwd,
         shell: true,
-        env: { ...process.env, KERN_WORKSPACE: ctx.cwd },
+        env: buildChildEnv(ctx.cwd, ctx.secrets),
         stdio: ["ignore", "pipe", "pipe"],
         detached: process.platform !== "win32",
         windowsHide: true,

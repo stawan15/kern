@@ -197,18 +197,20 @@ export function ephemeralProviderSessionId(): string {
   return `ses_${crypto.randomBytes(12).toString("hex")}`;
 }
 
+export function isSecretEnvName(key: string): boolean {
+  return (
+    key === "KERN_API_KEY" ||
+    /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI|OPENCODE|OPENCODE_GO)_API_KEY$/.test(key) ||
+    (key.startsWith("KERN_") && key.includes("KEY")) ||
+    /_API_KEY$/.test(key)
+  );
+}
+
 export function secretsFromEnv(env: Record<string, string | undefined> = process.env): string[] {
   const secrets: string[] = [];
   for (const [key, value] of Object.entries(env)) {
     if (typeof value !== "string" || value.length === 0) continue;
-    if (
-      key === "KERN_API_KEY" ||
-      /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI)_API_KEY$/.test(key) ||
-      (key.startsWith("KERN_") && key.includes("KEY")) ||
-      /_API_KEY$/.test(key)
-    ) {
-      secrets.push(value);
-    }
+    if (isSecretEnvName(key)) secrets.push(value);
   }
   return secrets;
 }

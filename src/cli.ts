@@ -77,6 +77,7 @@ export async function main(argv: string[]): Promise<number> {
       maxSteps: cfg.maxSteps,
       projectInstructions,
       sessionId: session ? providerSessionId(session.id) : ephemeralProviderSessionId(),
+      secrets,
       ...(messages ? { messages } : {}),
       ...(session ? { session } : {}),
     });

@@ -15,6 +15,7 @@ export interface AgentOptions {
   projectInstructions?: string;
   session?: SessionWriter;
   sessionId?: string;
+  secrets?: string[];
 }
 
 export type AgentEvent =
@@ -191,6 +192,7 @@ export class Agent {
           result = await executeTool(call.name, args, {
             cwd: this.opts.cwd,
             mode: this.opts.mode,
+            ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
             ...(signal ? { signal } : {}),
           });
         } catch (error) {

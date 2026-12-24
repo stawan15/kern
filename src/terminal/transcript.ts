@@ -50,15 +50,27 @@ function dunderCloseAllowed(text: string, afterIndex: number): boolean {
   return true;
 }
 
-function findBoldClose(text: string, from: number, marker: string): number {
+interface ParseBudget {
+  remaining: number;
+}
+
+function spend(budget: ParseBudget, amount = 1): boolean {
+  budget.remaining -= amount;
+  return budget.remaining > 0;
+}
+
+function findBoldClose(text: string, from: number, marker: string, budget: ParseBudget): number {
   let i = from;
   while (i < text.length) {
+    if (!spend(budget)) return -1;
     if (text[i] === "\\") {
       i += 2;
       continue;
     }
     if (text[i] === "`") {
-      i = skipCodeSpan(text, i);
+      const next = skipCodeSpan(text, i);
+      spend(budget, Math.max(1, next - i));
+      i = next;
       continue;
     }
     if (text.startsWith(marker, i)) {
@@ -73,7 +85,13 @@ function findBoldClose(text: string, from: number, marker: string): number {
   return -1;
 }
 
-function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0): string {
+function parseInline(
+  text: string,
+  style: Style,
+  ctx: InlineContext,
+  depth = 0,
+  budget: ParseBudget = { remaining: Math.max(1024, text.length * 12) },
+): string {
   if (depth > 6) return applyInline(text, style, ctx);
   let out = "";
   let plain = "";
@@ -89,6 +107,10 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
   };
 
   while (i < text.length) {
+    if (!spend(budget)) {
+      plain += text.slice(i);
+      break;
+    }
     const ch = text[i] ?? "";
     const next = text[i + 1] ?? "";
 
@@ -100,6 +122,7 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
 
     if (ch === "`") {
       const end = skipCodeSpan(text, i);
+      spend(budget, Math.max(1, end - i));
       let ticks = 1;
       while (text[i + ticks] === "`") ticks++;
       if (end > i + ticks && text.slice(end - ticks, end) === "`".repeat(ticks)) {
@@ -124,10 +147,10 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
         i += 2;
         continue;
       }
-      const close = findBoldClose(text, i + 2, marker);
+      const close = findBoldClose(text, i + 2, marker, budget);
       if (close > i + 2) {
         flush();
-        out += parseInline(text.slice(i + 2, close), style, { ...ctx, bold: true }, depth + 1);
+        out += parseInline(text.slice(i + 2, close), style, { ...ctx, bold: true }, depth + 1, budget);
         i = close + 2;
         continue;
       }
@@ -141,12 +164,15 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
       if (noBracketAfter === -1 || i < noBracketAfter) {
         let j = i + 1;
         while (j < text.length) {
+          if (!spend(budget)) break;
           if (text[j] === "\\") {
             j += 2;
             continue;
           }
           if (text[j] === "`") {
-            j = skipCodeSpan(text, j);
+            const next = skipCodeSpan(text, j);
+            spend(budget, Math.max(1, next - j));
+            j = next;
             continue;
           }
           if (text[j] === "]") {
@@ -164,6 +190,7 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
           let parens = 1;
           let k = urlStart;
           while (k < text.length) {
+            if (!spend(budget)) break;
             const c = text[k] ?? "";
             if (c === "\\") {
               k += 2;
@@ -188,7 +215,13 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
           if (label === "" || label === url) {
             out += applyInline(url, style, { ...ctx, underline: true, tone: style.accent });
           } else {
-            out += parseInline(label, style, { ...ctx, underline: true, tone: style.accent }, depth + 1);
+            out += parseInline(
+              label,
+              style,
+              { ...ctx, underline: true, tone: style.accent },
+              depth + 1,
+              budget,
+            );
             out += " " + applyInline(`(${url})`, style, { ...ctx, underline: false, tone: style.muted });
           }
           i = urlEnd + 1;
@@ -206,7 +239,8 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
 
 /** Inline markdown for a single complete line: code spans, links, bold. */
 export function renderInline(input: string, style: Style): string {
-  return parseInline(sanitizeTerminalText(input), style, {});
+  const text = sanitizeTerminalText(input);
+  return parseInline(text, style, {});
 }
 
 /**

@@ -233,6 +233,43 @@ describe("bash tool", () => {
     expect(result.content).toContain("aborted");
   }, 15_000);
 
+  test("strips provider secrets from the child environment unless explicitly allowed", async () => {
+    const prevOpenAi = process.env.OPENAI_API_KEY;
+    const prevLeak = process.env.KERN_TEST_LEAK_VALUE;
+    const prevPass = process.env.KERN_BASH_PASS_SECRETS;
+    process.env.OPENAI_API_KEY = "sk-test-provider-secret";
+    process.env.KERN_TEST_LEAK_VALUE = "custom-secret-value";
+    delete process.env.KERN_BASH_PASS_SECRETS;
+    try {
+      const command = `bun -e "console.log(process.env.OPENAI_API_KEY ?? 'NO_OPENAI'); console.log(process.env.KERN_TEST_LEAK_VALUE ?? 'NO_LEAK')"`;
+      const filtered = await executeTool(
+        "bash",
+        { command },
+        { cwd: workspace, mode: "auto", secrets: ["custom-secret-value"] },
+      );
+      expect(filtered.content).not.toContain("sk-test-provider-secret");
+      expect(filtered.content).not.toContain("custom-secret-value");
+      expect(filtered.content.match(/NO_OPENAI/g)?.length).toBe(1);
+      expect(filtered.content.match(/NO_LEAK/g)?.length).toBe(1);
+
+      process.env.KERN_BASH_PASS_SECRETS = "1";
+      const passthrough = await executeTool(
+        "bash",
+        { command },
+        { cwd: workspace, mode: "auto", secrets: ["custom-secret-value"] },
+      );
+      expect(passthrough.content).toContain("sk-test-provider-secret");
+      expect(passthrough.content).toContain("custom-secret-value");
+    } finally {
+      if (prevOpenAi === undefined) delete process.env.OPENAI_API_KEY;
+      else process.env.OPENAI_API_KEY = prevOpenAi;
+      if (prevLeak === undefined) delete process.env.KERN_TEST_LEAK_VALUE;
+      else process.env.KERN_TEST_LEAK_VALUE = prevLeak;
+      if (prevPass === undefined) delete process.env.KERN_BASH_PASS_SECRETS;
+      else process.env.KERN_BASH_PASS_SECRETS = prevPass;
+    }
+  });
+
   test("decodes multi-byte UTF-8 split across chunks without corruption", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(function(){ process.stdout.write(Buffer.from([0x81])); }, 100)"`;
