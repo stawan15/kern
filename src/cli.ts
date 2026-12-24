@@ -10,6 +10,7 @@ import { runHeadless } from "./terminal/headless.ts";
 import { runRepl } from "./terminal/repl.ts";
 import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
 import { formatBanner } from "./terminal/transcript.ts";
+import { runTui } from "./terminal/tui.ts";
 import type { Message } from "./types.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
@@ -94,6 +95,31 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
 
+    const runtime = {
+      cwd: cfg.cwd,
+      provider: cfg.provider.name,
+      model: cfg.provider.model,
+      store,
+      secrets,
+      noSession: cfg.noSession,
+      ...(session ? { session } : {}),
+    };
+
+    if (!cfg.noTui && process.stdin.isTTY && process.stdout.isTTY && typeof process.stdin.setRawMode === "function") {
+      return await runTui({
+        agent,
+        style: stdoutStyle,
+        info: {
+          version: VERSION,
+          model: modelLabel(cfg.provider),
+          mode: cfg.mode,
+          cwd: cfg.cwd,
+        },
+        runtime,
+        ...(resumeNote ? { notes: [resumeNote] } : {}),
+      });
+    }
+
     const banner = formatBanner(
       {
         version: VERSION,
@@ -109,15 +135,7 @@ export async function main(argv: string[]): Promise<number> {
       errorStyle: stderrStyle,
       banner,
       ...(resumeNote ? { notes: [resumeNote] } : {}),
-      runtime: {
-        cwd: cfg.cwd,
-        provider: cfg.provider.name,
-        model: cfg.provider.model,
-        store,
-        secrets,
-        noSession: cfg.noSession,
-        ...(session ? { session } : {}),
-      },
+      runtime,
     });
   } catch (error) {
     process.stderr.write(`error: ${sanitizeTerminalText(errorMessage(error))}\n`);

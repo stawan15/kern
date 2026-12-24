@@ -12,6 +12,7 @@ export interface RuntimeConfig {
   session?: string;
   continueSession: boolean;
   noSession: boolean;
+  noTui: boolean;
   maxSteps: number;
   print?: string;
 }
@@ -52,6 +53,7 @@ export function buildRuntimeConfig(
     ...(options.session ? { session: options.session } : {}),
     continueSession: options.continueSession,
     noSession: options.noSession,
+    noTui: options.noTui,
     maxSteps: maxSteps ?? 40,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };
