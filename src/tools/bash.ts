@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
 import { isSecretEnvName } from "../session.ts";
 import { clipLines } from "../util/format.ts";
+import { createSandboxLaunch } from "./sandbox.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const DEFAULT_TIMEOUT_MS = 30_000;
@@ -10,8 +11,9 @@ const MAX_OUTPUT_LINES = 200;
 const MAX_OUTPUT_BYTES = 32_000;
 const KILL_FALLBACK_MS = 1500;
 
-function buildChildEnv(cwd: string, secrets: string[] = []): NodeJS.ProcessEnv {
+function buildChildEnv(cwd: string, secrets: string[] = [], sandboxed = false): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, KERN_WORKSPACE: cwd };
+  if (sandboxed) env.KERN_SANDBOXED = "1";
   if (process.env.KERN_BASH_PASS_SECRETS === "1") return env;
   const secretValues = new Set(secrets.filter((value) => value.length > 0));
   const embeddedSecrets = secrets.filter((value) => value.length >= 8);
@@ -51,16 +53,25 @@ export const bashTool: Tool = {
     if (command.trim() === "") throw new Error("command must not be empty");
     const timeoutMs = optionalInteger(args, "timeout_ms", 1000, 300_000) ?? DEFAULT_TIMEOUT_MS;
     const started = Date.now();
+    const launch = ctx.sandbox ? createSandboxLaunch(command, ctx.cwd) : undefined;
 
     return await new Promise<ToolResult>((resolve, reject) => {
-      const child = spawn(command, {
-        cwd: ctx.cwd,
-        shell: true,
-        env: buildChildEnv(ctx.cwd, ctx.secrets),
-        stdio: ["ignore", "pipe", "pipe"],
-        detached: process.platform !== "win32",
-        windowsHide: true,
-      });
+      const child = launch
+        ? spawn(launch.file, launch.args, {
+            cwd: ctx.cwd,
+            env: buildChildEnv(ctx.cwd, ctx.secrets, true),
+            stdio: ["ignore", "pipe", "pipe"],
+            detached: process.platform !== "win32",
+            windowsHide: true,
+          })
+        : spawn(command, {
+            cwd: ctx.cwd,
+            shell: true,
+            env: buildChildEnv(ctx.cwd, ctx.secrets),
+            stdio: ["ignore", "pipe", "pipe"],
+            detached: process.platform !== "win32",
+            windowsHide: true,
+          });
 
       let output = "";
       let capturedBytes = 0;
@@ -102,7 +113,14 @@ export const bashTool: Tool = {
         resolve({
           content,
           isError: exitCode !== 0 || timedOut || aborted,
-          meta: { exitCode, timedOut, aborted, durationMs, truncated: truncated || clipped },
+          meta: {
+            exitCode,
+            timedOut,
+            aborted,
+            durationMs,
+            truncated: truncated || clipped,
+            ...(launch ? { sandboxed: true, sandbox: launch.kind } : {}),
+          },
         });
       };
 

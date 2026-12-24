@@ -146,8 +146,26 @@ describe("session store", () => {
     expect(() => SessionWriter.attach(root, "../escape")).toThrow("invalid session id");
   });
 
-  test("missing sessions directory returns no latest session", async () => {
+  test("missing sessions directory returns no latest session or list entries", async () => {
     const store = new SessionStore(path.join(root, "nothing-here"));
     expect(await store.latest("/x")).toBeUndefined();
+    expect(await store.list()).toEqual([]);
+  });
+
+  test("list returns recent sessions newest first with message counts", async () => {
+    const store = new SessionStore(root);
+    const first = await store.create({ ...meta, cwd: "/first" });
+    await first.append({ role: "user", content: "one" });
+    await first.append({ role: "assistant", content: "two" });
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    const second = await store.create({ ...meta, cwd: "/second", model: "m2" });
+    await second.append({ role: "user", content: "three" });
+
+    const listed = await store.list(10);
+    expect(listed.map((entry) => entry.id)).toEqual([second.id, first.id]);
+    expect(listed[0]).toMatchObject({ id: second.id, cwd: "/second", model: "m2", messages: 1 });
+    expect(listed[1]).toMatchObject({ id: first.id, cwd: "/first", messages: 2 });
+    expect(listed[0]?.updated).toBeGreaterThanOrEqual(listed[1]?.updated ?? 0);
+    expect((await store.list(1)).map((entry) => entry.id)).toEqual([second.id]);
   });
 });

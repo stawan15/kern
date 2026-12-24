@@ -12,6 +12,8 @@ export interface CliOptions {
   session?: string;
   noSession: boolean;
   noTui: boolean;
+  allowSensitive: boolean;
+  bashSandbox?: boolean;
   maxSteps?: number;
 }
 
@@ -37,6 +39,7 @@ export function parseArgs(argv: string[]): CliOptions {
     continueSession: false,
     noSession: false,
     noTui: false,
+    allowSensitive: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -114,6 +117,18 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.noTui = true;
         break;
+      case "--allow-sensitive":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.allowSensitive = true;
+        break;
+      case "--bash-sandbox":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.bashSandbox = true;
+        break;
+      case "--no-bash-sandbox":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.bashSandbox = false;
+        break;
       case "--max-steps": {
         const { value, next } = takeValue(argv, i, flag, inline);
         const parsed = Number(value);
@@ -144,7 +159,8 @@ Usage:
 
 Modes:
   auto    tools run directly inside the workspace (default)
-  plan    read-only; only the read tool is available
+  plan    read-only; only read, grep and glob are available
+  TUI: shift+tab cycles between auto and plan
 
 Examples:
   kern
@@ -164,6 +180,9 @@ Options:
   --session <id>       resume a specific session id
   --no-session         do not save this conversation
   --no-tui             use the plain scrollback REPL instead of the full-screen TUI
+  --allow-sensitive    allow reading/editing credential-like paths such as .env or *.pem
+  --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
+  --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
   --max-steps <n>      maximum model steps per turn (default 40)
   -h, --help           show this help
   -v, --version        show version
@@ -176,8 +195,11 @@ Provider API keys come from environment variables:
   ollama and lmstudio are keyless local presets.
 
 Runtime overrides:
-  KERN_TIMEOUT_MS, KERN_MAX_RETRIES, KERN_RETRY_DELAY_MS
+  KERN_HEADER_TIMEOUT_MS, KERN_CHUNK_TIMEOUT_MS, KERN_TIMEOUT_MS (legacy fallback)
+  KERN_MAX_RETRIES, KERN_RETRY_DELAY_MS
   KERN_BASH_PASS_SECRETS=1 passes provider secrets into bash
+  KERN_ALLOW_SENSITIVE=1 allows credential-like paths (same as --allow-sensitive)
+  KERN_BASH_SANDBOX=1 runs bash in sandbox-exec/bwrap by default
 
 REPL commands: /help, /clear, /exit
 End a line with \\ to continue on the next line.

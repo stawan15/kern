@@ -50,6 +50,15 @@ export type StreamEvent =
   | { type: "tool_call"; call: ToolCall }
   | { type: "usage"; usage: Usage };
 
+export interface RetryInfo {
+  /** 1-based retry attempt number about to happen. */
+  attempt: number;
+  maxRetries: number;
+  delayMs: number;
+  reason: string;
+  status?: number;
+}
+
 export interface ChatRequest {
   model: string;
   system: string;
@@ -57,6 +66,8 @@ export interface ChatRequest {
   tools: ToolSchema[];
   /** Stable conversation id used by providers that route/cache by session. */
   sessionId?: string;
+  /** Called before sleeping between transient provider retries. */
+  onRetry?: (info: RetryInfo) => void;
   signal?: AbortSignal;
 }
 

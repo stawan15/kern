@@ -1,9 +1,20 @@
+import fs from "node:fs/promises";
+import path from "node:path";
 import { errorMessage } from "../util/format.ts";
-import { describeTool, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
+import { resolveWorkspacePath } from "../util/paths.ts";
+import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
+import type { ToolResult } from "../tools/types.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
-import type { AssistantMessage, Message, Mode, Provider, ToolCall, ToolMessage, Usage } from "../types.ts";
+import type { AssistantMessage, Message, Mode, Provider, RetryInfo, ToolCall, ToolMessage, Usage } from "../types.ts";
+
+export interface AgentChange {
+  path: string;
+  added: number;
+  removed: number;
+  tool: "write" | "edit";
+}
 
 export interface AgentOptions {
   provider: Provider;
@@ -16,10 +27,14 @@ export interface AgentOptions {
   session?: SessionWriter;
   sessionId?: string;
   secrets?: string[];
+  allowSensitive?: boolean;
+  bashSandbox?: boolean;
+  onRetry?: (info: RetryInfo) => void;
 }
 
 export type AgentEvent =
   | { type: "text"; text: string }
+  | { type: "tool_start"; name: string; target: string }
   | { type: "tool"; display: ToolDisplay }
   | {
       type: "turn_end";
@@ -50,17 +65,28 @@ export class Agent {
   readonly messages: Message[];
   private session?: SessionWriter;
   private sessionId?: string;
-  private readonly systemPrompt: string;
+  private mode: Mode;
+  private model: string;
+  private systemPrompt: string;
+  private allowSensitive: boolean;
+  private bashSandbox: boolean;
+  private onRetry?: (info: RetryInfo) => void;
   private readonly maxSteps: number;
+  private readonly changes = new Map<string, AgentChange>();
 
   constructor(private readonly opts: AgentOptions) {
     this.messages = [...(opts.messages ?? [])];
     this.session = opts.session;
     this.sessionId = opts.sessionId;
+    this.mode = opts.mode;
+    this.model = opts.model;
+    this.allowSensitive = opts.allowSensitive ?? false;
+    this.bashSandbox = opts.bashSandbox ?? false;
+    this.onRetry = opts.onRetry;
     this.maxSteps = opts.maxSteps ?? 40;
     this.systemPrompt = buildSystemPrompt({
       cwd: opts.cwd,
-      mode: opts.mode,
+      mode: this.mode,
       ...(opts.projectInstructions ? { projectInstructions: opts.projectInstructions } : {}),
     });
   }
@@ -73,8 +99,78 @@ export class Agent {
     this.sessionId = sessionId;
   }
 
+  setMode(mode: Mode): void {
+    if (this.mode === mode) return;
+    this.mode = mode;
+    this.systemPrompt = buildSystemPrompt({
+      cwd: this.opts.cwd,
+      mode,
+      ...(this.opts.projectInstructions ? { projectInstructions: this.opts.projectInstructions } : {}),
+    });
+  }
+
+  setModel(model: string): void {
+    const trimmed = model.trim();
+    if (trimmed) this.model = trimmed;
+  }
+
+  setOnRetry(onRetry?: (info: RetryInfo) => void): void {
+    this.onRetry = onRetry;
+  }
+
+  setAllowSensitive(allow: boolean): void {
+    this.allowSensitive = allow;
+  }
+
+  setBashSandbox(enabled: boolean): void {
+    this.bashSandbox = enabled;
+  }
+
+  getMode(): Mode {
+    return this.mode;
+  }
+
+  getModel(): string {
+    return this.model;
+  }
+
+  getBashSandbox(): boolean {
+    return this.bashSandbox;
+  }
+
+  getChanges(): AgentChange[] {
+    return [...this.changes.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
   clear(): void {
     this.messages.length = 0;
+    this.changes.clear();
+  }
+
+  private async recordChange(name: string, args: Record<string, unknown>, result: ToolResult): Promise<void> {
+    if (result.isError || (name !== "write" && name !== "edit") || typeof args.path !== "string") return;
+    try {
+      const full = await resolveWorkspacePath(this.opts.cwd, args.path);
+      const root = await fs.realpath(this.opts.cwd);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (!rel || rel.startsWith("..")) return;
+      const added =
+        typeof result.meta?.added === "number" ? result.meta.added : Number(result.meta?.lines ?? 0);
+      const removed = typeof result.meta?.removed === "number" ? result.meta.removed : 0;
+      const prev = this.changes.get(rel);
+      if (name === "write" || !prev) {
+        this.changes.set(rel, { path: rel, added, removed, tool: name });
+      } else {
+        this.changes.set(rel, {
+          path: rel,
+          added: prev.added + added,
+          removed: prev.removed + removed,
+          tool: "edit",
+        });
+      }
+    } catch {
+      // Change tracking is best-effort and must never fail a tool call.
+    }
   }
 
   private async persist(message: Message): Promise<void> {
@@ -121,11 +217,12 @@ export class Agent {
 
       try {
         const events = this.opts.provider.stream({
-          model: this.opts.model,
+          model: this.model,
           system: this.systemPrompt,
           messages: this.messages,
           tools: TOOL_SCHEMAS,
           ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+          ...(this.onRetry ? { onRetry: this.onRetry } : {}),
           ...(signal ? { signal } : {}),
         });
         for await (const event of events) {
@@ -186,20 +283,30 @@ export class Agent {
         }
         const toolStarted = Date.now();
         let args: Record<string, unknown> = {};
-        let result;
+        let result: ToolResult | undefined;
         try {
           args = parseToolArguments(call.arguments);
-          result = await executeTool(call.name, args, {
-            cwd: this.opts.cwd,
-            mode: this.opts.mode,
-            ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
-            ...(signal ? { signal } : {}),
-          });
         } catch (error) {
           result = { content: errorMessage(error), isError: true };
         }
+        if (!result) {
+          yield { type: "tool_start", name: call.name, target: describeToolTarget(call.name, args) };
+          try {
+            result = await executeTool(call.name, args, {
+              cwd: this.opts.cwd,
+              mode: this.mode,
+              allowSensitive: this.allowSensitive,
+              sandbox: this.bashSandbox,
+              ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
+              ...(signal ? { signal } : {}),
+            });
+          } catch (error) {
+            result = { content: errorMessage(error), isError: true };
+          }
+        }
         const durationMs = Date.now() - toolStarted;
         toolCount++;
+        await this.recordChange(call.name, args, result);
         const toolMessage: ToolMessage = {
           role: "tool",
           toolCallId: call.id,

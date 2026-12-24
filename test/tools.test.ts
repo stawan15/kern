@@ -1,8 +1,10 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { executeTool, TOOLS } from "../src/tools/index.ts";
+import { createSandboxLaunch } from "../src/tools/sandbox.ts";
 import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
 
 const RUN_IN_WORKSPACE = `bun -e "console.log('hello'); console.log(process.cwd())"`;
@@ -166,13 +168,21 @@ describe("read / write / edit tools", () => {
 });
 
 describe("plan mode", () => {
-  test("only read is allowed; write, edit and bash are refused", async () => {
+  test("allows read, grep and glob; write, edit and bash are refused", async () => {
     const ctx = { cwd: workspace, mode: "plan" as const };
-    await fs.writeFile(path.join(workspace, "a.txt"), "hello\n");
+    await fs.writeFile(path.join(workspace, "a.txt"), "hello\nworld\n");
 
     const read = await executeTool("read", { path: "a.txt" }, ctx);
     expect(read.isError).toBeFalsy();
-    expect(read.content).toBe("1| hello");
+    expect(read.content).toBe("1| hello\n2| world");
+
+    const grepped = await executeTool("grep", { pattern: "world" }, ctx);
+    expect(grepped.isError).toBeFalsy();
+    expect(grepped.content).toBe("a.txt:2: world");
+
+    const globbed = await executeTool("glob", { pattern: "*.txt" }, ctx);
+    expect(globbed.isError).toBeFalsy();
+    expect(globbed.content).toBe("a.txt");
 
     for (const [name, args] of [
       ["write", { path: "new.txt", content: "x" }],
@@ -183,7 +193,7 @@ describe("plan mode", () => {
       expect(result.isError).toBe(true);
       expect(result.content).toContain("Plan mode is read-only");
     }
-    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("hello\n");
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("hello\nworld\n");
     await expect(fs.stat(path.join(workspace, "new.txt"))).rejects.toThrow();
   });
 });
@@ -326,9 +336,223 @@ describe("bash tool", () => {
   });
 });
 
-test("registry exposes exactly four tools with object schemas", () => {
-  expect(TOOLS.map((tool) => tool.definition.name)).toEqual(["read", "write", "edit", "bash"]);
+test("registry exposes six tools with object schemas", () => {
+  expect(TOOLS.map((tool) => tool.definition.name)).toEqual(["read", "write", "edit", "bash", "grep", "glob"]);
   for (const tool of TOOLS) {
     expect(tool.definition.parameters.type).toBe("object");
   }
+});
+
+describe("sensitive credential paths", () => {
+  test("read, write and edit block .env, keys and PEM files unless explicitly allowed", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=one\n");
+    await fs.writeFile(path.join(workspace, "id_rsa"), "KEY\n");
+    await fs.writeFile(path.join(workspace, "cert.pem"), "PEM\n");
+    await fs.mkdir(path.join(workspace, ".ssh"), { recursive: true });
+    await fs.writeFile(path.join(workspace, ".ssh", "config"), "Host *\n");
+    await fs.writeFile(path.join(workspace, ".env.example"), "EXAMPLE=ok\n");
+
+    for (const file of [".env", "id_rsa", "cert.pem", ".ssh/config"]) {
+      const result = await executeTool("read", { path: file }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("sensitive credential path");
+    }
+    expect((await executeTool("read", { path: ".env.example" }, ctx)).content).toBe("1| EXAMPLE=ok");
+    const blockedWrite = await executeTool("write", { path: ".env.local", content: "X=1\n" }, ctx);
+    expect(blockedWrite.isError).toBe(true);
+    expect(blockedWrite.content).toContain("--allow-sensitive");
+    await expect(fs.stat(path.join(workspace, ".env.local"))).rejects.toThrow();
+    const blockedEdit = await executeTool(
+      "edit",
+      { path: ".env", old_string: "one", new_string: "two" },
+      ctx,
+    );
+    expect(blockedEdit.isError).toBe(true);
+    expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("SECRET=one\n");
+
+    const allowed = { ...ctx, allowSensitive: true };
+    expect((await executeTool("read", { path: ".env" }, allowed)).content).toBe("1| SECRET=one");
+    expect((await executeTool("write", { path: ".env.local", content: "X=1\n" }, allowed)).isError).toBeFalsy();
+    expect((await executeTool("read", { path: ".env.local" }, allowed)).content).toBe("1| X=1");
+    const edited = await executeTool("edit", { path: ".env", old_string: "one", new_string: "two" }, allowed);
+    expect(edited.isError).toBeFalsy();
+    expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("SECRET=two\n");
+  });
+});
+
+describe("grep and glob search tools", () => {
+  beforeEach(async () => {
+    await fs.mkdir(path.join(workspace, "src"), { recursive: true });
+    await fs.mkdir(path.join(workspace, "node_modules", "pkg"), { recursive: true });
+    await fs.mkdir(path.join(workspace, ".git"), { recursive: true });
+    await fs.mkdir(path.join(workspace, "dist"), { recursive: true });
+    await fs.writeFile(
+      path.join(workspace, "src", "a.ts"),
+      "const alpha = 1;\nalpha();\nconst Beta = 2;\n",
+    );
+    await fs.writeFile(path.join(workspace, "src", "b.js"), "function alpha() {}\n");
+    await fs.writeFile(path.join(workspace, "src", "nested.txt"), "alpha text\n");
+    await fs.writeFile(path.join(workspace, "src", ".env.local"), "alpha secret\n");
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=alpha\n");
+    await fs.writeFile(path.join(workspace, "cert.pem"), "alpha pem\n");
+    await fs.writeFile(path.join(workspace, "node_modules", "pkg", "index.ts"), "alpha dependency\n");
+    await fs.writeFile(path.join(workspace, ".git", "config"), "alpha git\n");
+    await fs.writeFile(path.join(workspace, "dist", "out.js"), "alpha dist\n");
+    await fs.writeFile(path.join(workspace, "binary.bin"), Buffer.from([0, 97, 108, 112, 104, 97]));
+  });
+
+  test("grep finds lines, skips ignored, binary and sensitive paths, and supports options", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const result = await executeTool("grep", { pattern: "alpha" }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("src/a.ts:1: const alpha = 1;");
+    expect(result.content).toContain("src/a.ts:2: alpha();");
+    expect(result.content).toContain("src/b.js:1: function alpha() {}");
+    expect(result.content).toContain("src/nested.txt:1: alpha text");
+    expect(result.content).not.toContain("node_modules");
+    expect(result.content).not.toContain(".git/config");
+    expect(result.content).not.toContain("dist/out.js");
+    expect(result.content).not.toContain("binary.bin");
+    expect(result.content).not.toContain("SECRET=alpha");
+    expect(result.content).not.toContain("alpha secret");
+    expect(result.content).not.toContain("alpha pem");
+    expect(result.content).toContain("skipped 3 sensitive credential paths");
+    expect(result.meta).toMatchObject({ matches: 4, skippedSensitive: 3 });
+
+    const caseInsensitive = await executeTool("grep", { pattern: "beta", ignore_case: true }, ctx);
+    expect(caseInsensitive.content).toContain("src/a.ts:3: const Beta = 2;");
+
+    const pathScoped = await executeTool("grep", { pattern: "alpha", path: "src", glob: "*.ts" }, ctx);
+    expect(pathScoped.content).toBe("src/a.ts:1: const alpha = 1;\nsrc/a.ts:2: alpha();");
+
+    const capped = await executeTool("grep", { pattern: "alpha", max_results: 1 }, ctx);
+    expect(capped.content).toContain("src/a.ts:1: const alpha = 1;");
+    expect(capped.content).toContain("stopped after 1 matches");
+    expect(capped.meta).toMatchObject({ matches: 1, truncated: true });
+
+    const sensitivePath = await executeTool("grep", { pattern: "SECRET", path: ".env" }, ctx);
+    expect(sensitivePath.isError).toBe(true);
+    expect(sensitivePath.content).toContain("sensitive credential path");
+    const allowed = await executeTool(
+      "grep",
+      { pattern: "SECRET", path: ".env" },
+      { ...ctx, allowSensitive: true },
+    );
+    expect(allowed.content).toBe(".env:1: SECRET=alpha");
+  });
+
+  test("grep reports validation errors and no matches", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    expect((await executeTool("grep", { pattern: "" }, ctx)).isError).toBe(true);
+    expect((await executeTool("grep", { pattern: "(" }, ctx)).content).toContain("invalid regex");
+    expect((await executeTool("grep", { pattern: "alpha", path: "missing" }, ctx)).isError).toBe(true);
+    expect((await executeTool("grep", { pattern: "alpha", path: "../outside" }, ctx)).content).toContain(
+      "outside the workspace",
+    );
+    expect((await executeTool("grep", { pattern: "zzz-not-here" }, ctx)).content).toContain("No matches found.");
+  });
+
+  test("glob lists matching workspace files sorted, scoped and capped", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const allTs = await executeTool("glob", { pattern: "**/*.ts" }, ctx);
+    expect(allTs.isError).toBeFalsy();
+    expect(allTs.content).toBe("src/a.ts");
+    expect(allTs.meta).toMatchObject({ count: 1, shown: 1, truncated: false });
+
+    const scoped = await executeTool("glob", { pattern: "*.js", path: "src" }, ctx);
+    expect(scoped.content).toBe("src/b.js");
+
+    const capped = await executeTool("glob", { pattern: "**/*.ts", limit: 1 }, ctx);
+    expect(capped.content).toBe("src/a.ts");
+
+    const allFiles = await executeTool("glob", { pattern: "**/*", limit: 100 }, ctx);
+    expect(allFiles.content).toContain("src/a.ts");
+    expect(allFiles.content).toContain("src/b.js");
+    expect(allFiles.content).not.toContain("cert.pem");
+    expect(allFiles.content).not.toContain("node_modules");
+    expect(allFiles.content).not.toContain(".git/config");
+    expect(allFiles.content).not.toContain("dist/out.js");
+    expect(allFiles.content).not.toContain(".env");
+    expect(allFiles.content).toContain("skipped");
+
+    const pemOnly = await executeTool("glob", { pattern: "*.pem" }, ctx);
+    expect(pemOnly.content).toContain("No files found.");
+    expect(pemOnly.content).toContain("skipped 1 sensitive credential path");
+
+    const allowed = await executeTool(
+      "glob",
+      { pattern: ".env" },
+      { cwd: workspace, mode: "auto", allowSensitive: true },
+    );
+    expect(allowed.content).toBe(".env");
+
+    const limited = await executeTool("glob", { pattern: "**/*", limit: 1 }, ctx);
+    expect(limited.meta).toMatchObject({ count: expect.any(Number), shown: 1, truncated: true });
+    expect(limited.content).toContain("truncated to 1 of");
+  });
+
+  test("glob validates patterns, paths and skips symlinks", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    expect((await executeTool("glob", { pattern: "" }, ctx)).content).toContain("must not be empty");
+    expect((await executeTool("glob", { pattern: "*", path: "src/a.ts" }, ctx)).content).toContain(
+      "not a directory",
+    );
+    expect((await executeTool("glob", { pattern: "*", path: "../outside" }, ctx)).content).toContain(
+      "outside the workspace",
+    );
+    if (process.platform !== "win32") {
+      await fs.writeFile(path.join(outside, "outside.txt"), "alpha\n");
+      await fs.symlink(path.join(outside, "outside.txt"), path.join(workspace, "link.txt"));
+      const globbed = await executeTool("glob", { pattern: "**/*" }, ctx);
+      expect(globbed.content).not.toContain("link.txt");
+      const grepped = await executeTool("grep", { pattern: "alpha" }, ctx);
+      expect(grepped.content).not.toContain("link.txt");
+    }
+  });
+});
+
+describe("bash sandbox wrapper", () => {
+  test("builds sandbox-exec and bwrap launches and errors clearly when unavailable", () => {
+    const workspaceReal = realpathSync(workspace);
+    const darwin = createSandboxLaunch("echo hi", workspace, "darwin", () => "/usr/bin/sandbox-exec");
+    expect(darwin).toMatchObject({ file: "/usr/bin/sandbox-exec", kind: "sandbox-exec" });
+    expect(darwin.args.slice(0, 2)).toEqual(["-p", expect.any(String)]);
+    const profile = darwin.args[1] ?? "";
+    expect(profile).toContain("(deny file-write*)");
+    expect(profile).toContain(JSON.stringify(workspaceReal));
+    expect(darwin.args.slice(2)).toEqual(["/bin/sh", "-c", "echo hi"]);
+
+    const linux = createSandboxLaunch("bun test", workspace, "linux", () => "/usr/bin/bwrap");
+    expect(linux).toMatchObject({ file: "/usr/bin/bwrap", kind: "bwrap" });
+    expect(linux.args).toContain("--ro-bind");
+    expect(linux.args).toContain("--bind");
+    expect(linux.args).toContain("KERN_SANDBOXED");
+    expect(linux.args.slice(-3)).toEqual(["/bin/sh", "-c", "bun test"]);
+    expect(linux.args).toContain(workspaceReal);
+
+    expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("sandbox-exec");
+    expect(() => createSandboxLaunch("x", workspace, "linux", () => null)).toThrow("bwrap");
+    expect(() => createSandboxLaunch("x", workspace, "win32", () => null)).toThrow("not supported");
+    expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("--no-bash-sandbox");
+  });
+
+  test("bash uses the opt-in sandbox on macOS when available and unsandboxed by default", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const plain = await executeTool("bash", { command: "echo plain-ok" }, ctx);
+    expect(plain.isError).toBeFalsy();
+    expect(plain.content).toContain("plain-ok");
+    expect(plain.meta?.sandboxed).toBeUndefined();
+
+    if (process.platform !== "darwin" || !Bun.which("sandbox-exec")) return;
+    const sandboxed = await executeTool(
+      "bash",
+      { command: "echo sandbox-ok; echo hi > inside.txt" },
+      { ...ctx, sandbox: true },
+    );
+    expect(sandboxed.isError).toBeFalsy();
+    expect(sandboxed.content).toContain("sandbox-ok");
+    expect(sandboxed.meta).toMatchObject({ sandboxed: true, sandbox: "sandbox-exec" });
+    expect(await fs.readFile(path.join(workspace, "inside.txt"), "utf8")).toBe("hi\n");
+  });
 });

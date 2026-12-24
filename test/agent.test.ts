@@ -65,8 +65,15 @@ describe("agent loop", () => {
     ]);
     expect(agent.messages.map((m) => m.role)).toEqual(["user", "assistant"]);
     expect(provider.requests[0]?.system).toContain("Workspace:");
-    expect(provider.requests[0]?.system).toContain("auto:");
-    expect(provider.requests[0]?.tools.map((t) => t.name)).toEqual(["read", "write", "edit", "bash"]);
+    expect(provider.requests[0]?.system).toContain("auto: read, write, edit, bash, grep and glob");
+    expect(provider.requests[0]?.tools.map((t) => t.name)).toEqual([
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "grep",
+      "glob",
+    ]);
   });
 
   test("runs a read -> edit -> bash tool loop", async () => {
@@ -170,12 +177,135 @@ describe("agent loop", () => {
     expect(events.at(-1)).toEqual({ type: "error", message: "stopped after 2 steps without a final answer" });
   });
 
-  test("clear resets messages", async () => {
-    const provider = new ScriptedProvider([{ events: [{ type: "text", text: "ok" }] }]);
+  test("clear resets messages and tracked changes", async () => {
+    const provider = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c1", name: "write", arguments: '{"path":"a.txt","content":"hi\\n"}' } }] },
+      { events: [{ type: "text", text: "ok" }] },
+    ]);
     const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
-    await collect(agent, "hi");
+    const events = await collect(agent, "hi");
+    expect(events.some((e) => e.type === "tool_start" && e.name === "write")).toBe(true);
+    expect(agent.getChanges()).toEqual([{ path: "a.txt", added: 1, removed: 0, tool: "write" }]);
     agent.clear();
     expect(agent.messages).toEqual([]);
+    expect(agent.getChanges()).toEqual([]);
+  });
+
+  test("tracks write/edit changes with counts and ignores failures", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "old\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "new.txt", content: "one\ntwo\n" }) },
+          },
+        ],
+      },
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: {
+              id: "c2",
+              name: "edit",
+              arguments: JSON.stringify({ path: "a.txt", old_string: "old", new_string: "new" }),
+            },
+          },
+        ],
+      },
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c3", name: "edit", arguments: JSON.stringify({ path: "a.txt", old_string: "nope", new_string: "x" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "change files");
+    expect(agent.getChanges()).toEqual([
+      { path: "a.txt", added: 1, removed: 1, tool: "edit" },
+      { path: "new.txt", added: 2, removed: 0, tool: "write" },
+    ]);
+  });
+
+  test("setMode updates prompt and tool permissions between auto and plan", async () => {
+    const provider = new ScriptedProvider([
+      { events: [{ type: "text", text: "planned" }] },
+      { events: [{ type: "tool_call", call: { id: "c1", name: "write", arguments: '{"path":"a.txt","content":"x"}' } }] },
+      { events: [{ type: "text", text: "written" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "plan" });
+    await collect(agent, "first");
+    expect(provider.requests[0]?.system).toContain("plan: read-only");
+    agent.setMode("auto");
+    expect(agent.getMode()).toBe("auto");
+    const events = await collect(agent, "write");
+    expect(provider.requests[1]?.system).toContain("auto: read, write, edit, bash, grep and glob");
+    expect(events.some((e) => e.type === "tool" && e.display.ok)).toBe(true);
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("x");
+  });
+
+  test("forwards setModel, setOnRetry and bashSandbox settings to requests/tools", async () => {
+    const retries: Array<{ attempt: number; maxRetries: number; delayMs: number; reason: string; status?: number }> = [];
+    let seenModel = "";
+    let seenOnRetry = false;
+    const provider: Provider = {
+      id: "inspect",
+      async *stream(request) {
+        seenModel = request.model;
+        seenOnRetry = typeof request.onRetry === "function";
+        request.onRetry?.({ attempt: 1, maxRetries: 2, delayMs: 5, reason: "HTTP 429", status: 429 });
+        yield { type: "text", text: "ok" };
+      },
+    };
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    agent.setModel("m2");
+    agent.setOnRetry((info) => retries.push(info));
+    agent.setBashSandbox(true);
+    expect(agent.getModel()).toBe("m2");
+    expect(agent.getBashSandbox()).toBe(true);
+    const events = await collect(agent, "hi");
+    expect(seenModel).toBe("m2");
+    expect(seenOnRetry).toBe(true);
+    expect(retries).toHaveLength(1);
+    expect(retries[0]?.status).toBe(429);
+    expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "ok" });
+  });
+
+  test("sensitive credential paths are blocked by default and allowed after setAllowSensitive", async () => {
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=1\n");
+    const provider = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c1", name: "read", arguments: '{"path":".env"}' } }] },
+      { events: [{ type: "tool_call", call: { id: "c2", name: "read", arguments: '{"path":".env"}' } }] },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    const events = await collect(agent, "read .env");
+    const toolEvents = events.filter((e) => e.type === "tool");
+    expect(toolEvents).toHaveLength(2);
+    expect(toolEvents[0]?.type === "tool" ? toolEvents[0].display.ok : true).toBe(false);
+    expect(toolEvents[0]?.type === "tool" ? toolEvents[0].display.detail : "").toContain("sensitive");
+    // second turn still blocked until explicitly allowed
+    const provider2 = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c3", name: "read", arguments: '{"path":".env"}' } }] },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const allowed = new Agent({ provider: provider2, model: "m", cwd: workspace, mode: "auto", allowSensitive: true });
+    const allowedEvents = await collect(allowed, "read .env");
+    expect(allowedEvents.find((e) => e.type === "tool" && e.display.ok)).toBeDefined();
+    agent.setAllowSensitive(true);
+    const provider3 = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c4", name: "read", arguments: '{"path":".env"}' } }] },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const flipped = new Agent({ provider: provider3, model: "m", cwd: workspace, mode: "auto" });
+    flipped.setAllowSensitive(true);
+    const flippedEvents = await collect(flipped, "read .env");
+    expect(flippedEvents.find((e) => e.type === "tool" && e.display.ok)).toBeDefined();
   });
 
   test("reports an empty provider stream as an error", async () => {
@@ -254,13 +384,18 @@ describe("prompt", () => {
     await fs.unlink(outsideFile);
   });
 
-  test("buildSystemPrompt includes mode and project instructions", () => {
+  test("buildSystemPrompt includes mode, instruction-following guidance and project instructions", () => {
     const auto = buildSystemPrompt({ cwd: "/w", mode: "auto", projectInstructions: "rules" });
     expect(auto).toContain("Workspace: /w");
-    expect(auto).toContain("auto: read, write, edit and bash");
+    expect(auto).toContain("auto: read, write, edit, bash, grep and glob");
+    expect(auto).toContain("Follow the user's instructions");
+    expect(auto).toContain("for questions, reviews or advice");
+    expect(auto).toContain("recommend changes instead of editing files or running mutating commands");
+    expect(auto).toContain("Do not make changes or run mutating commands the user did not ask for.");
     expect(auto).toContain("Project instructions (AGENTS.md):\nrules");
     const plan = buildSystemPrompt({ cwd: "/w", mode: "plan" });
     expect(plan).toContain("plan: read-only");
+    expect(plan).toContain("read, grep and glob");
     expect(plan).not.toContain("Project instructions");
   });
 });

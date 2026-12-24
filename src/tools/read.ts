@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { resolveWorkspacePath } from "../util/paths.ts";
+import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -27,6 +28,7 @@ export const readTool: Tool = {
     const offset = optionalInteger(args, "offset", 1, 1_000_000) ?? 1;
     const limit = optionalInteger(args, "limit", 1, 2000) ?? DEFAULT_LINES;
     const full = await resolveWorkspacePath(ctx.cwd, input);
+    await assertWorkspaceFileAllowed(ctx.cwd, full, ctx, "read");
 
     const stat = await fs.stat(full);
     if (!stat.isFile()) throw new Error(`not a file: ${input}`);

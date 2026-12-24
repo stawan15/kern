@@ -13,6 +13,8 @@ export interface RuntimeConfig {
   continueSession: boolean;
   noSession: boolean;
   noTui: boolean;
+  allowSensitive: boolean;
+  bashSandbox: boolean;
   maxSteps: number;
   print?: string;
 }
@@ -54,6 +56,13 @@ export function buildRuntimeConfig(
     continueSession: options.continueSession,
     noSession: options.noSession,
     noTui: options.noTui,
+    allowSensitive:
+      options.allowSensitive ||
+      env.KERN_ALLOW_SENSITIVE === "1" ||
+      env.KERN_ALLOW_SENSITIVE?.toLowerCase() === "true",
+    bashSandbox:
+      options.bashSandbox ??
+      (env.KERN_BASH_SANDBOX === "1" || env.KERN_BASH_SANDBOX?.toLowerCase() === "true"),
     maxSteps: maxSteps ?? 40,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };
