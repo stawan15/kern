@@ -2,17 +2,17 @@
 
 ## What we are building
 **Kern** is a small, clean coding harness for the terminal. It takes a plain
-problem statement, streams an answer, and uses four tools to read, write, edit
-and run code in the current project. The feel is Pi-like minimalism with a clean full-screen terminal UI on
-interactive TTYs (inspired by Antigravity CLI) and a plain ASCII scrollback
-fallback for pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no
-telemetry.
+problem statement, streams an answer, and uses six tools to read, write, edit,
+run code and search (`grep`/`glob`) in the current project. The feel is
+Pi-like minimalism with a clean full-screen terminal UI on interactive TTYs
+(inspired by Antigravity CLI) and a plain ASCII scrollback fallback for
+pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no telemetry.
 
 ## North star
 - **Quiet shell, useful work.** The full-screen TUI keeps branding, transcript,
   input and status in one calm frame; the scrollback fallback keeps `> `, tool
   activity and assistant text in normal terminal history.
-- **Small and honest.** A minimal system prompt, four tools, one visible agent
+- **Small and honest.** A minimal system prompt, six tools, one visible agent
   loop, explicit errors, and no hidden upgrades, analytics or background
   network calls.
 - **Responsive by construction.** The TUI redraws its layout on resize/tiling;
@@ -51,20 +51,24 @@ src/types.ts               Message, Provider, ChatRequest, StreamEvent types
 src/version.ts             version constant
 src/providers/
   errors.ts                ProviderError / ConfigError
-  http.ts                  fetch timeout, transient retry/backoff helper
+  http.ts                  header/chunk timeouts, transient retry/backoff, onRetry
   openai.ts                OpenAI-compatible streaming chat completions
   anthropic.ts             Anthropic Messages streaming
   index.ts                 provider presets, key env, auto-detection
 src/agent/
-  prompt.ts                minimal system prompt + project AGENTS.md
-  loop.ts                  agent turn loop, tool execution, events
+  prompt.ts                minimal system prompt + AGENTS.md
+  loop.ts                  agent turn loop, tool execution, events, changes
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
-  index.ts                 read / write / edit / bash registry + JSON schemas
+  index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
   read.ts                  workspace-confined file read (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
-  bash.ts                  shell command with timeout/output cap
+  bash.ts                  shell command with timeout/output cap, optional sandbox
+  grep.ts                  regex content search with caps/filters
+  glob.ts                  sorted workspace file matching with caps
+  search.ts                shared file-tree walker (ignored dirs, symlinks)
+  sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
@@ -77,6 +81,7 @@ src/terminal/
 src/util/
   sse.ts                   SSE line parser
   paths.ts                 workspace boundary checks
+  sensitive.ts             credential-like path detection and overrides
   format.ts                UTF-8-safe truncation, terminal sanitizing, formatting
 assets/
   logo.svg / logo.png      horizontal brand lockup
@@ -114,20 +119,36 @@ background requests.
 Only two modes, matching the user's preference.
 - **auto** (default): tools run directly inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
-  message; `read` still works.
+  message; `read`, `grep` and `glob` still work.
+- In the TUI, `Shift+Tab` toggles auto/plan; no third mode or permission prompt
+  system. The concise system prompt follows user instructions: act when asked;
+  questions/reviews/advice get recommendations instead of unrequested edits or
+  mutating commands.
 
-Tools (exactly four):
+Tools (exactly six):
 1. **read** — read a workspace file with optional line `offset`/`limit`;
    bounded output; returns numbered lines.
 2. **write** — write a workspace file (creates parent dirs); shows line count.
 3. **edit** — exact-string replacement; fails if old text is missing or
    ambiguous; `replace_all` optional; reports `+added -removed`.
 4. **bash** — run a shell command in the workspace; configurable timeout
-   (default 30s); output capped (lines/bytes); returns exit code and output.
+   (default 30s); output capped (lines/bytes); returns exit code and output;
+   optional opt-in sandbox wrapper.
+5. **grep** — regex line search with `path`, `glob`, `ignore_case`,
+   `max_results`; skipped sensitive/dependency/binary files reported.
+6. **glob** — sorted workspace file matching with `path` and `limit`.
 
-Workspace boundary: file tools resolve paths against the workspace and reject
-paths outside it; bash runs with `cwd = workspace`. No credential files are
-read implicitly; secrets are never stored in config or sessions.
+Search tools skip `.git`, `node_modules`, build/dist dirs, symlinks and binary
+files. Workspace boundary: file tools resolve paths against the workspace and
+reject paths outside it; bash runs with `cwd = workspace`. Credential-like
+paths (`.env*` except public examples, private keys, `*.pem`/`*.key`, `.ssh`,
+`.aws`, `.gnupg`, etc.) are blocked for file/search tools by default and can be
+explicitly allowed with `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
+`/allow-sensitive`. No secrets are stored in config or sessions.
+Bash sandbox is opt-in (`--bash-sandbox` / `KERN_BASH_SANDBOX=1` / `/sandbox`)
+using `sandbox-exec` on macOS or `bwrap` on Linux, restricting writes to the
+workspace/temp; unsafe/unavailable sandbox fails clearly, and
+`--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
 - Interactive TTY: full-screen alt-screen TUI (`src/terminal/tui.ts`,
@@ -139,19 +160,28 @@ read implicitly; secrets are never stored in config or sessions.
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
     stacked label/value cards when the terminal is too narrow
-  - full-width input box with thin rules, accent `>` prompt, placeholder,
-    and a footer with key hints on the left and `mode · model` on the right
-  - raw input editing (arrows/Home/End/Delete/Backspace, Ctrl-U/K/W, history
-    Up/Down, bracketed paste); Ctrl-C interrupts a busy turn or asks twice at
-    an empty prompt to exit; Ctrl-D exits on empty input; ASCII spinner while
-    busy; redraws on resize/tiling
+  - full-width input box with thin rules, accent `>` prompt, placeholder, and
+    a footer with key hints on the left and `mode · model` on the right; grows
+    up to four rows for multiline drafts; slash-command hints in the footer
+  - raw input editing (arrows/Home/End per line/Delete/Backspace, Ctrl-U/K/W,
+    history Up/Down, bracketed paste preserving newlines); Shift+Tab toggles
+    auto/plan; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
+    Shift/Alt+Enter inserts a newline; Ctrl-C interrupts a busy turn or asks
+    twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
+    spinner plus active-tool/retry-wait status while busy; redraws on
+    resize/tiling
+  - TUI commands: `/help`, `/model [id]`, `/status` (mode/session/usage summary),
+    `/diff` (tracked write/edit changes), `/sessions`, `/copy` (OSC 52),
+    `/clear`, `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
+  - retry/rate-limit waits shown in the footer; tool start/result status and
+    local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
     inspired by Antigravity CLI) with 16-color fallback and `NO_COLOR` support
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help` local commands
+    `/exit`, `/quit`, `/clear`, `/help` local commands; retry waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
     tool activity and turn receipt lines; `NO_COLOR` respected
@@ -177,8 +207,14 @@ read implicitly; secrets are never stored in config or sessions.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
   values by default; `KERN_BASH_PASS_SECRETS=1` is an explicit opt-in.
-- Provider HTTP calls have a per-attempt timeout and bounded exponential
-  retries for transient network/status failures before streaming begins.
+- Provider HTTP calls have separate header and stream-chunk idle timeouts,
+  bounded exponential retries for transient network/status failures before
+  streaming begins, Retry-After handling, and visible retry/rate-limit waits
+  through `RetryInfo` callbacks. Retries never duplicate streamed output.
+- Credential-like paths are blocked by default for file/search tools with
+  explicit overrides; bash env strips secrets by default; bash sandbox is
+  opt-in and can be turned off explicitly when allowed.
+- Session usage stats are local, in-memory and shown only via `/status`.
 
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
@@ -222,6 +258,12 @@ Role definitions live in `.opencode/agents/`:
 - [x] provider timeouts/retries with backoff; bash child env secret stripping;
   mouse wheel transcript scroll + scroll indicator; bounded malformed-markup
   parsing.
+- [x] Shift+Tab auto/plan toggle; instruction-following prompt; grep/glob
+  workspace search tools; TUI multiline input, slash autocomplete, /model,
+  /status, /diff, /sessions, /copy, active tool/retry status; local usage
+  summary; sensitive credential path blocking with explicit allow; opt-in bash
+  sandbox (sandbox-exec/bwrap); header vs chunk idle timeout + Retry-After
+  observability.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
@@ -233,7 +275,8 @@ Role definitions live in `.opencode/agents/`:
    the interactive REPL.
 2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
    `bash`), reports clear errors, and is read-only in `plan` mode.
-3. File tools cannot touch paths outside the workspace; secrets are never
+3. File tools cannot touch paths outside the workspace; sensitive credential
+   files are blocked by default unless explicitly allowed; secrets are never
    persisted; no network request happens except the chosen provider.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
