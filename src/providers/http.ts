@@ -74,8 +74,8 @@ export function backoffDelayMs(config: RetryConfig, attempt: number): number {
   return Math.min(config.retryDelayMs * 2 ** Math.max(0, attempt), MAX_RETRY_DELAY_MS);
 }
 
-function retryAfterMs(response: Response, fallback: number): number {
-  const header = response.headers.get("retry-after");
+export function retryAfterMs(response: Response, fallback: number): number {
+  const header = response.headers.get("retry-after")?.trim();
   if (!header) return fallback;
   const seconds = Number(header);
   if (Number.isFinite(seconds) && seconds >= 0) {

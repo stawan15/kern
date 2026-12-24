@@ -4,6 +4,7 @@ import { ConfigError, ProviderError, resolveProvider } from "../src/providers/in
 import {
   backoffDelayMs,
   MAX_RETRY_DELAY_MS,
+  retryAfterMs,
   retryConfigFromEnv,
 } from "../src/providers/http.ts";
 import { mapOpenAIMessages, OpenAIProvider } from "../src/providers/openai.ts";
@@ -89,6 +90,21 @@ test("backoffDelayMs grows exponentially and caps at MAX_RETRY_DELAY_MS", () => 
   expect(backoffDelayMs(config, 6)).toBe(MAX_RETRY_DELAY_MS);
   expect(backoffDelayMs({ ...config, retryDelayMs: 60_000 }, 0)).toBe(MAX_RETRY_DELAY_MS);
   expect(backoffDelayMs({ ...config, retryDelayMs: 0 }, 5)).toBe(0);
+});
+
+test("retryAfterMs handles seconds, HTTP dates, caps and whitespace", () => {
+  const response = (value: string) => new Response("busy", { status: 429, headers: { "retry-after": value } });
+  expect(retryAfterMs(response("2"), 500)).toBe(2_000);
+  expect(retryAfterMs(response(" 1.5 "), 500)).toBe(1_500);
+  expect(retryAfterMs(response("999"), 500)).toBe(MAX_RETRY_DELAY_MS);
+  expect(retryAfterMs(response("   "), 500)).toBe(500);
+  expect(retryAfterMs(response("soon"), 500)).toBe(500);
+  const now = Date.now();
+  const dated = retryAfterMs(response(new Date(now + 5_000).toUTCString()), 500);
+  expect(dated).toBeGreaterThanOrEqual(3_000);
+  expect(dated).toBeLessThanOrEqual(MAX_RETRY_DELAY_MS);
+  expect(retryAfterMs(response(new Date(now + 60_000).toUTCString()), 500)).toBe(MAX_RETRY_DELAY_MS);
+  expect(retryAfterMs(response(new Date(now - 5_000).toUTCString()), 500)).toBe(0);
 });
 
 describe("OpenAI-compatible provider", () => {
@@ -421,7 +437,7 @@ describe("OpenAI-compatible provider", () => {
     expect(attempts).toBe(1);
   });
 
-  test("anthropic provider retries transient failures", async () => {
+  test("anthropic provider retries transient failures and forwards onRetry", async () => {
     let attempts = 0;
     const server = Bun.serve({
       port: 0,
@@ -440,9 +456,47 @@ describe("OpenAI-compatible provider", () => {
       apiKey: "ak",
       retry: { maxRetries: 1, retryDelayMs: 1, headerTimeoutMs: 2000, chunkTimeoutMs: 2000 },
     });
-    const events = await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+    const notices: Array<{ status?: number; delayMs: number }> = [];
+    const events = await collect(
+      provider.stream({
+        ...req([{ role: "user", content: "hi" }]),
+        onRetry: (info) => notices.push(info),
+      }),
+    );
     expect(attempts).toBe(2);
+    expect(notices).toHaveLength(1);
+    expect(notices[0]).toMatchObject({ status: 502, delayMs: 1 });
     expect(events.some((e) => e.type === "text" && e.text === "anthropic retry ok")).toBe(true);
+  });
+
+  test("retries 429 after a whitespace Retry-After falls back to backoff", async () => {
+    let attempts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        attempts++;
+        if (attempts === 1) {
+          return new Response("slow down", { status: 429, headers: { "retry-after": "   " } });
+        }
+        return sseBody([JSON.stringify({ choices: [{ delta: { content: "ok" } }] }), "[DONE]"]);
+      },
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      apiKey: "k",
+      retry: { maxRetries: 1, retryDelayMs: 1, headerTimeoutMs: 2000, chunkTimeoutMs: 2000 },
+    });
+    const notices: Array<{ delayMs: number; status?: number }> = [];
+    const events = await collect(
+      provider.stream({
+        ...req([{ role: "user", content: "hi" }]),
+        onRetry: (info) => notices.push(info),
+      }),
+    );
+    expect(attempts).toBe(2);
+    expect(notices[0]).toMatchObject({ status: 429, delayMs: 1 });
+    expect(events.some((e) => e.type === "text" && e.text === "ok")).toBe(true);
   });
 
   test("throws a readable ProviderError on HTTP errors", async () => {
