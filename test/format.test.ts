@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import {
-  clipGraphemes,
   clipLines,
+  clipTextLength,
   formatDuration,
   formatRetryNotice,
   formatTokens,
@@ -83,7 +83,9 @@ test("small formatting helpers", () => {
       reason: "bad \x1b[31mred\x07\n  reason",
     }),
   ).toBe("retry 1/2 in 100ms (bad red reason)");
-  expect(clipGraphemes("น้ำ😀x", 2)).toBe("น้ำ😀");
-  expect(clipGraphemes("น้ำ😀x", 10)).toBe("น้ำ😀x");
-  expect(clipGraphemes("abc", 0)).toBe("");
+  expect(clipTextLength("aน้ำ😀x", 6)).toBe("aน้ำ😀");
+  expect(clipTextLength("aน้ำ😀x", 4)).toBe("aน้ำ");
+  expect(clipTextLength("😀😀😀", 5)).toBe("😀😀");
+  expect(clipTextLength("น้ำ😀x", 10)).toBe("น้ำ😀x");
+  expect(clipTextLength("abc", 0)).toBe("");
 });

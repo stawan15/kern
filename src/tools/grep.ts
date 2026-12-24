@@ -1,9 +1,9 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { clipLines, sanitizeTerminalText, truncate } from "../util/format.ts";
+import { sanitizeTerminalText, truncate } from "../util/format.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { assertPathAllowed, isSensitivePath } from "../util/sensitive.ts";
-import { relativeToSearchRoot, walkFiles } from "./search.ts";
+import { formatSearchOutput, relativeToSearchRoot, walkFiles } from "./search.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const MAX_FILE_BYTES = 1_500_000;
@@ -141,12 +141,7 @@ export const grepTool: Tool = {
         `... skipped ${skippedSensitive} sensitive credential ${skippedSensitive === 1 ? "path" : "paths"} (pass --allow-sensitive to include them)`,
       );
     }
-    const body = clipLines(
-      (matches.length > 0 ? matches : ["No matches found."]).join("\n"),
-      400,
-      32_000,
-    );
-    const content = notes.length > 0 ? `${body}\n${notes.join("\n")}` : body;
+    const content = formatSearchOutput(matches, "No matches found.", notes);
     return {
       content,
       meta: { matches: matches.length, files, truncated, skippedSensitive, ignoreCase },

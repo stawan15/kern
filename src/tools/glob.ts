@@ -1,9 +1,8 @@
 import fs from "node:fs/promises";
 import path from "node:path";
-import { clipLines } from "../util/format.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { assertPathAllowed, isSensitivePath } from "../util/sensitive.ts";
-import { relativeToSearchRoot, walkFiles } from "./search.ts";
+import { formatSearchOutput, relativeToSearchRoot, walkFiles } from "./search.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const DEFAULT_LIMIT = 200;
@@ -60,9 +59,18 @@ export const globTool: Tool = {
     let truncated = false;
     const addMatch = (rel: string) => {
       totalMatches++;
-      const insertAt = matches.findIndex((existing) => existing > rel);
-      if (insertAt === -1) matches.push(rel);
-      else matches.splice(insertAt, 0, rel);
+      let low = 0;
+      let high = matches.length;
+      while (low < high) {
+        const mid = (low + high) >> 1;
+        if ((matches[mid] ?? "") < rel) low = mid + 1;
+        else high = mid;
+      }
+      if (low >= limit) {
+        truncated = true;
+        return;
+      }
+      matches.splice(low, 0, rel);
       if (matches.length > limit) {
         matches.pop();
         truncated = true;
@@ -92,12 +100,7 @@ export const globTool: Tool = {
         `... skipped ${skippedSensitive} sensitive credential ${skippedSensitive === 1 ? "path" : "paths"} (pass --allow-sensitive to include them)`,
       );
     }
-    const body = clipLines(
-      (matches.length > 0 ? matches : ["No files found."]).join("\n"),
-      400,
-      32_000,
-    );
-    const content = notes.length > 0 ? `${body}\n${notes.join("\n")}` : body;
+    const content = formatSearchOutput(matches, "No files found.", notes);
     return {
       content,
       meta: { count: totalMatches, shown: Math.min(totalMatches, limit), truncated, skippedSensitive },

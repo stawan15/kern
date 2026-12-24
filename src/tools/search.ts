@@ -1,5 +1,24 @@
 import fs from "node:fs/promises";
 import path from "node:path";
+import { clipLines } from "../util/format.ts";
+
+export const OUTPUT_MAX_LINES = 400;
+export const OUTPUT_MAX_BYTES = 32_000;
+
+/** Clips search result lines while reserving room for trailing notes. */
+export function formatSearchOutput(lines: string[], emptyMessage: string, notes: string[]): string {
+  const suffix = notes.length > 0 ? `\n${notes.join("\n")}` : "";
+  const suffixBytes = Buffer.byteLength(suffix, "utf8");
+  const lineReserve = notes.length > 0 ? notes.length + 1 : 0;
+  // Leave headroom for clipLines' own truncation note so the final content
+  // still respects the byte cap.
+  const body = clipLines(
+    (lines.length > 0 ? lines : [emptyMessage]).join("\n"),
+    Math.max(1, OUTPUT_MAX_LINES - lineReserve),
+    Math.max(1, OUTPUT_MAX_BYTES - suffixBytes - 128),
+  );
+  return body + suffix;
+}
 
 export const IGNORED_DIRS = new Set([
   ".git",

@@ -29,11 +29,16 @@ function graphemes(text: string): string[] {
   return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
 }
 
-export function clipGraphemes(text: string, max: number): string {
-  if (max <= 0) return "";
-  const parts = graphemes(text);
-  if (parts.length <= max) return text;
-  return parts.slice(0, max).join("");
+/** Keeps complete grapheme clusters within a UTF-16 code-unit budget. */
+export function clipTextLength(text: string, maxLength: number): string {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  let out = "";
+  for (const part of graphemeSegmenter.segment(text)) {
+    if (out.length + part.segment.length > maxLength) break;
+    out += part.segment;
+  }
+  return out;
 }
 
 export function truncate(s: string, max: number): string {

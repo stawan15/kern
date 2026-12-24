@@ -1,5 +1,5 @@
 import fs from "node:fs/promises";
-import { clipGraphemes } from "../util/format.ts";
+import { clipTextLength } from "../util/format.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
@@ -51,7 +51,7 @@ export const readTool: Tool = {
         .map((line, index) => `${String(offset + index).padStart(width, " ")}| ${line}`)
         .join("\n") || "(empty file)";
     if (content.length > MAX_OUTPUT_CHARS) {
-      const kept = clipGraphemes(content, MAX_OUTPUT_CHARS);
+      const kept = clipTextLength(content, MAX_OUTPUT_CHARS);
       content = kept + `\n... output truncated (${content.length} chars; narrow with offset/limit)`;
     }
     return { content, meta: { lines: lines.length, shown: shown.length } };

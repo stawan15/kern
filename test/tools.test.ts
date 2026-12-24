@@ -93,6 +93,8 @@ describe("read / write / edit tools", () => {
     const emoji = await executeTool("read", { path: "emoji.txt" }, ctx);
     expect(emoji.content).toContain("output truncated");
     const emojiLine = emoji.content.split("\n")[0] ?? "";
+    expect(emojiLine.length).toBeLessThanOrEqual(64_000);
+    expect(emoji.content.length).toBeLessThan(64_200);
     expect(emojiLine.endsWith("😀")).toBe(true);
     expect(emojiLine).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
 
@@ -100,8 +102,15 @@ describe("read / write / edit tools", () => {
     const thai = await executeTool("read", { path: "thai.txt" }, ctx);
     expect(thai.content).toContain("output truncated");
     const thaiLine = thai.content.split("\n")[0] ?? "";
+    expect(thaiLine.length).toBeLessThanOrEqual(64_000);
+    expect(thai.content.length).toBeLessThan(64_200);
     expect(thaiLine.endsWith("น้ำ")).toBe(true);
     expect(thai.content).not.toContain("\uFFFD");
+
+    await fs.writeFile(path.join(workspace, "below.txt"), "😀".repeat(30_000));
+    const below = await executeTool("read", { path: "below.txt" }, ctx);
+    expect(below.content).not.toContain("output truncated");
+    expect(below.content).toBe(`1| ${"😀".repeat(30_000)}`);
   });
 
   test("read handles empty files, binary and directories", async () => {
@@ -509,8 +518,10 @@ describe("grep and glob search tools", () => {
     const many = path.join(workspace, "many.txt");
     await fs.writeFile(many, Array.from({ length: 450 }, () => "alpha many").join("\n"));
     const clipped = await executeTool("grep", { pattern: "alpha", max_results: 500 }, ctx);
-    expect(clipped.content).toContain("... 54 more lines");
+    expect(clipped.content).toContain("... 56 more lines");
     expect(clipped.content).toContain("skipped 3 sensitive credential paths");
+    expect(Buffer.byteLength(clipped.content, "utf8")).toBeLessThanOrEqual(32_000);
+    expect(clipped.content.split("\n").length).toBeLessThanOrEqual(400);
 
     const aborted = new AbortController();
     aborted.abort();
