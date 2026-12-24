@@ -8,7 +8,7 @@ import { ConfigError } from "./providers/errors.ts";
 import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl } from "./terminal/repl.ts";
-import { colorEnabled, createStyle } from "./terminal/style.ts";
+import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
 import { formatBanner } from "./terminal/transcript.ts";
 import type { Message } from "./types.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
@@ -80,8 +80,9 @@ export async function main(argv: string[]): Promise<number> {
       ...(session ? { session } : {}),
     });
 
-    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout));
-    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr));
+    const truecolor = truecolorEnabled(process.env);
+    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor);
+    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor);
 
     if (cfg.print !== undefined) {
       return await runHeadless({

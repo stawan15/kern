@@ -5,8 +5,10 @@ import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
+  formatPrompt,
   formatReceipt,
   formatReplHelp,
+  formatReplHint,
   formatToolLine,
   StreamRenderer,
 } from "./transcript.ts";
@@ -43,6 +45,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
   let busy = false;
   let controller: AbortController | undefined;
   let closed = false;
+  let lastSigint = 0;
   rl.on("close", () => {
     closed = true;
   });
@@ -50,19 +53,26 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     if (busy) {
       controller?.abort();
       process.stdout.write("\n");
-    } else {
+      return;
+    }
+    const now = Date.now();
+    if (now - lastSigint <= 1500) {
       process.stdout.write("\n");
       rl.close();
+      return;
     }
+    lastSigint = now;
+    process.stdout.write("\n" + opts.style.muted("Press Ctrl-C again to exit, or type /exit.") + "\n");
+    prompt();
   });
 
   process.stdout.write(opts.banner + "\n");
-  for (const note of opts.notes ?? []) process.stdout.write(opts.style.dim(note) + "\n");
-  process.stdout.write(opts.style.dim("  Type /help for commands, /exit to quit.") + "\n");
+  for (const note of opts.notes ?? []) process.stdout.write(opts.style.muted(note) + "\n");
+  process.stdout.write(formatReplHint(opts.style) + "\n");
 
   const prompt = (continuation = false) => {
     if (closed) return;
-    rl.setPrompt(continuation ? "... " : "> ");
+    rl.setPrompt(formatPrompt(opts.style, continuation));
     rl.prompt();
   };
 
@@ -107,13 +117,13 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       } else {
         opts.agent.setSessionId(ephemeralProviderSessionId());
       }
-      process.stdout.write(opts.style.dim("conversation cleared") + "\n");
+      process.stdout.write(opts.style.muted("conversation cleared") + "\n");
       prompt();
       continue;
     }
     if (trimmed.startsWith("/")) {
       const command = sanitizeTerminalText(trimmed.split(/\s/)[0] ?? trimmed);
-      process.stdout.write(`${opts.style.yellow("unknown command:")} ${command} (try /help)\n`);
+      process.stdout.write(`${opts.style.warn("unknown command:")} ${command} (try /help)\n`);
       prompt();
       continue;
     }
