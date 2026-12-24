@@ -509,7 +509,7 @@ function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number
   return lines;
 }
 
-function renderItemUncached(item: TuiItem, cols: number, style: Style): string[] {
+function renderItemUncached(item: TuiItem, cols: number, style: Style, initialInCode = false): string[] {
   const margin = " ".repeat(MARGIN);
   const contentWidth = Math.max(1, cols - MARGIN * 2);
   const lines: string[] = [];
@@ -528,6 +528,7 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style): string[]
     }
     case "assistant": {
       const state = createLineState();
+      state.inCode = initialInCode;
       const rawLines = item.text.split("\n");
       if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
       const cleaned = rawLines.map((raw) => sanitizeTerminalText(raw).replace(/\t/g, "    "));
@@ -606,12 +607,19 @@ function styleKey(style: Style): string {
   return style.enabled ? (style.truecolor ? "tc" : "16") : "plain";
 }
 
-function renderItem(item: TuiItem, cols: number, style: Style, cache?: TuiRenderCache): string[] {
-  if (!cache) return renderItemUncached(item, cols, style);
-  const key = `${cols}|${styleKey(style)}|${item.kind}${item.kind === "assistant" ? `|${item.text.length}` : ""}`;
+function renderItem(
+  item: TuiItem,
+  cols: number,
+  style: Style,
+  cache?: TuiRenderCache,
+  initialInCode = false,
+): string[] {
+  if (!cache) return renderItemUncached(item, cols, style, initialInCode);
+  const assistantKey = item.kind === "assistant" ? `|${item.text.length}|${initialInCode ? 1 : 0}` : "";
+  const key = `${cols}|${styleKey(style)}|${item.kind}${assistantKey}`;
   const hit = cache.itemLines.get(item);
   if (hit && hit.key === key) return hit.lines;
-  const lines = renderItemUncached(item, cols, style);
+  const lines = renderItemUncached(item, cols, style, initialInCode);
   cache.itemLines.set(item, { key, lines });
   return lines;
 }
@@ -644,12 +652,20 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
     prevKind = "notice";
   }
 
+  let openFence = false;
   for (const item of opts.items) {
     addGap(item.kind);
-    const rendered = renderItem(item, cols, opts.style, cache);
+    if (item.kind === "user") openFence = false;
+    const rendered = renderItem(item, cols, opts.style, cache, openFence);
     if (rendered.length > 0) {
       lines.push(...rendered);
       prevKind = item.kind;
+    }
+    if (item.kind === "assistant") {
+      for (const raw of item.text.split("\n")) {
+        const line = sanitizeTerminalText(raw).replace(/\t/g, "    ");
+        if (/^\s*```/.test(line)) openFence = !openFence;
+      }
     }
   }
   return lines;

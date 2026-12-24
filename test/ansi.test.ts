@@ -75,6 +75,15 @@ test("wrapAnsiLine handles boundary spaces without mid-word splits", () => {
   expect(lines.join("|")).toBe("   hello|world");
 });
 
+test("wrapAnsiLine can break path-like tokens after slashes without losing text", () => {
+  const path = "src/terminal/tui.ts";
+  expect(wrapAnsiLine(path, 10)).toEqual(["src/", "terminal/", "tui.ts"]);
+  const url = "https://example.com/some/long/path";
+  const lines = wrapAnsiLine(url, 12);
+  expect(lines.every((line) => displayWidth(line) <= 12)).toBe(true);
+  expect(lines.join("")).toBe(url);
+});
+
 test("wrapAnsiLine expands tabs and splits embedded newlines into separate lines", () => {
   expect(wrapAnsiLine("a\tb", 10)).toEqual(["a    b"]);
   expect(wrapAnsiLine("first\nsecond line", 20)).toEqual(["first", "second line"]);

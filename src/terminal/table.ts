@@ -16,32 +16,67 @@ export interface ParsedTableAt {
   next: number;
 }
 
+function hasClosingBackticks(text: string, from: number, run: number): boolean {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "`") {
+      let count = 1;
+      while (text[i + count] === "`") count++;
+      if (count === run) return true;
+      i += count;
+    } else {
+      i++;
+    }
+  }
+  return false;
+}
+
+function trailingBackslashes(text: string, beforeIndex: number): number {
+  let count = 0;
+  for (let i = beforeIndex; i >= 0 && text[i] === "\\"; i--) count++;
+  return count;
+}
+
 function splitRow(line: string): string[] | null {
   let text = line.trim();
   if (!text.includes("|")) return null;
   if (text.startsWith("|")) text = text.slice(1);
-  if (text.endsWith("|") && !text.endsWith("\\|")) text = text.slice(0, -1);
+  if (text.endsWith("|")) {
+    const backslashes = trailingBackslashes(text, text.length - 2);
+    if (backslashes % 2 === 0) text = text.slice(0, -1);
+  }
 
   const cells: string[] = [];
   let current = "";
   let codeTicks = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? "";
-    if (ch === "\\" && text[i + 1] === "\\") {
-      current += "\\\\";
-      i++;
-      continue;
-    }
-    if (ch === "\\" && text[i + 1] === "|") {
-      current += "|";
-      i++;
-      continue;
+    if (ch === "\\" && codeTicks === 0) {
+      const next = text[i + 1] ?? "";
+      if (next === "|") {
+        current += "|";
+        i++;
+        continue;
+      }
+      if (next === "\\") {
+        current += "\\\\";
+        i++;
+        continue;
+      }
+      if (next === "`") {
+        current += "\\`";
+        i++;
+        continue;
+      }
     }
     if (ch === "`") {
       let run = 1;
       while (text[i + run] === "`") run++;
-      if (codeTicks === 0) codeTicks = run;
-      else if (codeTicks === run) codeTicks = 0;
+      if (codeTicks === 0) {
+        if (hasClosingBackticks(text, i + run, run)) codeTicks = run;
+      } else if (run === codeTicks) {
+        codeTicks = 0;
+      }
       current += "`".repeat(run);
       i += run - 1;
       continue;
@@ -57,6 +92,18 @@ function splitRow(line: string): string[] | null {
   return cells;
 }
 
+function hasUnescapedPipe(text: string): boolean {
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i] ?? "";
+    if (ch === "\\" && (text[i + 1] === "\\" || text[i + 1] === "|")) {
+      i++;
+      continue;
+    }
+    if (ch === "|") return true;
+  }
+  return false;
+}
+
 function isDelimiterCell(cell: string): boolean {
   return /^:?-{1,}:?$/.test(cell.trim());
 }
@@ -64,13 +111,14 @@ function isDelimiterCell(cell: string): boolean {
 /** Detects a GFM pipe table starting at `start` in already-sanitized lines. */
 export function parseMarkdownTable(lines: string[], start: number): ParsedTableAt | null {
   const headerLine = lines[start];
-  if (headerLine === undefined || /^\s*```/.test(headerLine)) return null;
+  if (headerLine === undefined || /^\s/.test(headerLine)) return null;
+  const trimmedHeader = headerLine.trim();
+  if (/^(?:```|#{1,6}\s|>|[-*+]\s|\d+\.\s)/.test(trimmedHeader)) return null;
   const header = splitRow(headerLine);
   if (!header || header.length === 0) return null;
   const delimiter = splitRow(lines[start + 1] ?? "");
   if (!delimiter || delimiter.length !== header.length || !delimiter.every(isDelimiterCell)) return null;
 
-  const piped = headerLine.trim().startsWith("|");
   const align: TableAlign[] = delimiter.map((cell) => {
     const value = cell.trim();
     if (value.startsWith(":") && value.endsWith(":")) return "center";
@@ -81,10 +129,14 @@ export function parseMarkdownTable(lines: string[], start: number): ParsedTableA
   let i = start + 2;
   while (i < lines.length) {
     const line = lines[i] ?? "";
-    if (line.trim() === "" || /^\s*```/.test(line)) break;
-    if (piped && !line.trim().startsWith("|")) break;
+    const trimmed = line.trim();
+    if (trimmed === "" || /^\s*```/.test(line)) break;
+    if (/^(?:#{1,6}\s|>|[-*+]\s|\d+\.\s)/.test(trimmed)) break;
+    if (!hasUnescapedPipe(trimmed)) break;
     const cells = splitRow(line);
     if (!cells) break;
+    // GFM tables allow omitted outer pipes on body rows; pipe-containing prose
+    // directly after the rows is consumed as a row until a blank line.
     rows.push(header.map((_, index) => cells[index] ?? ""));
     i++;
   }
@@ -109,11 +161,30 @@ function sumWidths(widths: number[]): number {
   return total;
 }
 
+function plainInline(text: string, style: Style): string {
+  return renderInline(text, style).replace(/\x1b\[[0-9;]*m/g, "");
+}
+
 function renderCards(table: MarkdownTable, style: Style, maxWidth: number): string[] {
   const lines: string[] = [];
+  if (maxWidth < 4) {
+    if (table.rows.length === 0) {
+      for (const header of table.header) {
+        lines.push(...wrapAnsiLine(renderInline(header, style), maxWidth));
+      }
+      return lines;
+    }
+    table.rows.forEach((row, rowIndex) => {
+      if (rowIndex > 0) lines.push("");
+      table.header.forEach((_, columnIndex) => {
+        lines.push(...wrapAnsiLine(renderInline(row[columnIndex] ?? "", style), maxWidth));
+      });
+    });
+    return lines;
+  }
   if (table.rows.length === 0) {
     for (const header of table.header) {
-      const wrapped = wrapAnsiLine(style.bold(renderInline(header, style)), Math.max(1, maxWidth));
+      const wrapped = wrapAnsiLine(style.bold(renderInline(header, style)), maxWidth);
       lines.push(...wrapped);
     }
     return lines;
@@ -121,7 +192,7 @@ function renderCards(table: MarkdownTable, style: Style, maxWidth: number): stri
   table.rows.forEach((row, rowIndex) => {
     if (rowIndex > 0) lines.push("");
     table.header.forEach((header, columnIndex) => {
-      const labelRaw = header.trim() || `Column ${columnIndex + 1}`;
+      const labelRaw = plainInline(header, style).trim() || `Column ${columnIndex + 1}`;
       const label = truncateToWidth(labelRaw, Math.max(0, maxWidth - 3));
       const prefixWidth = displayWidth(label) + 2;
       const available = Math.max(1, maxWidth - prefixWidth);
@@ -146,8 +217,9 @@ function renderBoxTable(table: MarkdownTable, style: Style, maxWidth: number): s
   const available = maxWidth - overhead;
   if (columns === 0 || available <= 0) return renderCards(table, style, maxWidth);
 
+  const normalizedRows = table.rows.map((row) => table.header.map((_, index) => row[index] ?? ""));
   const headerStyled = table.header.map((cell) => style.bold(renderInline(cell, style)));
-  const rowsStyled = table.rows.map((row) => row.map((cell) => renderInline(cell, style)));
+  const rowsStyled = normalizedRows.map((row) => row.map((cell) => renderInline(cell, style)));
   const natural = table.header.map((_, index) => {
     let width = Math.max(1, displayWidth(headerStyled[index] ?? ""));
     for (const row of rowsStyled) {
@@ -159,7 +231,7 @@ function renderBoxTable(table: MarkdownTable, style: Style, maxWidth: number): s
     Math.min(width, Math.max(10, Math.min(displayWidth(table.header[index] ?? ""), 16))),
   );
   const minimumTotal = sumWidths(minWidths);
-  if (available < Math.max(columns * 9, minimumTotal)) return renderCards(table, style, maxWidth);
+  if (available < Math.max(columns * 14, minimumTotal)) return renderCards(table, style, maxWidth);
 
   let widths: number[];
   if (sumWidths(natural) <= available) {

@@ -478,6 +478,33 @@ test("renderTuiFrame renders markdown tables as box previews and leaves fenced t
   expect(fencedText).not.toContain("┌");
 });
 
+test("renderTuiFrame keeps list-pipe lines raw and carries code fences across assistant items", () => {
+  const listModel = new TuiModel();
+  listModel.welcome = false;
+  listModel.pushItem({
+    kind: "assistant",
+    text: "- item | not a table\n  | --- | --- |\n  | x | y |",
+  });
+  const listFrame = renderTuiFrame(frameOptions(listModel, { width: 80, height: 24 }));
+  expect(listFrame.lines.join("\n")).not.toContain("┌");
+  expect(listFrame.lines.join("\n")).toContain("item | not a table");
+
+  const splitFence = new TuiModel();
+  splitFence.welcome = false;
+  splitFence.pushItem({ kind: "assistant", text: "```\n| A | B |" });
+  splitFence.pushItem({
+    kind: "tool",
+    display: { name: "read", target: "x.ts", ok: true, durationMs: 1 },
+  });
+  splitFence.pushItem({ kind: "assistant", text: "| --- | --- |\n| 1 | 2 |\n```" });
+  const splitFrame = renderTuiFrame(frameOptions(splitFence, { width: 80, height: 30 }));
+  const splitText = splitFrame.lines.join("\n");
+  expect(splitText).not.toContain("┌");
+  expect(splitText).toContain("| A | B |");
+  expect(splitText).toContain("| --- | --- |");
+  expect(splitText).toContain("read");
+});
+
 test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {
   const model = new TuiModel();
   model.welcome = false;
