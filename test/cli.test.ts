@@ -145,6 +145,7 @@ describe("CLI", () => {
     expect(help.stdout).toContain("Modes:");
     expect(help.stdout).toContain("Examples:");
     expect(help.stdout).toContain("--mode <mode>");
+    expect(help.stdout).toContain("--no-tui");
     expect(help.stdout).toContain("opencode-go");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
