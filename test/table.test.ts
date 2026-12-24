@@ -69,6 +69,19 @@ test("handles unmatched backticks and escaped pipe/backslash parity", () => {
   const doubleBackslash = parseMarkdownTable(["| A | B\\\\|", "| --- | --- |"], 0);
   expect(doubleBackslash?.table.header).toHaveLength(2);
   expect(doubleBackslash?.table.header[1]).toContain("B");
+
+  const escapedInCode = parseMarkdownTable(
+    ["| A | B |", "| --- | --- |", "| x | b `\\|` az |"],
+    0,
+  );
+  expect(escapedInCode?.table.rows).toEqual([["x", "b `|` az"]]);
+
+  const codePipeProse = parseMarkdownTable(
+    ["| A | B |", "| --- | --- |", "| 1 | 2 |", "Use `a | b` here"],
+    0,
+  );
+  expect(codePipeProse?.table.rows).toEqual([["1", "2"]]);
+  expect(codePipeProse?.next).toBe(3);
 });
 
 test("rejects malformed tables and stops before trailing prose", () => {

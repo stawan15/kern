@@ -503,6 +503,17 @@ test("renderTuiFrame keeps list-pipe lines raw and carries code fences across as
   expect(splitText).toContain("| A | B |");
   expect(splitText).toContain("| --- | --- |");
   expect(splitText).toContain("read");
+
+  const nonFence = new TuiModel();
+  nonFence.welcome = false;
+  nonFence.pushItem({ kind: "assistant", text: "```foo bar is not a fence" });
+  nonFence.pushItem({ kind: "tool", display: { name: "read", target: "x.ts", ok: true, durationMs: 1 } });
+  nonFence.pushItem({
+    kind: "assistant",
+    text: "| A | B |\n| --- | --- |\n| 1 | 2 |",
+  });
+  const nonFenceFrame = renderTuiFrame(frameOptions(nonFence, { width: 80, height: 30 }));
+  expect(nonFenceFrame.lines.join("\n")).toContain("┌");
 });
 
 test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {

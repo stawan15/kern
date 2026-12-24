@@ -12,6 +12,7 @@ import {
   formatMarkdownLine,
   formatReceipt,
   formatToolLine,
+  isFenceLine,
   renderInline,
 } from "./transcript.ts";
 import type { Receipt, ToolDisplay } from "./transcript.ts";
@@ -534,7 +535,7 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style, initialIn
       const cleaned = rawLines.map((raw) => sanitizeTerminalText(raw).replace(/\t/g, "    "));
       for (let index = 0; index < cleaned.length; index++) {
         const cleanRaw = cleaned[index] ?? "";
-        if (!state.inCode && !/^\s*```/.test(cleanRaw)) {
+        if (!state.inCode && !isFenceLine(cleanRaw)) {
           const parsed = parseMarkdownTable(cleaned, index);
           if (parsed) {
             state.lastBlank = false;
@@ -546,7 +547,7 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style, initialIn
           }
         }
         const list =
-          state.inCode || /^\s*```/.test(cleanRaw)
+          state.inCode || isFenceLine(cleanRaw)
             ? null
             : cleanRaw.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
         if (list) {
@@ -664,7 +665,7 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
     if (item.kind === "assistant") {
       for (const raw of item.text.split("\n")) {
         const line = sanitizeTerminalText(raw).replace(/\t/g, "    ");
-        if (/^\s*```/.test(line)) openFence = !openFence;
+        if (isFenceLine(line)) openFence = !openFence;
       }
     }
   }

@@ -1,6 +1,6 @@
 import { displayWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { Style } from "./style.ts";
-import { renderInline } from "./transcript.ts";
+import { isFenceLine, renderInline } from "./transcript.ts";
 
 export type TableAlign = "left" | "center" | "right";
 
@@ -51,13 +51,13 @@ function splitRow(line: string): string[] | null {
   let codeTicks = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? "";
+    if (ch === "\\" && text[i + 1] === "|") {
+      current += "|";
+      i++;
+      continue;
+    }
     if (ch === "\\" && codeTicks === 0) {
       const next = text[i + 1] ?? "";
-      if (next === "|") {
-        current += "|";
-        i++;
-        continue;
-      }
       if (next === "\\") {
         current += "\\\\";
         i++;
@@ -93,13 +93,25 @@ function splitRow(line: string): string[] | null {
 }
 
 function hasUnescapedPipe(text: string): boolean {
+  let codeTicks = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i] ?? "";
-    if (ch === "\\" && (text[i + 1] === "\\" || text[i + 1] === "|")) {
+    if (ch === "\\" && text[i + 1] === "|") {
       i++;
       continue;
     }
-    if (ch === "|") return true;
+    if (ch === "`") {
+      let run = 1;
+      while (text[i + run] === "`") run++;
+      if (codeTicks === 0) {
+        if (hasClosingBackticks(text, i + run, run)) codeTicks = run;
+      } else if (run === codeTicks) {
+        codeTicks = 0;
+      }
+      i += run - 1;
+      continue;
+    }
+    if (ch === "|" && codeTicks === 0) return true;
   }
   return false;
 }
@@ -113,7 +125,7 @@ export function parseMarkdownTable(lines: string[], start: number): ParsedTableA
   const headerLine = lines[start];
   if (headerLine === undefined || /^\s/.test(headerLine)) return null;
   const trimmedHeader = headerLine.trim();
-  if (/^(?:```|#{1,6}\s|>|[-*+]\s|\d+\.\s)/.test(trimmedHeader)) return null;
+  if (/^(?:#{1,6}\s|>|[-*+]\s|\d+\.\s)/.test(trimmedHeader) || isFenceLine(headerLine)) return null;
   const header = splitRow(headerLine);
   if (!header || header.length === 0) return null;
   const delimiter = splitRow(lines[start + 1] ?? "");
@@ -130,7 +142,7 @@ export function parseMarkdownTable(lines: string[], start: number): ParsedTableA
   while (i < lines.length) {
     const line = lines[i] ?? "";
     const trimmed = line.trim();
-    if (trimmed === "" || /^\s*```/.test(line)) break;
+    if (trimmed === "" || isFenceLine(line)) break;
     if (/^(?:#{1,6}\s|>|[-*+]\s|\d+\.\s)/.test(trimmed)) break;
     if (!hasUnescapedPipe(trimmed)) break;
     const cells = splitRow(line);
