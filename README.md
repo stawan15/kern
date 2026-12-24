@@ -115,7 +115,7 @@ Full-screen TUI keys:
 
 - `Enter` send · `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
-- `PgUp`/`PgDn` scroll transcript · `Esc` dismiss welcome/notice cards · bracketed paste
+- `PgUp`/`PgDn` or mouse wheel scroll transcript · `Esc` dismiss welcome/notice cards · bracketed paste
 - `Ctrl-C` interrupts a busy turn; press it twice at an empty prompt to quit
 - `Ctrl-D` exits when the input is empty
 
