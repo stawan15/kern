@@ -270,6 +270,37 @@ describe("bash tool", () => {
     }
   });
 
+  test("strips lowercase secret names and embedded secret values from bash env", async () => {
+    const prevLower = process.env.openai_api_key;
+    const prevEmbedded = process.env.KERN_TEST_EMBEDDED;
+    const prevKeep = process.env.KERN_TEST_KEEP;
+    process.env.openai_api_key = "lowercase-secret-key";
+    process.env.KERN_TEST_EMBEDDED = "http://user:embedded-secret-123@proxy";
+    process.env.KERN_TEST_KEEP = "keep-me";
+    try {
+      const result = await executeTool(
+        "bash",
+        {
+          command:
+            'bun -e "console.log(process.env.openai_api_key ?? \'NO_LOWER\'); console.log(process.env.KERN_TEST_EMBEDDED ?? \'NO_EMBEDDED\'); console.log(process.env.KERN_TEST_KEEP ?? \'NO_KEEP\')"',
+        },
+        { cwd: workspace, mode: "auto", secrets: ["embedded-secret-123"] },
+      );
+      expect(result.content).toContain("NO_LOWER");
+      expect(result.content).toContain("NO_EMBEDDED");
+      expect(result.content).toContain("keep-me");
+      expect(result.content).not.toContain("lowercase-secret-key");
+      expect(result.content).not.toContain("embedded-secret-123");
+    } finally {
+      if (prevLower === undefined) delete process.env.openai_api_key;
+      else process.env.openai_api_key = prevLower;
+      if (prevEmbedded === undefined) delete process.env.KERN_TEST_EMBEDDED;
+      else process.env.KERN_TEST_EMBEDDED = prevEmbedded;
+      if (prevKeep === undefined) delete process.env.KERN_TEST_KEEP;
+      else process.env.KERN_TEST_KEEP = prevKeep;
+    }
+  });
+
   test("decodes multi-byte UTF-8 split across chunks without corruption", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     const command = `bun -e "process.stdout.write(Buffer.from([0xe0,0xb8])); setTimeout(function(){ process.stdout.write(Buffer.from([0x81])); }, 100)"`;

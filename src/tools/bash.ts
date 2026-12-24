@@ -14,12 +14,14 @@ function buildChildEnv(cwd: string, secrets: string[] = []): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, KERN_WORKSPACE: cwd };
   if (process.env.KERN_BASH_PASS_SECRETS === "1") return env;
   const secretValues = new Set(secrets.filter((value) => value.length > 0));
+  const embeddedSecrets = secrets.filter((value) => value.length >= 8);
   for (const key of Object.keys(env)) {
     if (key === "KERN_WORKSPACE") continue;
     const value = env[key];
-    if (isSecretEnvName(key) || (typeof value === "string" && secretValues.has(value))) {
-      delete env[key];
-    }
+    const containsSecret =
+      typeof value === "string" &&
+      (secretValues.has(value) || embeddedSecrets.some((secret) => value.includes(secret)));
+    if (isSecretEnvName(key) || containsSecret) delete env[key];
   }
   return env;
 }

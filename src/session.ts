@@ -198,11 +198,12 @@ export function ephemeralProviderSessionId(): string {
 }
 
 export function isSecretEnvName(key: string): boolean {
+  const name = key.toUpperCase();
   return (
-    key === "KERN_API_KEY" ||
-    /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI|OPENCODE|OPENCODE_GO)_API_KEY$/.test(key) ||
-    (key.startsWith("KERN_") && key.includes("KEY")) ||
-    /_API_KEY$/.test(key)
+    name === "KERN_API_KEY" ||
+    /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI|OPENCODE|OPENCODE_GO)_API_KEY$/.test(name) ||
+    (name.startsWith("KERN_") && name.includes("KEY")) ||
+    /_API_KEY$/.test(name)
   );
 }
 

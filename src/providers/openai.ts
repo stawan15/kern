@@ -3,7 +3,13 @@ import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
 import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
-import { fetchWithRetry, RequestTimeoutError, retryConfigFromEnv, type RetryConfig } from "./http.ts";
+import {
+  fetchWithRetry,
+  RequestTimeoutError,
+  retryConfigFromEnv,
+  type FetchWithRetryResult,
+  type RetryConfig,
+} from "./http.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
@@ -97,9 +103,9 @@ export class OpenAIProvider implements Provider {
       })),
     };
 
-    let res: Response;
+    let result: FetchWithRetryResult;
     try {
-      res = await fetchWithRetry(
+      result = await fetchWithRetry(
         url,
         {
           method: "POST",
@@ -114,82 +120,96 @@ export class OpenAIProvider implements Provider {
       if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
       throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
     }
+    const res = result.response;
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      result.dispose();
       throw new ProviderError(`provider request failed (${res.status}): ${truncate(text.trim(), 400)}`, res.status);
     }
-    if (!res.body) throw new ProviderError("provider returned an empty response body");
+    if (!res.body) {
+      result.dispose();
+      throw new ProviderError("provider returned an empty response body");
+    }
 
     const pending = new Map<number, PendingToolCall>();
-    for await (const data of parseSSE(res.body, req.signal)) {
-      if (data === "[DONE]") break;
-      let json: Record<string, unknown>;
-      try {
-        const parsed: unknown = JSON.parse(data);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        json = parsed as Record<string, unknown>;
-      } catch {
-        continue;
-      }
+    try {
+      for await (const data of parseSSE(res.body, req.signal)) {
+        if (data === "[DONE]") break;
+        let json: Record<string, unknown>;
+        try {
+          const parsed: unknown = JSON.parse(data);
+          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+          json = parsed as Record<string, unknown>;
+        } catch {
+          continue;
+        }
 
-      if (json.error) {
-        const err = json.error as Record<string, unknown>;
-        const message = typeof err.message === "string" ? err.message : "provider stream error";
-        throw new ProviderError(message);
-      }
+        if (json.error) {
+          const err = json.error as Record<string, unknown>;
+          const message = typeof err.message === "string" ? err.message : "provider stream error";
+          throw new ProviderError(message);
+        }
 
-      if (json.usage && typeof json.usage === "object") {
-        const u = json.usage as Record<string, unknown>;
-        const usage: Usage = {};
-        if (typeof u.prompt_tokens === "number") usage.inputTokens = u.prompt_tokens;
-        if (typeof u.completion_tokens === "number") usage.outputTokens = u.completion_tokens;
-        const details = u.prompt_tokens_details as Record<string, unknown> | undefined;
-        if (details && typeof details.cached_tokens === "number") usage.cacheReadTokens = details.cached_tokens;
-        yield { type: "usage", usage };
-      }
+        if (json.usage && typeof json.usage === "object") {
+          const u = json.usage as Record<string, unknown>;
+          const usage: Usage = {};
+          if (typeof u.prompt_tokens === "number") usage.inputTokens = u.prompt_tokens;
+          if (typeof u.completion_tokens === "number") usage.outputTokens = u.completion_tokens;
+          const details = u.prompt_tokens_details as Record<string, unknown> | undefined;
+          if (details && typeof details.cached_tokens === "number") usage.cacheReadTokens = details.cached_tokens;
+          yield { type: "usage", usage };
+        }
 
-      const choices = json.choices;
-      if (!Array.isArray(choices)) continue;
-      const choice = choices[0] as Record<string, unknown> | undefined;
-      const delta = choice?.delta as Record<string, unknown> | undefined;
-      if (!delta) continue;
+        const choices = json.choices;
+        if (!Array.isArray(choices)) continue;
+        const choice = choices[0] as Record<string, unknown> | undefined;
+        const delta = choice?.delta as Record<string, unknown> | undefined;
+        if (!delta) continue;
 
-      if (typeof delta.content === "string" && delta.content.length > 0) {
-        yield { type: "text", text: delta.content };
-      }
+        if (typeof delta.content === "string" && delta.content.length > 0) {
+          yield { type: "text", text: delta.content };
+        }
 
-      if (Array.isArray(delta.tool_calls)) {
-        for (const rawCall of delta.tool_calls) {
-          if (rawCall === null || typeof rawCall !== "object") continue;
-          const call = rawCall as Record<string, unknown>;
-          const index = typeof call.index === "number" ? call.index : 0;
-          let current = pending.get(index);
-          if (!current) {
-            current = { id: "", name: "", arguments: "" };
-            pending.set(index, current);
-          }
-          if (typeof call.id === "string" && call.id) current.id = call.id;
-          const fn = call.function as Record<string, unknown> | undefined;
-          if (fn) {
-            if (typeof fn.name === "string") current.name += fn.name;
-            if (typeof fn.arguments === "string") current.arguments += fn.arguments;
+        if (Array.isArray(delta.tool_calls)) {
+          for (const rawCall of delta.tool_calls) {
+            if (rawCall === null || typeof rawCall !== "object") continue;
+            const call = rawCall as Record<string, unknown>;
+            const index = typeof call.index === "number" ? call.index : 0;
+            let current = pending.get(index);
+            if (!current) {
+              current = { id: "", name: "", arguments: "" };
+              pending.set(index, current);
+            }
+            if (typeof call.id === "string" && call.id) current.id = call.id;
+            const fn = call.function as Record<string, unknown> | undefined;
+            if (fn) {
+              if (typeof fn.name === "string") current.name += fn.name;
+              if (typeof fn.arguments === "string") current.arguments += fn.arguments;
+            }
           }
         }
       }
-    }
 
-    const indices = [...pending.keys()].sort((a, b) => a - b);
-    for (const index of indices) {
-      const call = pending.get(index);
-      if (!call || !call.name) continue;
-      const finished: ToolCall = {
-        id: call.id || `call_${index}`,
-        name: call.name,
-        arguments: call.arguments || "{}",
-      };
-      // Validate/normalize JSON only; the raw string is sent back/recorded.
-      parseArguments(finished.arguments);
-      yield { type: "tool_call", call: finished };
+      const indices = [...pending.keys()].sort((a, b) => a - b);
+      for (const index of indices) {
+        const call = pending.get(index);
+        if (!call || !call.name) continue;
+        const finished: ToolCall = {
+          id: call.id || `call_${index}`,
+          name: call.name,
+          arguments: call.arguments || "{}",
+        };
+        // Validate/normalize JSON only; the raw string is sent back/recorded.
+        parseArguments(finished.arguments);
+        yield { type: "tool_call", call: finished };
+      }
+    } catch (error) {
+      if (req.signal?.aborted) throw new ProviderError("request aborted");
+      if (result.timedOut()) throw new ProviderError(`request timed out after ${this.retry.timeoutMs}ms`);
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(error instanceof Error ? `provider stream failed: ${error.message}` : "provider stream failed");
+    } finally {
+      result.dispose();
     }
   }
 }

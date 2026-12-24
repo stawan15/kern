@@ -77,11 +77,12 @@ Overrides:
 - `KERN_RETRY_DELAY_MS` — retry backoff base in ms (default 500, max 60000)
 
 Provider requests retry transient failures (network errors, timeouts, HTTP
-408/425/429/500/502/503/504) with exponential backoff, honoring `Retry-After`
-(capped at 10 seconds). Non-retryable 4xx responses and user aborts fail
-immediately. Retries happen before any streamed event is yielded, so partial
-answers are never duplicated. The timeout bounds each attempt including its
-streamed body, so long high-effort turns can raise `KERN_TIMEOUT_MS`.
+408/425/429/500/502/503/504) with exponential backoff, honoring `Retry-After`;
+each backoff delay and `Retry-After` value is capped at 10 seconds.
+Non-retryable 4xx responses and user aborts fail immediately. Retries happen
+before any streamed event is yielded, so partial answers are never duplicated.
+The timeout bounds each attempt including its streamed body, so long
+high-effort turns can raise `KERN_TIMEOUT_MS`.
 
 API keys are read from the environment only. They are never written to disk
 or logged, and are redacted from session files.

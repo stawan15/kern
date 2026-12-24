@@ -147,6 +147,8 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--mode <mode>");
     expect(help.stdout).toContain("--no-tui");
     expect(help.stdout).toContain("opencode-go");
+    expect(help.stdout).toContain("KERN_TIMEOUT_MS");
+    expect(help.stdout).toContain("KERN_BASH_PASS_SECRETS");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);
