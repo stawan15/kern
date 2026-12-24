@@ -115,7 +115,7 @@ Full-screen TUI keys:
 
 - `Enter` send · `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
-- `PgUp`/`PgDn` scroll transcript · `Esc` dismiss welcome notice · bracketed paste
+- `PgUp`/`PgDn` scroll transcript · `Esc` dismiss welcome/notice cards · bracketed paste
 - `Ctrl-C` interrupts a busy turn; press it twice at an empty prompt to quit
 - `Ctrl-D` exits when the input is empty
 
@@ -133,7 +133,8 @@ redraws on resize/tiling.
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
 Warp, Windows Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb`
-disable styling.
+disable styling. `TERM=dumb`, non-VT legacy Windows consoles and non-TTY runs
+fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 
 ```text
   ██        kern 0.1.0

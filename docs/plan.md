@@ -3,21 +3,24 @@
 ## What we are building
 **Kern** is a small, clean coding harness for the terminal. It takes a plain
 problem statement, streams an answer, and uses four tools to read, write, edit
-and run code in the current project. The feel is Pi-like minimalism with a
-clean CLI/scrollback interface: no dashboard, no box-everything, no decorative
-glyph set, no telemetry.
+and run code in the current project. The feel is Pi-like minimalism with a clean full-screen terminal UI on
+interactive TTYs (inspired by Antigravity CLI) and a plain ASCII scrollback
+fallback for pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no
+telemetry.
 
 ## North star
-- **Quiet shell, useful work.** The terminal transcript is the interface; user
-  prompts (`> `), tool activity and assistant text are the only persistent UI.
+- **Quiet shell, useful work.** The full-screen TUI keeps branding, transcript,
+  input and status in one calm frame; the scrollback fallback keeps `> `, tool
+  activity and assistant text in normal terminal history.
 - **Small and honest.** A minimal system prompt, four tools, one visible agent
   loop, explicit errors, and no hidden upgrades, analytics or background
   network calls.
-- **Responsive by construction.** Normal terminal scrollback (no alternate
-  screen or fixed layout) reflows naturally when the window is resized or
-  tiled.
+- **Responsive by construction.** The TUI redraws its layout on resize/tiling;
+  the scrollback fallback naturally reflows in normal terminal history and is
+  used for non-TTY, `TERM=dumb`, legacy consoles and `--no-tui`.
 - **Copy-first.** User text, answers, code and tool output are plain and
-  selectable; styling never becomes part of copied content.
+  selectable; ANSI styling never becomes part of copied content, and the
+  scrollback fallback stays plain ASCII.
 
 ## Tech stack (chosen)
 **Bun 1.4 + TypeScript (strict, ESM) + zero runtime dependencies.**
@@ -34,13 +37,14 @@ Why this is the best fit:
 - **Fast feedback:** `bun test`, strict `tsc --noEmit` and a native Bun build
   keep the loop instantaneous; tests can use Bun's built-in HTTP server for
   deterministic mock provider streams.
-- **Clean TUI without a framework:** a small ANSI line renderer over normal
-  scrollback gives the Pi vibe (readable, quick, resizable) without the
-  layout/bug surface of a full-screen TUI toolkit.
+- **Clean TUI without a framework:** an in-house alt-screen renderer over raw
+  terminal input (frame layout, ANSI-aware wrapping, key parser, history,
+  paste, resize) plus the plain scrollback fallback, with zero UI runtime
+  dependencies.
 
 ## Architecture
 ```
-src/cli.ts                 CLI flags, startup, REPL/headless dispatch
+src/cli.ts                 CLI flags, startup, TUI/REPL/headless dispatch
 src/args.ts                tiny strict flag parser + help/version
 src/config.ts              env/flag provider+model+session resolution
 src/types.ts               Message, Provider, ChatRequest, StreamEvent types

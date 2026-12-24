@@ -20,8 +20,8 @@ honest. This repository follows the workflow:
   borders, a functional ASCII spinner while busy, and a truecolor palette with
   16-color fallback. It must redraw/reflow on resize/tiling. No decorative
   emoji, gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY
-  runs and `--no-tui` keep the plain ASCII scrollback UI (`> `, `ok`, `failed`,
-  `-`, `*`).
+  runs and `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII
+  scrollback UI (`> `, `ok`, `failed`, `-`, `*`).
 - **Privacy:** no telemetry, update checks or hidden network calls. The only
   outbound requests are to the user-configured model provider. API keys come
   from env vars and are never written to disk or logs. Sessions are written
