@@ -25,13 +25,14 @@ honest. This repository follows the workflow:
 - **Privacy:** no telemetry, update checks or hidden network calls. The only
   outbound requests are to the user-configured model provider. API keys come
   from env vars and are never written to disk or logs. Sessions are written
-  0600 and keys are redacted.
+  0600 and keys are redacted. Bash strips provider credential env vars and
+  configured secret values by default (`KERN_BASH_PASS_SECRETS=1` opts out).
 - **Safety:** file tools stay inside the workspace; plan mode is read-only;
   tool outputs are capped. Never weaken these without tests.
-- **Tests:** unit tests for parsing, providers (mock HTTP/SSE), tools, path
-  boundaries, plan mode, sessions, CLI integration, display width/wrapping,
-  TUI frame rendering and key/input state. Keep tests fast and deterministic;
-  never hit real provider APIs in tests.
+- **Tests:** unit tests for parsing, providers (mock HTTP/SSE, retries,
+  timeouts), tools, path boundaries, plan mode, sessions, CLI integration,
+  display width/wrapping, TUI frame rendering and key/input state. Keep tests
+  fast and deterministic; never hit real provider APIs in tests.
 
 ## Subagent roles
 Defined in `.opencode/agents/`:

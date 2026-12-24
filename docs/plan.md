@@ -51,6 +51,7 @@ src/types.ts               Message, Provider, ChatRequest, StreamEvent types
 src/version.ts             version constant
 src/providers/
   errors.ts                ProviderError / ConfigError
+  http.ts                  fetch timeout, transient retry/backoff helper
   openai.ts                OpenAI-compatible streaming chat completions
   anthropic.ts             Anthropic Messages streaming
   index.ts                 provider presets, key env, auto-detection
@@ -171,12 +172,16 @@ read implicitly; secrets are never stored in config or sessions.
   values before writing.
 - File tools reject paths escaping the workspace; plan mode is read-only.
 - Shell tool output and file reads are capped to avoid flooding context.
+- Bash child env strips provider credential variables and configured secret
+  values by default; `KERN_BASH_PASS_SECRETS=1` is an explicit opt-in.
+- Provider HTTP calls have a per-attempt timeout and bounded exponential
+  retries for transient network/status failures before streaming begins.
 
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
-session tabs, configurable themes, permission prompt UI, mouse support,
-streaming markdown AST, web UI, package manager installers, or releases. Keep
-the core understandable in one sitting.
+session tabs, configurable themes, permission prompt UI, general mouse
+interaction beyond wheel scrolling, streaming markdown AST, web UI, package
+manager installers, or releases. Keep the core understandable in one sitting.
 
 ## Workflow and subagent roles
 Repository workflow: **plan → process → MR → review → approve → merge**.
@@ -211,6 +216,9 @@ Role definitions live in `.opencode/agents/`:
 - [x] CLI integration test against a local mock provider server.
 - [x] full-screen alt-screen TUI (header, welcome, transcript viewport, input
   box, footer, spinner), `--no-tui` plain scrollback fallback.
+- [x] provider timeouts/retries with backoff; bash child env secret stripping;
+  mouse wheel transcript scroll + scroll indicator; bounded malformed-markup
+  parsing.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
