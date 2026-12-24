@@ -6,9 +6,10 @@
 
 Kern takes a plain problem statement, streams an answer, and uses four tools to
 read, write, edit and run code in the current project. It runs on Bun with
-TypeScript (strict ESM), has zero runtime dependencies, and uses a plain
-line-based scrollback interface. No alternate screen, no decorative glyphs, no
-telemetry, no update checks.
+TypeScript (strict ESM), has zero runtime dependencies, and opens a full-screen
+alt-screen terminal UI on interactive TTYs, inspired by Antigravity CLI. Piped
+runs, `-p`, and `--no-tui` use a plain line-based scrollback interface instead.
+No telemetry, no update checks.
 
 ## Requirements
 
@@ -99,31 +100,81 @@ kern -p "prompt" [options]
 | `-c, --continue` | resume the latest session for this workspace |
 | `--session <id>` | resume a specific session id |
 | `--no-session` | do not save this conversation |
+| `--no-tui` | use the plain scrollback REPL instead of the full-screen TUI |
 | `--max-steps <n>` | maximum model steps per turn |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
 
 Interactive commands:
 
-- `/help` — list commands
+- `/help` — show commands (help card in the TUI, list in scrollback)
 - `/clear` — clear the conversation and start a new session
 - `/exit`, `/quit` — leave Kern
 
-End a line with `\` to continue on the next line. Press Ctrl-C during a turn to
-interrupt it; at an empty prompt press it twice (or type `/exit`) to quit.
+Full-screen TUI keys:
 
-The interactive interface is plain scrollback (`> ` prompt, `ok` / `failed`
-marks, tool activity lines and a quiet turn receipt). It reflows naturally when
-the terminal is resized or tiled. `NO_COLOR` and `TERM=dumb` disable ANSI
-styling.
+- `Enter` send · `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit
+- `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
+- `PgUp`/`PgDn` scroll transcript · `Esc` dismiss welcome notice · bracketed paste
+- `Ctrl-C` interrupts a busy turn; press it twice at an empty prompt to quit
+- `Ctrl-D` exits when the input is empty
+
+In the plain scrollback fallback, end a line with `\` to continue on the next
+line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 ## Interface
 
-The header is a compact ASCII mark plus tagline, model, mode and workspace.
-Colors adapt to a truecolor dark palette inspired by Antigravity CLI when the
-terminal supports 24-bit color (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm,
-WezTerm, VS Code, Warp, Windows Terminal), with a 16-color fallback. Tool calls
-get one aligned line each, and every turn ends with a quiet receipt:
+On an interactive TTY, Kern opens a full-screen alt-screen TUI inspired by
+Antigravity CLI. The header pairs a block `>_` mark with the version, tagline,
+model and mode/cwd; the transcript viewport streams markdown, tool lines and
+receipts; a full-width input box and status footer anchor the bottom. It
+redraws on resize/tiling.
+
+Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
+when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
+Warp, Windows Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb`
+disable styling.
+
+```text
+  ██        kern 0.1.0
+    ██      terminal coding harness
+      ██    opencode-go/deepseek-v4.1-flash
+    ██      auto · /Users/you/kern
+  ██  ████
+
+  │ kern 0.1.0
+  │ A small, clean coding harness for the terminal.
+  │ esc to dismiss · /help for commands
+
+  > add a --json flag to the CLI
+
+  Plan
+
+  I will update `src/args.ts` and add a test.
+
+    read   src/args.ts  184 lines
+    edit   src/args.ts  +12 -1
+    bash   bun test  ok  1.4s
+
+    ok  3.2s  3 tools  2.4k in / 412 out
+
+──────────────────────────────────────────────────────────────────────────────
+  > Ask Kern to build, fix or explain...
+──────────────────────────────────────────────────────────────────────────────
+  ? /help for commands                  auto · opencode-go/deepseek-v4.1-flash
+```
+
+While a turn is busy the input shows `working...`, the footer shows an ASCII
+spinner plus `ctrl+c interrupt`, and tool activity streams into the transcript.
+`/help` adds a dismissible commands card; resuming a session shows a Session
+card.
+
+### Scrollback fallback (`--no-tui`, pipes, `-p`)
+
+When stdin/stdout is not a TTY, or `--no-tui` is passed, Kern uses a compact
+line-based scrollback interface instead. The header is an ASCII mark plus
+tagline, model, mode and workspace; tool calls get one aligned line each, and
+every turn ends with a quiet receipt:
 
 ```text
   >_  kern 0.1.0
@@ -143,8 +194,8 @@ get one aligned line each, and every turn ends with a quiet receipt:
   ok  3.2s  3 tools  2.4k in / 412 out
 ```
 
-All terminal marks are plain ASCII and copy-friendly; styling uses ANSI only
-and is disabled by `NO_COLOR` or `TERM=dumb`. Brand assets live in `assets/`:
+Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
+`assets/`:
 
 - `assets/logo.svg` / `assets/logo.png` - horizontal lockup for README and docs
 - `assets/logo-mark.svg` / `assets/logo-mark.png` - square terminal mark
@@ -211,7 +262,8 @@ bun run build
 ```
 
 Tests are deterministic and offline: providers are exercised against local mock
-HTTP/SSE servers, and file/session tests use temporary directories.
+HTTP/SSE servers, file/session tests use temporary directories, and TUI tests
+cover ANSI wrapping, frame layout, key parsing and input/history state.
 
 Repository workflow: **plan -> process -> MR -> review -> approve -> merge**.
 See `AGENTS.md` and `docs/plan.md`, and the role files in `.opencode/agents/`.

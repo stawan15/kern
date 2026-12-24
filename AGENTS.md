@@ -15,11 +15,13 @@ honest. This repository follows the workflow:
 - **Checks:** `bun run typecheck`, `bun test`, `bun run build` must pass.
   `gofmt`-style formatting is handled by the project's existing conventions;
   keep TypeScript formatted consistently with the surrounding code.
-- **No design slop / no special glyphs:** plain ASCII prompt/status marks
-  (`> `, `ok`, `failed`, `-`, `*`, box drawing only for structural lines when
-  essential). No decorative emoji, gradients, glow, animations or dashboard
-  chrome. The transcript is normal terminal scrollback and must reflow on
-  resize/tiling.
+- **Design:** interactive TTYs use a full-screen alt-screen TUI inspired by
+  Antigravity CLI (`src/terminal/tui.ts`): block `>_` mark, box-drawing
+  borders, a functional ASCII spinner while busy, and a truecolor palette with
+  16-color fallback. It must redraw/reflow on resize/tiling. No decorative
+  emoji, gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY
+  runs and `--no-tui` keep the plain ASCII scrollback UI (`> `, `ok`, `failed`,
+  `-`, `*`).
 - **Privacy:** no telemetry, update checks or hidden network calls. The only
   outbound requests are to the user-configured model provider. API keys come
   from env vars and are never written to disk or logs. Sessions are written
@@ -27,8 +29,9 @@ honest. This repository follows the workflow:
 - **Safety:** file tools stay inside the workspace; plan mode is read-only;
   tool outputs are capped. Never weaken these without tests.
 - **Tests:** unit tests for parsing, providers (mock HTTP/SSE), tools, path
-  boundaries, plan mode, sessions and CLI integration. Keep tests fast and
-  deterministic; never hit real provider APIs in tests.
+  boundaries, plan mode, sessions, CLI integration, display width/wrapping,
+  TUI frame rendering and key/input state. Keep tests fast and deterministic;
+  never hit real provider APIs in tests.
 
 ## Subagent roles
 Defined in `.opencode/agents/`:
