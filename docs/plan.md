@@ -68,6 +68,7 @@ src/tools/
 src/session.ts             JSONL transcript persistence (0600) + --continue
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
+  table.ts                 GFM table parsing and box/card table renderer
   style.ts                 ANSI/truecolor styling, NO_COLOR aware
   transcript.ts            line-based clean markdown/answer renderer
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
@@ -135,7 +136,9 @@ read implicitly; secrets are never stored in config or sessions.
     mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the matching assets)
   - welcome notice card with vertical accent bar and `esc to dismiss`, or a
     resumed-session notice; transcript viewport with markdown answers, user
-    `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll
+    `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
+    GFM tables render as aligned box-drawing tables with wrapped cells, or
+    stacked label/value cards when the terminal is too narrow
   - full-width input box with thin rules, accent `>` prompt, placeholder,
     and a footer with key hints on the left and `mode · model` on the right
   - raw input editing (arrows/Home/End/Delete/Backspace, Ctrl-U/K/W, history

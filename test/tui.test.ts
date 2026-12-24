@@ -439,6 +439,83 @@ test("renderTuiFrame sanitizes list indentation and keeps over-indented lists bo
   expect(text).toContain("marker");
 });
 
+test("renderTuiFrame renders markdown tables as box previews and leaves fenced tables raw", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const markdown = [
+    "### Main pieces",
+    "",
+    "| Area | Files | Responsibility |",
+    "| --- | --- | --- |",
+    "| CLI & config | `src/args.ts`, `src/cli.ts` | Flag parsing and runtime config |",
+    "| Terminal UI | `src/terminal/tui.ts` | Full-screen alt-screen TUI |",
+    "",
+    "After table",
+  ].join("\n");
+  model.pushItem({ kind: "assistant", text: markdown });
+  const frame = renderTuiFrame(frameOptions(model, { width: 80, height: 30 }));
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+  const text = frame.lines.join("\n");
+  expect(text).toContain("┌");
+  expect(text).toContain("│ Area");
+  expect(text).toContain("CLI & config");
+  expect(text).toContain("src/args.ts");
+  expect(text).toContain("After table");
+  expect(text).not.toContain("| --- |");
+  expect(text).not.toContain("| Area |");
+  expect(text).not.toContain("**");
+
+  const fenced = new TuiModel();
+  fenced.welcome = false;
+  fenced.pushItem({
+    kind: "assistant",
+    text: "```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```",
+  });
+  const fencedFrame = renderTuiFrame(frameOptions(fenced, { width: 80, height: 24 }));
+  const fencedText = fencedFrame.lines.join("\n");
+  expect(fencedText).toContain("| A | B |");
+  expect(fencedText).toContain("| --- | --- |");
+  expect(fencedText).not.toContain("┌");
+});
+
+test("renderTuiFrame keeps list-pipe lines raw and carries code fences across assistant items", () => {
+  const listModel = new TuiModel();
+  listModel.welcome = false;
+  listModel.pushItem({
+    kind: "assistant",
+    text: "- item | not a table\n  | --- | --- |\n  | x | y |",
+  });
+  const listFrame = renderTuiFrame(frameOptions(listModel, { width: 80, height: 24 }));
+  expect(listFrame.lines.join("\n")).not.toContain("┌");
+  expect(listFrame.lines.join("\n")).toContain("item | not a table");
+
+  const splitFence = new TuiModel();
+  splitFence.welcome = false;
+  splitFence.pushItem({ kind: "assistant", text: "```\n| A | B |" });
+  splitFence.pushItem({
+    kind: "tool",
+    display: { name: "read", target: "x.ts", ok: true, durationMs: 1 },
+  });
+  splitFence.pushItem({ kind: "assistant", text: "| --- | --- |\n| 1 | 2 |\n```" });
+  const splitFrame = renderTuiFrame(frameOptions(splitFence, { width: 80, height: 30 }));
+  const splitText = splitFrame.lines.join("\n");
+  expect(splitText).not.toContain("┌");
+  expect(splitText).toContain("| A | B |");
+  expect(splitText).toContain("| --- | --- |");
+  expect(splitText).toContain("read");
+
+  const nonFence = new TuiModel();
+  nonFence.welcome = false;
+  nonFence.pushItem({ kind: "assistant", text: "```foo bar is not a fence" });
+  nonFence.pushItem({ kind: "tool", display: { name: "read", target: "x.ts", ok: true, durationMs: 1 } });
+  nonFence.pushItem({
+    kind: "assistant",
+    text: "| A | B |\n| --- | --- |\n| 1 | 2 |",
+  });
+  const nonFenceFrame = renderTuiFrame(frameOptions(nonFence, { width: 80, height: 30 }));
+  expect(nonFenceFrame.lines.join("\n")).toContain("┌");
+});
+
 test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {
   const model = new TuiModel();
   model.welcome = false;

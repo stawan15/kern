@@ -179,7 +179,9 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 While a turn is busy the input shows `working...`, the footer shows an ASCII
 spinner plus `ctrl+c interrupt`, and tool activity streams into the transcript.
 `/help` adds a dismissible commands card; resuming a session shows a Session
-card.
+card. GFM pipe tables render as aligned box-drawing previews with wrapped
+cells and column alignment; when the terminal is too narrow (or the table has
+too many columns), Kern falls back to stacked `Header: value` cards.
 
 ### Scrollback fallback (`--no-tui`, pipes, `-p`)
 

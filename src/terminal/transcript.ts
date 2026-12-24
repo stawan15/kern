@@ -243,6 +243,10 @@ export function renderInline(input: string, style: Style): string {
   return parseInline(text, style, {});
 }
 
+export function isFenceLine(line: string): boolean {
+  return /^\s*```(\S*)\s*$/.test(line);
+}
+
 /**
  * Formats one line of assistant markdown for normal terminal scrollback.
  * Styling is optional (NO_COLOR/pipe output still strips markdown syntax).
@@ -250,8 +254,7 @@ export function renderInline(input: string, style: Style): string {
  */
 export function formatMarkdownLine(input: string, style: Style, state: LineState): string | null {
   const line = sanitizeTerminalText(input);
-  const fence = line.match(/^\s*```(\S*)\s*$/);
-  if (fence) {
+  if (isFenceLine(line)) {
     state.inCode = !state.inCode;
     state.lastBlank = false;
     return null;
