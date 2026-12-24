@@ -12,8 +12,10 @@ function profilePath(value: string): string {
   return JSON.stringify(value);
 }
 
-function canonicalPath(cwd: string): string {
-  const resolved = path.resolve(cwd);
+function canonicalPath(cwd: string, platform: NodeJS.Platform): string {
+  const windowsAbs = /^[A-Za-z]:[\\/]/.test(cwd) || cwd.startsWith("\\\\");
+  const resolved =
+    platform === "linux" && !windowsAbs ? path.posix.resolve(cwd) : path.resolve(cwd);
   try {
     return fs.realpathSync(resolved);
   } catch {
@@ -35,7 +37,7 @@ export function createSandboxLaunch(
   platform: NodeJS.Platform = process.platform,
   findBinary: (name: string) => string | null = (name) => Bun.which(name),
 ): SandboxLaunch {
-  const workspace = canonicalPath(cwd);
+  const workspace = canonicalPath(cwd, platform);
   if (platform === "darwin") {
     const exec = findBinary("sandbox-exec");
     if (!exec) {
