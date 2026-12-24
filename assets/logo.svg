@@ -2,8 +2,8 @@
   <rect x="1" y="1" width="518" height="174" rx="28" fill="#0D1117" stroke="#30363D" stroke-width="2"/>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="13">
     <path d="M74 61 L120 88 L74 115" stroke="#F0F6FC"/>
-    <path d="M136 115 H170" stroke="#3FB950"/>
+    <path d="M136 115 H170" stroke="#81C995"/>
   </g>
   <text x="204" y="112" fill="#F0F6FC" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="80" font-weight="700" letter-spacing="-4">kern</text>
-  <text x="208" y="143" fill="#8B949E" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing="2.6">TERMINAL CODING HARNESS</text>
+  <text x="208" y="143" fill="#9AA0A6" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing="2.6">TERMINAL CODING HARNESS</text>
 </svg>

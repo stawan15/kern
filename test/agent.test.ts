@@ -247,7 +247,7 @@ describe("prompt", () => {
 
   test("rejects AGENTS.md symlinks that escape the workspace", async () => {
     if (process.platform === "win32") return;
-    const outsideFile = path.join(workspace, "..", "outside-agents.md");
+    const outsideFile = path.join(path.dirname(workspace), `outside-agents-${path.basename(workspace)}.md`);
     await fs.writeFile(outsideFile, "TOP SECRET");
     await fs.symlink(outsideFile, path.join(workspace, "AGENTS.md"));
     expect(await loadProjectInstructions(workspace)).toBe("");

@@ -1,5 +1,6 @@
 export interface Style {
   enabled: boolean;
+  truecolor: boolean;
   bold(s: string): string;
   dim(s: string): string;
   underline(s: string): string;
@@ -8,12 +9,35 @@ export interface Style {
   yellow(s: string): string;
   cyan(s: string): string;
   blue(s: string): string;
+  brand(s: string): string;
+  accent(s: string): string;
+  ok(s: string): string;
+  warn(s: string): string;
+  err(s: string): string;
+  muted(s: string): string;
 }
 
-export function createStyle(enabled: boolean): Style {
+export type Rgb = readonly [number, number, number];
+
+const PALETTE = {
+  brand: [66, 133, 244],
+  accent: [138, 180, 248],
+  ok: [129, 201, 149],
+  warn: [253, 214, 99],
+  err: [242, 139, 130],
+  muted: [154, 160, 166],
+} as const satisfies Record<string, Rgb>;
+
+export function createStyle(enabled: boolean, truecolor = false): Style {
   const wrap = (code: string, s: string) => (enabled ? `\x1b[${code}m${s}\x1b[0m` : s);
+  const color = (fallback: string, key: keyof typeof PALETTE) => {
+    const rgb = PALETTE[key];
+    const code = truecolor ? `38;2;${rgb[0]};${rgb[1]};${rgb[2]}` : fallback;
+    return (s: string) => wrap(code, s);
+  };
   return {
     enabled,
+    truecolor,
     bold: (s) => wrap("1", s),
     dim: (s) => wrap("2", s),
     underline: (s) => wrap("4", s),
@@ -22,6 +46,12 @@ export function createStyle(enabled: boolean): Style {
     yellow: (s) => wrap("33", s),
     cyan: (s) => wrap("36", s),
     blue: (s) => wrap("34", s),
+    brand: color("36", "brand"),
+    accent: color("94", "accent"),
+    ok: color("32", "ok"),
+    warn: color("33", "warn"),
+    err: color("31", "err"),
+    muted: color("2", "muted"),
   };
 }
 
@@ -32,4 +62,13 @@ export function colorEnabled(
   if (env.NO_COLOR !== undefined) return false;
   if (env.TERM === "dumb") return false;
   return Boolean(stream.isTTY);
+}
+
+export function truecolorEnabled(env: Record<string, string | undefined> = process.env): boolean {
+  if (env.NO_COLOR !== undefined || env.TERM === "dumb") return false;
+  const colorterm = env.COLORTERM?.toLowerCase() ?? "";
+  if (colorterm.includes("truecolor") || colorterm.includes("24bit")) return true;
+  if (env.WT_SESSION) return true;
+  const program = env.TERM_PROGRAM?.toLowerCase() ?? "";
+  return ["iterm.app", "wezterm", "ghostty", "vscode", "warpterminal"].includes(program);
 }

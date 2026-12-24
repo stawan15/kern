@@ -110,7 +110,7 @@ Interactive commands:
 - `/exit`, `/quit` — leave Kern
 
 End a line with `\` to continue on the next line. Press Ctrl-C during a turn to
-interrupt it; press Ctrl-C at an empty prompt to exit.
+interrupt it; at an empty prompt press it twice (or type `/exit`) to quit.
 
 The interactive interface is plain scrollback (`> ` prompt, `ok` / `failed`
 marks, tool activity lines and a quiet turn receipt). It reflows naturally when
@@ -119,15 +119,20 @@ styling.
 
 ## Interface
 
-The header is a compact ASCII mark plus model, mode and workspace. Tool calls
+The header is a compact ASCII mark plus tagline, model, mode and workspace.
+Colors adapt to a truecolor dark palette inspired by Antigravity CLI when the
+terminal supports 24-bit color (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm,
+WezTerm, VS Code, Warp, Windows Terminal), with a 16-color fallback. Tool calls
 get one aligned line each, and every turn ends with a quiet receipt:
 
 ```text
   >_  kern 0.1.0
+      terminal coding harness
+
       model  opencode-go/deepseek-v4.1-flash
       mode   auto
       cwd    /Users/you/kern
-  Type /help for commands, /exit to quit.
+  enter send  |  /help commands  |  ctrl+c interrupt
 
 > add a --json flag to the CLI
 
@@ -138,9 +143,8 @@ get one aligned line each, and every turn ends with a quiet receipt:
   ok  3.2s  3 tools  2.4k in / 412 out
 ```
 
-All terminal marks are plain ASCII and copy-friendly; styling uses basic ANSI
-only and is disabled by `NO_COLOR` or `TERM=dumb`. Brand assets live in
-`assets/`:
+All terminal marks are plain ASCII and copy-friendly; styling uses ANSI only
+and is disabled by `NO_COLOR` or `TERM=dumb`. Brand assets live in `assets/`:
 
 - `assets/logo.svg` / `assets/logo.png` - horizontal lockup for README and docs
 - `assets/logo-mark.svg` / `assets/logo-mark.png` - square terminal mark

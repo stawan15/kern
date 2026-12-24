@@ -365,9 +365,10 @@ describe("CLI", () => {
     });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("  >_  kern 0.1.0");
+    expect(result.stdout).toContain("      terminal coding harness");
     expect(result.stdout).toContain("      model  custom/mock-model");
     expect(result.stdout).toContain("      mode   auto");
-    expect(result.stdout).toContain("  Type /help for commands, /exit to quit.");
+    expect(result.stdout).toContain("  enter send  |  /help commands  |  ctrl+c interrupt");
     expect(result.stdout).toContain("Commands:");
     expect(result.stdout).toContain("OK from mock");
     expect(result.stdout).toContain("conversation cleared");

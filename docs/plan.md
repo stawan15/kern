@@ -123,9 +123,13 @@ read implicitly; secrets are never stored in config or sessions.
 
 ## CLI / TUI
 - Interactive scrollback REPL on a TTY:
-  - startup: compact multi-line header with `>_` mark, version, model, mode
-    and cwd, plus a dim `/help` hint (`assets/logo.svg` / `logo-mark.svg` are
-    the matching brand assets)
+  - startup: compact multi-line header with `>_` mark, version, tagline,
+    model, mode and cwd, plus a key-hint line (`assets/logo.svg` /
+    `logo-mark.svg` are the matching brand assets)
+  - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
+    inspired by Antigravity CLI) with 16-color fallback; prompts, command
+    names and tool names use accent/brand colors; double Ctrl-C at an empty
+    prompt exits
   - prompt: `> ` with readline editing/history; `\` continuation for a second
     line; `/exit`, `/quit`, `/clear`, `/help` local commands
   - assistant text streamed through a line renderer: sentence-case bold
