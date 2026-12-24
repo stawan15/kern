@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
-import { colorEnabled, createStyle } from "../src/terminal/style.ts";
+import { colorEnabled, createStyle, truecolorEnabled } from "../src/terminal/style.ts";
 import {
   createLineState,
   formatBanner,
   formatMarkdownLine,
+  formatPrompt,
   formatReceipt,
   formatReplHelp,
+  formatReplHint,
   formatToolLine,
   StreamRenderer,
 } from "../src/terminal/transcript.ts";
@@ -26,6 +28,28 @@ describe("style", () => {
     expect(plain.bold("x")).toBe("x");
     expect(color.bold("x")).toBe("\x1b[1mx\x1b[0m");
     expect(color.green("ok")).toBe("\x1b[32mok\x1b[0m");
+    expect(color.brand("kern")).toBe("\x1b[36mkern\x1b[0m");
+    expect(color.accent(">")).toBe("\x1b[94m>\x1b[0m");
+    expect(color.muted("x")).toBe("\x1b[2mx\x1b[0m");
+  });
+
+  test("truecolor palette uses 24-bit escapes and respects color being enabled", () => {
+    const truecolor = createStyle(true, true);
+    expect(truecolor.brand("kern")).toBe("\x1b[38;2;66;133;244mkern\x1b[0m");
+    expect(truecolor.accent(">")).toBe("\x1b[38;2;138;180;248m>\x1b[0m");
+    expect(truecolor.ok("ok")).toBe("\x1b[38;2;129;201;149mok\x1b[0m");
+    expect(truecolor.muted("x")).toBe("\x1b[38;2;154;160;166mx\x1b[0m");
+    expect(createStyle(false, true).brand("kern")).toBe("kern");
+  });
+
+  test("truecolorEnabled detects known terminals but respects NO_COLOR and dumb terms", () => {
+    expect(truecolorEnabled({ COLORTERM: "truecolor" })).toBe(true);
+    expect(truecolorEnabled({ COLORTERM: "24bit" })).toBe(true);
+    expect(truecolorEnabled({ TERM_PROGRAM: "ghostty" })).toBe(true);
+    expect(truecolorEnabled({ WT_SESSION: "abc" })).toBe(true);
+    expect(truecolorEnabled({})).toBe(false);
+    expect(truecolorEnabled({ COLORTERM: "truecolor", NO_COLOR: "1" })).toBe(false);
+    expect(truecolorEnabled({ COLORTERM: "truecolor", TERM: "dumb" })).toBe(false);
   });
 });
 
@@ -158,16 +182,37 @@ describe("tool, receipt and banner lines", () => {
     expect(full).not.toMatch(/[^\x20-\x7e]/);
   });
 
-  test("banner is a compact ASCII header with mark, version, model, mode and cwd", () => {
+  test("banner is a compact ASCII header with mark, tagline, model, mode and cwd", () => {
     const info = { version: "0.1.0", model: "openai/gpt", mode: "auto", cwd: "/work" };
     const banner = formatBanner(info, plain);
     expect(banner).toBe(
-      ["  >_  kern 0.1.0", "      model  openai/gpt", "      mode   auto", "      cwd    /work"].join("\n"),
+      [
+        "  >_  kern 0.1.0",
+        "      terminal coding harness",
+        "",
+        "      model  openai/gpt",
+        "      mode   auto",
+        "      cwd    /work",
+      ].join("\n"),
     );
     expect(banner).not.toMatch(/[^\x20-\x7e\n]/);
     const styled = formatBanner(info, color);
     expect(styled).toContain("\x1b[");
     expect(styled.replace(/\x1b\[[0-9;]*m/g, "")).toBe(banner);
+  });
+
+  test("REPL hint and prompts stay plain without color and style keys with color", () => {
+    expect(formatReplHint(plain)).toBe("  enter send  |  /help commands  |  ctrl+c interrupt");
+    expect(formatReplHint(plain)).not.toMatch(/[^\x20-\x7e]/);
+    const coloredHint = formatReplHint(color);
+    expect(coloredHint).toContain("\x1b[");
+    expect(coloredHint.replace(/\x1b\[[0-9;]*m/g, "")).toBe(formatReplHint(plain));
+
+    expect(formatPrompt(plain)).toBe("> ");
+    expect(formatPrompt(plain, true)).toBe("... ");
+    expect(formatPrompt(color)).toContain("\x1b[94m>\x1b[0m");
+    expect(formatPrompt(color).replace(/\x1b\[[0-9;]*m/g, "")).toBe("> ");
+    expect(formatPrompt(color, true).replace(/\x1b\[[0-9;]*m/g, "")).toBe("... ");
   });
 
   test("REPL help formats clean aligned commands and respects color", () => {
