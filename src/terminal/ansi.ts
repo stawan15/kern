@@ -46,13 +46,7 @@ export function tailToWidth(text: string, width: number): string {
   return prefix + out;
 }
 
-/**
- * Wraps one styled line to a terminal width, preserving SGR state across
- * wrapped lines. Tab characters expand to four spaces for display.
- */
-export function wrapAnsiLine(line: string, width: number): string[] {
-  const maxWidth = Math.max(1, width);
-  const text = line.replace(/\t/g, "    ");
+function wrapSingleLine(text: string, maxWidth: number): string[] {
   if (text === "") return [""];
 
   const lines: string[] = [];
@@ -61,13 +55,21 @@ export function wrapAnsiLine(line: string, width: number): string[] {
   let active = "";
 
   const pushCluster = (cluster: string, w: number) => {
-    if (currentWidth > 0 && currentWidth + w > maxWidth) {
+    let text = cluster;
+    let width = w;
+    if (width > maxWidth) {
+      // No single grapheme can fit the requested cell width; keep bounds with
+      // an ASCII placeholder rather than overflowing the frame.
+      text = "?";
+      width = 1;
+    }
+    if (currentWidth > 0 && currentWidth + width > maxWidth) {
       lines.push(current + (active ? "\x1b[0m" : ""));
       current = active;
       currentWidth = 0;
     }
-    current += cluster;
-    currentWidth += w;
+    current += text;
+    currentWidth += width;
   };
 
   let last = 0;
@@ -88,5 +90,18 @@ export function wrapAnsiLine(line: string, width: number): string[] {
   }
   if (last < text.length) pushPlain(text.slice(last));
   lines.push(current);
+  return lines;
+}
+
+/**
+ * Wraps styled text to a terminal width, preserving SGR state across wrapped
+ * lines. Embedded newlines always start a new line, tabs expand to four
+ * spaces, and visible output is the same text with no cluster splitting.
+ */
+export function wrapAnsiLine(line: string, width: number): string[] {
+  const maxWidth = Math.max(1, Math.floor(width));
+  const parts = line.replace(/\t/g, "    ").split("\n");
+  const lines: string[] = [];
+  for (const part of parts) lines.push(...wrapSingleLine(part, maxWidth));
   return lines;
 }

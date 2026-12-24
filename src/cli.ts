@@ -10,7 +10,7 @@ import { runHeadless } from "./terminal/headless.ts";
 import { runRepl } from "./terminal/repl.ts";
 import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
 import { formatBanner } from "./terminal/transcript.ts";
-import { runTui } from "./terminal/tui.ts";
+import { runTui, shouldUseTui } from "./terminal/tui.ts";
 import type { Message } from "./types.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
@@ -105,7 +105,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(session ? { session } : {}),
     };
 
-    if (!cfg.noTui && process.stdin.isTTY && process.stdout.isTTY && typeof process.stdin.setRawMode === "function") {
+    if (!cfg.noTui && shouldUseTui(process.env, process.stdin, process.stdout)) {
       return await runTui({
         agent,
         style: stdoutStyle,

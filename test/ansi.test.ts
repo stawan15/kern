@@ -45,7 +45,10 @@ test("wrapAnsiLine preserves SGR styling across wrapped lines", () => {
   expect(lines.map(stripAnsi).join("")).toBe("kern ".repeat(8).trim());
 });
 
-test("wrapAnsiLine expands tabs for display", () => {
-  const lines = wrapAnsiLine("a\tb", 10);
-  expect(lines).toEqual(["a    b"]);
+test("wrapAnsiLine expands tabs and splits embedded newlines into separate lines", () => {
+  expect(wrapAnsiLine("a\tb", 10)).toEqual(["a    b"]);
+  expect(wrapAnsiLine("first\nsecond line", 20)).toEqual(["first", "second line"]);
+  expect(wrapAnsiLine("a\n\nb", 5)).toEqual(["a", "", "b"]);
+  expect(wrapAnsiLine("😀", 1)).toEqual(["?"]);
+  expect(displayWidth(wrapAnsiLine("😀", 1)[0] ?? "")).toBeLessThanOrEqual(1);
 });

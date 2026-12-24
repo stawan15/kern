@@ -2,7 +2,7 @@ import { StringDecoder } from "node:string_decoder";
 import type { Agent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionWriter } from "../session.ts";
 import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
-import { displayWidth, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
+import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
 import { createLineState, formatError, formatMarkdownLine, formatReceipt, formatToolLine } from "./transcript.ts";
@@ -38,6 +38,10 @@ const KEY_SEQUENCES: ReadonlyArray<readonly [string, string]> = [
   ["\x1b[B", "down"],
   ["\x1b[C", "right"],
   ["\x1b[D", "left"],
+  ["\x1bOA", "up"],
+  ["\x1bOB", "down"],
+  ["\x1bOC", "right"],
+  ["\x1bOD", "left"],
   ["\x1b[H", "home"],
   ["\x1b[F", "end"],
   ["\x1bOH", "home"],
@@ -65,34 +69,43 @@ const CONTROL_KEYS: Record<string, string> = {
 };
 
 export class TuiInputParser {
-  private pending = "";
+  private buffer = "";
   private pasting = false;
-  private pasteBuffer = "";
 
   feed(chunk: string): TuiKey[] {
+    this.buffer += chunk;
+    return this.drain(false);
+  }
+
+  hasPendingEscape(): boolean {
+    return !this.pasting && this.buffer.startsWith("\x1b");
+  }
+
+  /** Flush a lone or incomplete escape after the caller's short timeout. */
+  flush(): TuiKey[] {
+    if (!this.buffer || this.pasting) return [];
+    return this.drain(true);
+  }
+
+  private drain(flush: boolean): TuiKey[] {
     const keys: TuiKey[] = [];
-    const data = this.pending + chunk;
-    this.pending = "";
+    const data = this.buffer;
     let i = 0;
 
     while (i < data.length) {
       if (this.pasting) {
-        const end = data.indexOf("\x1b[201~", i);
-        if (end < 0) {
-          this.pasteBuffer += data.slice(i);
-          return keys;
-        }
-        this.pasteBuffer += data.slice(i, end);
+        const marker = "\x1b[201~";
+        const end = data.indexOf(marker, i);
+        if (end < 0) break;
+        const content = data.slice(i, end);
+        if (content.length > 0) keys.push({ name: "paste", text: content });
         this.pasting = false;
-        if (this.pasteBuffer.length > 0) keys.push({ name: "paste", text: this.pasteBuffer });
-        this.pasteBuffer = "";
-        i = end + 6;
+        i = end + marker.length;
         continue;
       }
 
       if (data.startsWith("\x1b[200~", i)) {
         this.pasting = true;
-        this.pasteBuffer = "";
         i += 6;
         continue;
       }
@@ -104,9 +117,11 @@ export class TuiInputParser {
       if (char === "\x1b") {
         const rest = data.slice(i);
         if (rest === "\x1b") {
-          keys.push({ name: "esc" });
-          i += 1;
-          continue;
+          if (flush) {
+            keys.push({ name: "esc" });
+            i += 1;
+          }
+          break;
         }
         let matched = false;
         for (const [sequence, name] of KEY_SEQUENCES) {
@@ -125,8 +140,12 @@ export class TuiInputParser {
             i += complete[0].length;
             continue;
           }
-          this.pending = rest;
-          return keys;
+          if (flush) {
+            keys.push({ name: "esc" });
+            i += 1;
+            continue;
+          }
+          break;
         }
         keys.push({ name: "esc" });
         i += 1;
@@ -157,9 +176,14 @@ export class TuiInputParser {
       }
       if (text) keys.push({ name: "text", text });
     }
+    this.buffer = data.slice(i);
     return keys;
   }
 }
+
+// Leave headroom for wide/combining grapheme clusters in a single paste.
+const MAX_INPUT_GRAPHEMES = 8000;
+const MAX_ITEMS = 2000;
 
 export class TuiModel {
   items: TuiItem[] = [];
@@ -179,15 +203,20 @@ export class TuiModel {
   }
 
   setInput(text: string): void {
-    this.inputChars = Array.from(text);
+    const clean = sanitizeTerminalText(text).replace(/[\r\n\t]+/g, " ");
+    this.inputChars = graphemes(clean).slice(0, MAX_INPUT_GRAPHEMES);
     this.cursor = this.inputChars.length;
   }
 
   insert(text: string): void {
     const clean = sanitizeTerminalText(text).replace(/[\r\n\t]+/g, " ");
     if (!clean) return;
-    const chars = Array.from(clean);
-    this.inputChars.splice(this.cursor, 0, ...chars);
+    const room = MAX_INPUT_GRAPHEMES - this.inputChars.length;
+    if (room <= 0) return;
+    const chars = graphemes(clean).slice(0, room);
+    this.inputChars = this.inputChars
+      .slice(0, this.cursor)
+      .concat(chars, this.inputChars.slice(this.cursor));
     this.cursor += chars.length;
     this.historyIndex = -1;
     this.historyDraft = "";
@@ -273,14 +302,34 @@ export class TuiModel {
     return text;
   }
 
+  pushItem(item: TuiItem): TuiItem {
+    this.items.push(item);
+    if (this.items.length > MAX_ITEMS) this.items.splice(0, this.items.length - MAX_ITEMS);
+    return item;
+  }
+
   addNotice(notice: Omit<Extract<TuiItem, { kind: "notice" }>, "kind">): void {
-    this.items.push({ kind: "notice", ...notice });
+    this.pushItem({ kind: "notice", ...notice });
     this.scrollOffset = 0;
   }
 
   addError(message: string): void {
-    this.items.push({ kind: "error", message });
+    this.pushItem({ kind: "error", message });
     this.scrollOffset = 0;
+  }
+
+  dismissNotice(): boolean {
+    if (this.welcome) {
+      this.welcome = false;
+      return true;
+    }
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      if (this.items[i]?.kind === "notice") {
+        this.items.splice(i, 1);
+        return true;
+      }
+    }
+    return false;
   }
 
   clearConversation(): void {
@@ -308,7 +357,7 @@ export class TuiModel {
 
     if (key.name === "esc") {
       this.hintArmed = false;
-      if (this.welcome) this.welcome = false;
+      this.dismissNotice();
       return null;
     }
 
@@ -425,7 +474,7 @@ function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number
   return lines;
 }
 
-function renderItem(item: TuiItem, cols: number, style: Style): string[] {
+function renderItemUncached(item: TuiItem, cols: number, style: Style): string[] {
   const margin = " ".repeat(MARGIN);
   const contentWidth = Math.max(1, cols - MARGIN * 2);
   const lines: string[] = [];
@@ -472,7 +521,30 @@ function renderItem(item: TuiItem, cols: number, style: Style): string[] {
   return lines;
 }
 
-function buildTranscriptLines(opts: TuiFrameOptions): string[] {
+export interface TuiRenderCache {
+  itemLines: WeakMap<TuiItem, { key: string; lines: string[] }>;
+  welcome?: { key: string; lines: string[] };
+}
+
+export function createTuiRenderCache(): TuiRenderCache {
+  return { itemLines: new WeakMap() };
+}
+
+function styleKey(style: Style): string {
+  return style.enabled ? (style.truecolor ? "tc" : "16") : "plain";
+}
+
+function renderItem(item: TuiItem, cols: number, style: Style, cache?: TuiRenderCache): string[] {
+  if (!cache) return renderItemUncached(item, cols, style);
+  const key = `${cols}|${styleKey(style)}|${item.kind}${item.kind === "assistant" ? `|${item.text.length}` : ""}`;
+  const hit = cache.itemLines.get(item);
+  if (hit && hit.key === key) return hit.lines;
+  const lines = renderItemUncached(item, cols, style);
+  cache.itemLines.set(item, { key, lines });
+  return lines;
+}
+
+function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRenderCache): string[] {
   const lines: string[] = [];
   let prevKind: string | undefined;
   const addGap = (kind: string) => {
@@ -482,20 +554,27 @@ function buildTranscriptLines(opts: TuiFrameOptions): string[] {
   };
 
   if (opts.welcome) {
-    const welcome: Extract<TuiItem, { kind: "notice" }> = {
-      kind: "notice",
-      title: `kern ${opts.info.version}`,
-      lines: ["A small, clean coding harness for the terminal."],
-      footer: "esc to dismiss · /help for commands",
-      tone: "warn",
-    };
-    lines.push(...renderNotice(welcome, opts.width, opts.style));
+    const key = `${cols}|${styleKey(opts.style)}|welcome|${opts.info.version}`;
+    if (cache?.welcome?.key === key) {
+      lines.push(...cache.welcome.lines);
+    } else {
+      const welcome: Extract<TuiItem, { kind: "notice" }> = {
+        kind: "notice",
+        title: `kern ${opts.info.version}`,
+        lines: ["A small, clean coding harness for the terminal."],
+        footer: "esc to dismiss · /help for commands",
+        tone: "warn",
+      };
+      const rendered = renderNotice(welcome, cols, opts.style);
+      if (cache) cache.welcome = { key, lines: rendered };
+      lines.push(...rendered);
+    }
     prevKind = "notice";
   }
 
   for (const item of opts.items) {
     addGap(item.kind);
-    const rendered = renderItem(item, opts.width, opts.style);
+    const rendered = renderItem(item, cols, opts.style, cache);
     if (rendered.length > 0) {
       lines.push(...rendered);
       prevKind = item.kind;
@@ -510,25 +589,32 @@ function fitInputWindow(
   width: number,
 ): { text: string; cursorWidth: number } {
   const maxWidth = Math.max(1, width);
-  let start = 0;
-  while (start < cursor && displayWidth(chars.slice(start, cursor).join("")) > maxWidth - 1) start++;
+  const widths = chars.map((char) => displayWidth(char));
+  let start = cursor;
+  let cursorWidth = 0;
+  while (start > 0) {
+    const w = widths[start - 1] ?? 0;
+    if (cursorWidth + w > maxWidth) break;
+    start--;
+    cursorWidth += w;
+  }
   let end = start;
   let used = 0;
   while (end < chars.length) {
-    const w = displayWidth(chars[end] ?? "");
+    const w = widths[end] ?? 0;
     if (used + w > maxWidth) break;
     used += w;
     end++;
   }
   return {
     text: chars.slice(start, end).join(""),
-    cursorWidth: displayWidth(chars.slice(start, cursor).join("")),
+    cursorWidth,
   };
 }
 
-export function renderTuiFrame(opts: TuiFrameOptions): TuiFrame {
-  const cols = Math.max(10, opts.width);
-  const rows = Math.max(5, opts.height);
+export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): TuiFrame {
+  const cols = Math.max(10, Math.min(Math.floor(opts.width), 10000));
+  const rows = Math.max(5, Math.min(Math.floor(opts.height), 5000));
   const style = opts.style;
   const margin = " ".repeat(MARGIN);
   const lines = new Array<string>(rows).fill("");
@@ -540,7 +626,7 @@ export function renderTuiFrame(opts: TuiFrameOptions): TuiFrame {
 
   // Header: block mark + brand/tagline/model/mode/cwd.
   const infoWidth = Math.max(0, cols - MARGIN * 2 - LOGO_WIDTH - 2);
-  const cleaner = (value: string) => sanitizeTerminalText(value);
+  const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s*\n\s*/g, " ");
   const block = style.bold(style.brand("██"));
   const logo = [
     block + "      ",
@@ -550,8 +636,8 @@ export function renderTuiFrame(opts: TuiFrameOptions): TuiFrame {
     `${block}  ${style.bold(style.ok("████"))}`,
   ];
   const versionLine =
-    infoWidth > 0
-      ? `${style.bold(style.brand("kern"))} ${style.muted(truncateToWidth(cleaner(opts.info.version), Math.max(0, infoWidth - 5)))}`
+    infoWidth >= 5
+      ? `${style.bold(style.brand("kern"))} ${style.muted(truncateToWidth(cleaner(opts.info.version), infoWidth - 5))}`
       : "";
   const taglineLine = infoWidth > 0 ? style.muted(truncateToWidth("terminal coding harness", infoWidth)) : "";
   const modelLine = infoWidth > 0 ? style.muted(truncateToWidth(cleaner(opts.info.model), infoWidth)) : "";
@@ -578,7 +664,7 @@ export function renderTuiFrame(opts: TuiFrameOptions): TuiFrame {
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
   // Transcript viewport.
-  const allLines = buildTranscriptLines(opts);
+  const allLines = buildTranscriptLines(opts, cols, cache);
   const maxOffset = Math.max(0, allLines.length - transcriptHeight);
   const offset = Math.min(Math.max(0, opts.scrollOffset), maxOffset);
   const start = Math.max(0, allLines.length - transcriptHeight - offset);
@@ -606,7 +692,7 @@ export function renderTuiFrame(opts: TuiFrameOptions): TuiFrame {
     cursorCol = MARGIN + 2;
     cursorVisible = true;
   } else {
-    const chars = Array.from(opts.inputText);
+    const chars = graphemes(opts.inputText);
     const cursor = Math.min(Math.max(0, opts.inputCursor), chars.length);
     const window = fitInputWindow(chars, cursor, avail);
     inputLine = `${margin}${style.bold(style.accent(">"))} ${window.text}`;
@@ -691,6 +777,35 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
   };
 }
 
+export interface TuiTerminalInput {
+  isTTY?: boolean;
+  setRawMode?: unknown;
+}
+
+export interface TuiTerminalOutput {
+  isTTY?: boolean;
+}
+
+export function shouldUseTui(
+  env: Record<string, string | undefined> = process.env,
+  stdin: TuiTerminalInput = process.stdin,
+  stdout: TuiTerminalOutput = process.stdout,
+  platform: string = process.platform,
+): boolean {
+  if (env.TERM === "dumb") return false;
+  if (!stdin.isTTY || !stdout.isTTY) return false;
+  if (typeof stdin.setRawMode !== "function") return false;
+  if (platform === "win32") {
+    const program = (env.TERM_PROGRAM ?? "").toLowerCase();
+    const modernWindows =
+      Boolean(env.WT_SESSION) ||
+      ["vscode", "wezterm", "ghostty"].includes(program) ||
+      /xterm|msys|cygwin/i.test(env.TERM ?? "");
+    if (!modernWindows) return false;
+  }
+  return true;
+}
+
 export async function runTui(opts: TuiOptions): Promise<number> {
   const stdin = process.stdin;
   const stdout = process.stdout;
@@ -703,31 +818,50 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   const parser = new TuiInputParser();
   const decoder = new StringDecoder("utf8");
+  const renderCache = createTuiRenderCache();
   let controller: AbortController | undefined;
   let spinnerTimer: ReturnType<typeof setInterval> | undefined;
+  let escTimer: ReturnType<typeof setTimeout> | undefined;
+  let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let lastFrame: TuiFrame | undefined;
   let finished = false;
+  let restored = false;
+  let clearing = false;
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
   const exitPromise = new Promise<number>((resolve) => {
     resolveExit = resolve;
   });
 
-  const render = () => {
-    const frame = renderTuiFrame({
-      width: cols,
-      height: rows,
-      style: opts.style,
-      info: opts.info,
-      items: model.items,
-      welcome: model.welcome,
-      inputText: model.inputText(),
-      inputCursor: model.cursor,
-      busy: model.busy,
-      spinner: model.spinner,
-      scrollOffset: model.scrollOffset,
-      hintArmed: model.hintArmed,
-    });
+  function writeRestore(): void {
+    if (restored) return;
+    restored = true;
+    try {
+      stdout.write("\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l");
+    } catch {
+      // output stream already closed
+    }
+  }
+
+  function render(): void {
+    if (finished) return;
+    const frame = renderTuiFrame(
+      {
+        width: cols,
+        height: rows,
+        style: opts.style,
+        info: opts.info,
+        items: model.items,
+        welcome: model.welcome,
+        inputText: model.inputText(),
+        inputCursor: model.cursor,
+        busy: model.busy,
+        spinner: model.spinner,
+        scrollOffset: model.scrollOffset,
+        hintArmed: model.hintArmed,
+      },
+      renderCache,
+    );
     lastFrame = frame;
     model.scrollOffset = frame.scrollOffset;
     let output = `\x1b[?2026h\x1b[H${frame.lines.map((line) => `${line}\x1b[K`).join("\r\n")}\x1b[?2026l`;
@@ -737,143 +871,198 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       output += "\x1b[?25l";
     }
     stdout.write(output);
-  };
+  }
 
-  const stopSpinner = () => {
+  function safeRender(): void {
+    if (finished) return;
+    try {
+      render();
+    } catch {
+      finish(1);
+    }
+  }
+
+  function scheduleRender(): void {
+    if (finished || renderTimer) return;
+    renderTimer = setTimeout(() => {
+      renderTimer = undefined;
+      if (!finished) safeRender();
+    }, 16);
+  }
+
+  function stopSpinner(): void {
     if (spinnerTimer) clearInterval(spinnerTimer);
     spinnerTimer = undefined;
-  };
+  }
 
-  const startSpinner = () => {
+  function startSpinner(): void {
     stopSpinner();
     spinnerTimer = setInterval(() => {
+      if (finished) return;
       if (model.busy) {
         model.spinner++;
-        render();
+        safeRender();
       }
     }, 90);
-  };
+  }
 
-  const cleanup = () => {
+  function cleanup(): void {
     stopSpinner();
+    if (escTimer) {
+      clearTimeout(escTimer);
+      escTimer = undefined;
+    }
+    if (renderTimer) {
+      clearTimeout(renderTimer);
+      renderTimer = undefined;
+    }
     stdin.off("data", onData);
     stdin.off("end", onEnd);
     stdout.off("resize", onResize);
+    process.off("SIGINT", onSigint);
+    process.off("SIGTERM", onSigterm);
+    process.off("SIGHUP", onSighup);
+    process.off("exit", writeRestore);
     try {
-      stdin.setRawMode(wasRaw);
+      if (typeof stdin.setRawMode === "function") stdin.setRawMode(wasRaw);
     } catch {
       // terminal already gone
     }
-    stdin.pause();
-    stdout.write("\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l");
-  };
+    try {
+      stdin.pause();
+    } catch {
+      // stdin already closed
+    }
+    writeRestore();
+  }
 
-  const finish = (code = 0) => {
+  function finish(code = 0): void {
     if (finished) return;
     finished = true;
-    cleanup();
-    resolveExit?.(code);
-  };
-
-  const clearConversation = async () => {
-    opts.agent.clear();
-    if (opts.runtime.session && !opts.runtime.noSession) {
-      const next: SessionWriter = await opts.runtime.store.create(
-        { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
-        opts.runtime.secrets,
-      );
-      opts.runtime.session = next;
-      opts.agent.setSession(next);
-      opts.agent.setSessionId(providerSessionId(next.id));
-    } else {
-      opts.agent.setSessionId(ephemeralProviderSessionId());
+    try {
+      controller?.abort();
+    } catch {
+      // ignore abort errors
     }
-    model.clearConversation();
-    render();
-  };
+    try {
+      cleanup();
+    } catch {
+      // cleanup is best-effort; still resolve the exit promise
+    }
+    resolveExit?.(code);
+  }
 
-  const runTurn = async (text: string) => {
+  async function clearConversation(): Promise<void> {
+    if (clearing || model.busy) return;
+    clearing = true;
+    model.busy = true;
+    safeRender();
+    try {
+      let next: SessionWriter | undefined;
+      if (opts.runtime.session && !opts.runtime.noSession) {
+        next = await opts.runtime.store.create(
+          { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
+          opts.runtime.secrets,
+        );
+      }
+      if (finished) return;
+      opts.agent.clear();
+      if (next) {
+        opts.runtime.session = next;
+        opts.agent.setSession(next);
+        opts.agent.setSessionId(providerSessionId(next.id));
+      } else {
+        opts.agent.setSessionId(ephemeralProviderSessionId());
+      }
+      model.clearConversation();
+    } catch (error) {
+      if (!finished) model.addError(errorMessage(error));
+    } finally {
+      clearing = false;
+      model.busy = false;
+      if (!finished) safeRender();
+    }
+  }
+
+  async function runTurn(text: string): Promise<void> {
     model.welcome = false;
-    model.items.push({ kind: "user", text });
+    model.pushItem({ kind: "user", text });
     model.busy = true;
     model.spinner = 0;
     model.scrollOffset = 0;
     controller = new AbortController();
     startSpinner();
-    render();
+    safeRender();
 
     let assistant: Extract<TuiItem, { kind: "assistant" }> | undefined;
     try {
       for await (const event of opts.agent.run(text, controller.signal)) {
+        if (finished) break;
         if (event.type === "text") {
           if (!assistant) {
-            assistant = { kind: "assistant", text: "" };
-            model.items.push(assistant);
+            assistant = model.pushItem({ kind: "assistant", text: "" }) as Extract<TuiItem, { kind: "assistant" }>;
           }
           assistant.text += event.text;
-          render();
+          scheduleRender();
         } else if (event.type === "tool") {
           assistant = undefined;
-          model.items.push({ kind: "tool", display: event.display });
-          render();
+          model.pushItem({ kind: "tool", display: event.display });
+          scheduleRender();
         } else if (event.type === "turn_end") {
           assistant = undefined;
-          model.items.push({
+          model.pushItem({
             kind: "receipt",
             receipt: { durationMs: event.durationMs, tools: event.tools, usage: event.usage },
           });
-          render();
+          scheduleRender();
         } else if (event.type === "error") {
           assistant = undefined;
-          model.items.push({ kind: "error", message: event.message });
-          render();
+          model.pushItem({ kind: "error", message: event.message });
+          scheduleRender();
         }
       }
     } catch (error) {
-      model.items.push({ kind: "error", message: errorMessage(error) });
+      if (!finished) model.pushItem({ kind: "error", message: errorMessage(error) });
     } finally {
       model.busy = false;
       controller = undefined;
       stopSpinner();
-      render();
+      if (!finished) safeRender();
     }
-  };
+  }
 
-  const submit = (text: string) => {
+  function submit(text: string): void {
     if (text === "/exit" || text === "/quit") {
       finish(0);
       return;
     }
     if (text === "/help") {
       model.addNotice(helpNotice());
-      render();
+      safeRender();
       return;
     }
     if (text === "/clear") {
-      void clearConversation().catch((error: unknown) => {
-        model.addError(errorMessage(error));
-        render();
-      });
+      void clearConversation();
       return;
     }
     if (text.startsWith("/")) {
       model.addError(`unknown command: ${text.split(/\s/)[0] ?? text} (try /help)`);
-      render();
+      safeRender();
       return;
     }
     void runTurn(text).catch((error: unknown) => {
       model.busy = false;
       controller = undefined;
       stopSpinner();
-      model.addError(errorMessage(error));
-      render();
+      if (!finished) {
+        model.addError(errorMessage(error));
+        safeRender();
+      }
     });
-  };
+  }
 
-  function onData(chunk: Buffer | string): void {
-    if (finished) return;
-    const data = typeof chunk === "string" ? chunk : decoder.write(chunk);
-    for (const key of parser.feed(data)) {
+  function processKeys(keys: TuiKey[]): void {
+    for (const key of keys) {
       if (finished) return;
       const action = model.handleKey(key, lastFrame?.transcriptHeight ?? 10);
       if (action?.action === "exit") {
@@ -881,15 +1070,46 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         return;
       }
       if (action?.action === "interrupt") {
-        controller?.abort();
-        render();
+        try {
+          controller?.abort();
+        } catch {
+          // ignore abort errors
+        }
+        safeRender();
         continue;
       }
       if (action?.action === "submit") {
         submit(action.text);
         continue;
       }
-      render();
+      safeRender();
+    }
+  }
+
+  function onData(chunk: Buffer | string): void {
+    if (finished) return;
+    try {
+      const data = typeof chunk === "string" ? chunk : decoder.write(chunk);
+      const keys = parser.feed(data);
+      if (escTimer) {
+        clearTimeout(escTimer);
+        escTimer = undefined;
+      }
+      processKeys(keys);
+      if (finished) return;
+      if (parser.hasPendingEscape()) {
+        escTimer = setTimeout(() => {
+          escTimer = undefined;
+          if (finished) return;
+          try {
+            processKeys(parser.flush());
+          } catch {
+            finish(1);
+          }
+        }, 30);
+      }
+    } catch {
+      finish(1);
     }
   }
 
@@ -898,24 +1118,56 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function onResize(): void {
-    cols = stdout.columns ?? cols;
-    rows = stdout.rows ?? rows;
-    render();
+    try {
+      cols = stdout.columns ?? cols;
+      rows = stdout.rows ?? rows;
+      safeRender();
+    } catch {
+      finish(1);
+    }
+  }
+
+  function onSigint(): void {
+    finish(130);
+  }
+
+  function onSigterm(): void {
+    finish(143);
+  }
+
+  function onSighup(): void {
+    finish(129);
   }
 
   try {
+    process.on("exit", writeRestore);
+    process.on("SIGINT", onSigint);
+    process.on("SIGTERM", onSigterm);
+    process.on("SIGHUP", onSighup);
     if (typeof stdin.setRawMode === "function") {
       wasRaw = Boolean(stdin.isRaw);
       stdin.setRawMode(true);
     }
     stdin.resume();
-    stdout.write("\x1b[?1049h\x1b[?2004h\x1b[?25l");
+    try {
+      stdout.write("\x1b[?1049h\x1b[?2004h\x1b[?25l");
+    } catch {
+      finish(1);
+      return await exitPromise;
+    }
     stdin.on("data", onData);
     stdin.on("end", onEnd);
     stdout.on("resize", onResize);
-    render();
+    safeRender();
     return await exitPromise;
   } finally {
-    if (!finished) cleanup();
+    if (!finished) {
+      finished = true;
+      try {
+        cleanup();
+      } catch {
+        // ignore cleanup errors while unwinding
+      }
+    }
   }
 }
