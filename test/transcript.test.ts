@@ -143,6 +143,8 @@ describe("markdown line renderer", () => {
     const state = createLineState();
     const brackets = "[".repeat(4000);
     expect(formatMarkdownLine(brackets, plain, state)).toBe(brackets);
+    const trailingBracket = `${"[".repeat(3000)}]`;
+    expect(formatMarkdownLine(trailingBracket, plain, state)).toBe(trailingBracket);
     const stars = "**" + "a".repeat(4000);
     expect(formatMarkdownLine(stars, plain, state)).toBe(stars);
     const links = "[a](".repeat(1000);

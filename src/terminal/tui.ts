@@ -782,6 +782,10 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   } else if (opts.hintArmed) {
     leftPlain = "Press Ctrl-C again to exit";
     leftStyled = style.warn(leftPlain);
+  } else if (offset > 0) {
+    const label = `scrolled ${offset} ${offset === 1 ? "line" : "lines"} · PgDn bottom`;
+    leftPlain = `^ ${label}`;
+    leftStyled = `${style.accent("^")} ${style.muted(label)}`;
   } else {
     leftPlain = "? /help for commands";
     leftStyled = `${style.bold(style.accent("?"))} ${style.muted("/help for commands")}`;
@@ -828,7 +832,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/clear   clear the conversation and start a new session",
       "/exit    quit (also /quit)",
       "enter    send prompt · up/down history",
-      "pgup/pgdn scroll transcript",
+      "pgup/pgdn or mouse wheel scroll transcript",
       "ctrl+c   interrupt a turn; press twice on an empty prompt to quit",
     ],
     footer: "esc to dismiss",

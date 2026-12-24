@@ -472,6 +472,19 @@ test("renderTuiFrame handles narrow and wide widths with bounded lines and curso
   }
 });
 
+test("renderTuiFrame shows a scroll indicator in the footer while scrolled up", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.items = Array.from({ length: 30 }, (_, i) => ({ kind: "assistant" as const, text: `line-${i + 1}` }));
+  const scrolled = renderTuiFrame(frameOptions(model, { width: 80, height: 20, scrollOffset: 20 }));
+  expect(scrolled.lines[19]).toContain("^ scrolled 20 lines");
+  expect(scrolled.lines[19]).toContain("PgDn bottom");
+  expect(scrolled.lines[19]).toContain("auto · opencode-go/deepseek-v4.1-flash");
+  const bottom = renderTuiFrame(frameOptions(model, { width: 80, height: 20, scrollOffset: 0 }));
+  expect(bottom.lines[19]).toContain("? /help for commands");
+  expect(bottom.lines[19]).not.toContain("scrolled up");
+});
+
 test("renderTuiFrame reuses cached transcript items and invalidates streaming text", () => {
   const model = new TuiModel();
   model.welcome = false;

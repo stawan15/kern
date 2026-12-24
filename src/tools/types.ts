@@ -4,6 +4,8 @@ export interface ToolContext {
   cwd: string;
   mode: Mode;
   signal?: AbortSignal;
+  /** Configured provider secret values that must not leak to child processes. */
+  secrets?: string[];
 }
 
 export interface ToolResult {

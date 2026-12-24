@@ -175,6 +175,10 @@ Provider API keys come from environment variables:
   OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) for opencode-go
   ollama and lmstudio are keyless local presets.
 
+Runtime overrides:
+  KERN_TIMEOUT_MS, KERN_MAX_RETRIES, KERN_RETRY_DELAY_MS
+  KERN_BASH_PASS_SECRETS=1 passes provider secrets into bash
+
 REPL commands: /help, /clear, /exit
 End a line with \\ to continue on the next line.
 `;

@@ -3,10 +3,19 @@ import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
 import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
+import {
+  fetchWithRetry,
+  RequestTimeoutError,
+  retryConfigFromEnv,
+  type FetchWithRetryResult,
+  type RetryConfig,
+} from "./http.ts";
 
 export interface AnthropicProviderOptions {
   baseUrl: string;
   apiKey: string;
+  /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
+  retry?: Partial<RetryConfig>;
 }
 
 interface AnthropicBlock {
@@ -76,10 +85,12 @@ export class AnthropicProvider implements Provider {
   readonly id = "anthropic";
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly retry: RetryConfig;
 
   constructor(opts: AnthropicProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
+    this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
 
   private endpoint(): string {
@@ -100,101 +111,120 @@ export class AnthropicProvider implements Provider {
       })),
     };
 
-    let res: Response;
+    let result: FetchWithRetryResult;
     try {
-      res = await fetch(this.endpoint(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": `kern/${VERSION}`,
-          "x-api-key": this.apiKey,
-          "anthropic-version": "2023-06-01",
+      result = await fetchWithRetry(
+        this.endpoint(),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": `kern/${VERSION}`,
+            "x-api-key": this.apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify(body),
+          signal: req.signal ?? null,
         },
-        body: JSON.stringify(body),
-        ...(req.signal ? { signal: req.signal } : {}),
-      });
+        this.retry,
+      );
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
+      if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
       throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
     }
+    const res = result.response;
     if (!res.ok) {
       const text = await res.text().catch(() => "");
+      result.dispose();
       throw new ProviderError(`provider request failed (${res.status}): ${truncate(text.trim(), 400)}`, res.status);
     }
-    if (!res.body) throw new ProviderError("provider returned an empty response body");
+    if (!res.body) {
+      result.dispose();
+      throw new ProviderError("provider returned an empty response body");
+    }
 
     const pending = new Map<number, PendingToolUse>();
     let inputTokens = 0;
     let outputTokens = 0;
     let cacheReadTokens: number | undefined;
 
-    for await (const data of parseSSE(res.body, req.signal)) {
-      let event: Record<string, unknown>;
-      try {
-        const parsed: unknown = JSON.parse(data);
-        if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
-        event = parsed as Record<string, unknown>;
-      } catch {
-        continue;
+    try {
+      for await (const data of parseSSE(res.body, req.signal)) {
+        let event: Record<string, unknown>;
+        try {
+          const parsed: unknown = JSON.parse(data);
+          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) continue;
+          event = parsed as Record<string, unknown>;
+        } catch {
+          continue;
+        }
+
+        const type = typeof event.type === "string" ? event.type : "";
+        if (type === "error") {
+          const err = event.error as Record<string, unknown> | undefined;
+          throw new ProviderError(typeof err?.message === "string" ? err.message : "anthropic stream error");
+        }
+        if (type === "message_start") {
+          const message = event.message as Record<string, unknown> | undefined;
+          const usage = message?.usage as Record<string, unknown> | undefined;
+          if (usage) {
+            if (typeof usage.input_tokens === "number") inputTokens = usage.input_tokens;
+            if (typeof usage.cache_read_input_tokens === "number") cacheReadTokens = usage.cache_read_input_tokens;
+          }
+          continue;
+        }
+        if (type === "content_block_start") {
+          const index = typeof event.index === "number" ? event.index : 0;
+          const block = event.content_block as Record<string, unknown> | undefined;
+          if (block?.type === "tool_use") {
+            pending.set(index, {
+              id: typeof block.id === "string" ? block.id : `tool_${index}`,
+              name: typeof block.name === "string" ? block.name : "",
+              json: "",
+            });
+          }
+          continue;
+        }
+        if (type === "content_block_delta") {
+          const index = typeof event.index === "number" ? event.index : 0;
+          const delta = event.delta as Record<string, unknown> | undefined;
+          if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
+            yield { type: "text", text: delta.text };
+          } else if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
+            const item = pending.get(index);
+            if (item) item.json += delta.partial_json;
+          }
+          continue;
+        }
+        if (type === "message_delta") {
+          const usage = event.usage as Record<string, unknown> | undefined;
+          if (usage && typeof usage.output_tokens === "number") outputTokens = usage.output_tokens;
+        }
       }
 
-      const type = typeof event.type === "string" ? event.type : "";
-      if (type === "error") {
-        const err = event.error as Record<string, unknown> | undefined;
-        throw new ProviderError(typeof err?.message === "string" ? err.message : "anthropic stream error");
+      const indices = [...pending.keys()].sort((a, b) => a - b);
+      for (const index of indices) {
+        const item = pending.get(index);
+        if (!item || !item.name) continue;
+        const call: ToolCall = { id: item.id, name: item.name, arguments: item.json || "{}" };
+        yield { type: "tool_call", call };
       }
-      if (type === "message_start") {
-        const message = event.message as Record<string, unknown> | undefined;
-        const usage = message?.usage as Record<string, unknown> | undefined;
-        if (usage) {
-          if (typeof usage.input_tokens === "number") inputTokens = usage.input_tokens;
-          if (typeof usage.cache_read_input_tokens === "number") cacheReadTokens = usage.cache_read_input_tokens;
-        }
-        continue;
-      }
-      if (type === "content_block_start") {
-        const index = typeof event.index === "number" ? event.index : 0;
-        const block = event.content_block as Record<string, unknown> | undefined;
-        if (block?.type === "tool_use") {
-          pending.set(index, {
-            id: typeof block.id === "string" ? block.id : `tool_${index}`,
-            name: typeof block.name === "string" ? block.name : "",
-            json: "",
-          });
-        }
-        continue;
-      }
-      if (type === "content_block_delta") {
-        const index = typeof event.index === "number" ? event.index : 0;
-        const delta = event.delta as Record<string, unknown> | undefined;
-        if (delta?.type === "text_delta" && typeof delta.text === "string" && delta.text.length > 0) {
-          yield { type: "text", text: delta.text };
-        } else if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
-          const item = pending.get(index);
-          if (item) item.json += delta.partial_json;
-        }
-        continue;
-      }
-      if (type === "message_delta") {
-        const usage = event.usage as Record<string, unknown> | undefined;
-        if (usage && typeof usage.output_tokens === "number") outputTokens = usage.output_tokens;
-      }
-    }
 
-    const indices = [...pending.keys()].sort((a, b) => a - b);
-    for (const index of indices) {
-      const item = pending.get(index);
-      if (!item || !item.name) continue;
-      const call: ToolCall = { id: item.id, name: item.name, arguments: item.json || "{}" };
-      yield { type: "tool_call", call };
-    }
-
-    if (inputTokens > 0 || outputTokens > 0 || cacheReadTokens !== undefined) {
-      const usage: Usage = {};
-      if (inputTokens > 0) usage.inputTokens = inputTokens;
-      if (outputTokens > 0) usage.outputTokens = outputTokens;
-      if (cacheReadTokens !== undefined) usage.cacheReadTokens = cacheReadTokens;
-      yield { type: "usage", usage };
+      if (inputTokens > 0 || outputTokens > 0 || cacheReadTokens !== undefined) {
+        const usage: Usage = {};
+        if (inputTokens > 0) usage.inputTokens = inputTokens;
+        if (outputTokens > 0) usage.outputTokens = outputTokens;
+        if (cacheReadTokens !== undefined) usage.cacheReadTokens = cacheReadTokens;
+        yield { type: "usage", usage };
+      }
+    } catch (error) {
+      if (req.signal?.aborted) throw new ProviderError("request aborted");
+      if (result.timedOut()) throw new ProviderError(`request timed out after ${this.retry.timeoutMs}ms`);
+      if (error instanceof ProviderError) throw error;
+      throw new ProviderError(error instanceof Error ? `provider stream failed: ${error.message}` : "provider stream failed");
+    } finally {
+      result.dispose();
     }
   }
 }

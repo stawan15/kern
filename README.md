@@ -72,6 +72,17 @@ Overrides:
 - `--model <id>` / `KERN_MODEL`
 - `--base-url <url>` / `KERN_BASE_URL`
 - `--max-steps <n>` / `KERN_MAX_STEPS` (default 40 per turn)
+- `KERN_TIMEOUT_MS` — per-attempt provider timeout in ms (default 300000)
+- `KERN_MAX_RETRIES` — transient retry count (default 2, range 0–10)
+- `KERN_RETRY_DELAY_MS` — retry backoff base in ms (default 500, max 60000)
+
+Provider requests retry transient failures (network errors, timeouts, HTTP
+408/425/429/500/502/503/504) with exponential backoff, honoring `Retry-After`;
+each backoff delay and `Retry-After` value is capped at 10 seconds.
+Non-retryable 4xx responses and user aborts fail immediately. Retries happen
+before any streamed event is yielded, so partial answers are never duplicated.
+The timeout bounds each attempt including its streamed body, so long
+high-effort turns can raise `KERN_TIMEOUT_MS`.
 
 API keys are read from the environment only. They are never written to disk
 or logged, and are redacted from session files.
@@ -115,7 +126,7 @@ Full-screen TUI keys:
 
 - `Enter` send · `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
-- `PgUp`/`PgDn` or mouse wheel scroll transcript · `Esc` dismiss welcome/notice cards · bracketed paste
+- `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies text while mouse reporting is active) · `Esc` dismiss welcome/notice cards · bracketed paste
 - `Ctrl-C` interrupts a busy turn; press it twice at an empty prompt to quit
 - `Ctrl-D` exits when the input is empty
 
@@ -251,6 +262,11 @@ messages are written (regardless of key length).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
 - Tool output, file reads and shell output are capped.
+- `bash` removes provider credential env vars (`*_API_KEY`, `KERN_*KEY*`) and
+  configured secret values from its child environment by default. Set
+  `KERN_BASH_PASS_SECRETS=1` only if a project command genuinely needs them.
+- Provider requests time out and retry transient failures with bounded
+  backoff; retries never duplicate already-streamed output.
 - The project `AGENTS.md` in the current workspace is loaded into the system
   prompt (up to 12,000 characters).
 
