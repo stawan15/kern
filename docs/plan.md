@@ -3,21 +3,24 @@
 ## What we are building
 **Kern** is a small, clean coding harness for the terminal. It takes a plain
 problem statement, streams an answer, and uses four tools to read, write, edit
-and run code in the current project. The feel is Pi-like minimalism with a
-clean CLI/scrollback interface: no dashboard, no box-everything, no decorative
-glyph set, no telemetry.
+and run code in the current project. The feel is Pi-like minimalism with a clean full-screen terminal UI on
+interactive TTYs (inspired by Antigravity CLI) and a plain ASCII scrollback
+fallback for pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no
+telemetry.
 
 ## North star
-- **Quiet shell, useful work.** The terminal transcript is the interface; user
-  prompts (`> `), tool activity and assistant text are the only persistent UI.
+- **Quiet shell, useful work.** The full-screen TUI keeps branding, transcript,
+  input and status in one calm frame; the scrollback fallback keeps `> `, tool
+  activity and assistant text in normal terminal history.
 - **Small and honest.** A minimal system prompt, four tools, one visible agent
   loop, explicit errors, and no hidden upgrades, analytics or background
   network calls.
-- **Responsive by construction.** Normal terminal scrollback (no alternate
-  screen or fixed layout) reflows naturally when the window is resized or
-  tiled.
+- **Responsive by construction.** The TUI redraws its layout on resize/tiling;
+  the scrollback fallback naturally reflows in normal terminal history and is
+  used for non-TTY, `TERM=dumb`, legacy consoles and `--no-tui`.
 - **Copy-first.** User text, answers, code and tool output are plain and
-  selectable; styling never becomes part of copied content.
+  selectable; ANSI styling never becomes part of copied content, and the
+  scrollback fallback stays plain ASCII.
 
 ## Tech stack (chosen)
 **Bun 1.4 + TypeScript (strict, ESM) + zero runtime dependencies.**
@@ -34,13 +37,14 @@ Why this is the best fit:
 - **Fast feedback:** `bun test`, strict `tsc --noEmit` and a native Bun build
   keep the loop instantaneous; tests can use Bun's built-in HTTP server for
   deterministic mock provider streams.
-- **Clean TUI without a framework:** a small ANSI line renderer over normal
-  scrollback gives the Pi vibe (readable, quick, resizable) without the
-  layout/bug surface of a full-screen TUI toolkit.
+- **Clean TUI without a framework:** an in-house alt-screen renderer over raw
+  terminal input (frame layout, ANSI-aware wrapping, key parser, history,
+  paste, resize) plus the plain scrollback fallback, with zero UI runtime
+  dependencies.
 
 ## Architecture
 ```
-src/cli.ts                 CLI flags, startup, REPL/headless dispatch
+src/cli.ts                 CLI flags, startup, TUI/REPL/headless dispatch
 src/args.ts                tiny strict flag parser + help/version
 src/config.ts              env/flag provider+model+session resolution
 src/types.ts               Message, Provider, ChatRequest, StreamEvent types
@@ -62,9 +66,11 @@ src/tools/
   bash.ts                  shell command with timeout/output cap
 src/session.ts             JSONL transcript persistence (0600) + --continue
 src/terminal/
-  style.ts                 ANSI styling, NO_COLOR aware
+  ansi.ts                  display width, ANSI-aware wrapping, truncation
+  style.ts                 ANSI/truecolor styling, NO_COLOR aware
   transcript.ts            line-based clean markdown/answer renderer
-  repl.ts                  readline prompt/repl loop
+  repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
+  tui.ts                   full-screen TUI model, frame renderer, raw input
   headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
   sse.ts                   SSE line parser
@@ -122,26 +128,32 @@ paths outside it; bash runs with `cwd = workspace`. No credential files are
 read implicitly; secrets are never stored in config or sessions.
 
 ## CLI / TUI
-- Interactive scrollback REPL on a TTY:
-  - startup: compact multi-line header with `>_` mark, version, tagline,
-    model, mode and cwd, plus a key-hint line (`assets/logo.svg` /
-    `logo-mark.svg` are the matching brand assets)
+- Interactive TTY: full-screen alt-screen TUI (`src/terminal/tui.ts`,
+  Antigravity CLI-inspired):
+  - header: 5-row block `>_` mark beside brand/version, tagline, model and
+    mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the matching assets)
+  - welcome notice card with vertical accent bar and `esc to dismiss`, or a
+    resumed-session notice; transcript viewport with markdown answers, user
+    `>` lines, tool lines and receipts; PgUp/PgDn scroll
+  - full-width input box with thin rules, accent `>` prompt, placeholder,
+    and a footer with key hints on the left and `mode · model` on the right
+  - raw input editing (arrows/Home/End/Delete/Backspace, Ctrl-U/K/W, history
+    Up/Down, bracketed paste); Ctrl-C interrupts a busy turn or asks twice at
+    an empty prompt to exit; Ctrl-D exits on empty input; ASCII spinner while
+    busy; redraws on resize/tiling
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
-    inspired by Antigravity CLI) with 16-color fallback; prompts, command
-    names and tool names use accent/brand colors; double Ctrl-C at an empty
-    prompt exits
-  - prompt: `> ` with readline editing/history; `\` continuation for a second
-    line; `/exit`, `/quit`, `/clear`, `/help` local commands
+    inspired by Antigravity CLI) with 16-color fallback and `NO_COLOR` support
+- Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
+  - startup: compact multi-line ASCII header with `>_` mark, version,
+    tagline, model, mode and cwd, plus a key-hint line
+  - prompt: `> ` with readline editing/history; `\` continuation;
+    `/exit`, `/quit`, `/clear`, `/help` local commands
   - assistant text streamed through a line renderer: sentence-case bold
-    headings, clean paragraphs, `-` bullets, subtly colored inline code, code
-    blocks with syntax-free but readable indentation; `NO_COLOR` respected
-  - tool activity: `  read  path  42 lines`, `  edit  path  +3 -1`,
-    `  bash  command  ok 1.2s` / `failed 1`; no decorative glyphs
-  - turn receipt: `  ok  2.1s · 2 tools · 1.2k in / 180 out` (metrics shown
-    only when the provider reports usage)
+    headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
+    tool activity and turn receipt lines; `NO_COLOR` respected
 - Non-interactive: `kern -p "prompt"` prints the final answer to stdout
   (tool activity to stderr), suitable for piping/scripts.
-- `/help` and `--help` use plain ASCII text; no brackets around every tag.
+- `/help` in scrollback and `--help` use plain ASCII text.
 
 ## Sessions
 - JSONL per session in `~/.config/kern/sessions/<id>.jsonl` (or
@@ -162,9 +174,9 @@ read implicitly; secrets are never stored in config or sessions.
 
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
-session tabs, themes, permission prompt UI, streaming markdown AST, web UI,
-package manager installers, or releases. Keep the core understandable in one
-sitting.
+session tabs, configurable themes, permission prompt UI, mouse support,
+streaming markdown AST, web UI, package manager installers, or releases. Keep
+the core understandable in one sitting.
 
 ## Workflow and subagent roles
 Repository workflow: **plan → process → MR → review → approve → merge**.
@@ -197,6 +209,8 @@ Role definitions live in `.opencode/agents/`:
 - [x] readline REPL with history, `/help`, `/clear`, `/exit`, continuation.
 - [x] headless `-p` output; JSONL sessions + `--continue`/`--session`.
 - [x] CLI integration test against a local mock provider server.
+- [x] full-screen alt-screen TUI (header, welcome, transcript viewport, input
+  box, footer, spinner), `--no-tui` plain scrollback fallback.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
@@ -210,9 +224,9 @@ Role definitions live in `.opencode/agents/`:
    `bash`), reports clear errors, and is read-only in `plan` mode.
 3. File tools cannot touch paths outside the workspace; secrets are never
    persisted; no network request happens except the chosen provider.
-4. The terminal UI is readable at 40–200 columns with Thai/emoji/SARA AM,
-   reflows naturally on resize/tiling, uses plain ASCII marks and respects
-   `NO_COLOR`.
+4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
+   reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
+   scrollback output stays plain ASCII and copy-friendly.
 5. Sessions save/resume with `--continue`/`--session` and are 0600.
 6. `bun run typecheck`, `bun test`, `bun run build` all pass; no runtime
    dependencies; CI workflow is ready.

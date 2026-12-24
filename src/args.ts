@@ -11,6 +11,7 @@ export interface CliOptions {
   continueSession: boolean;
   session?: string;
   noSession: boolean;
+  noTui: boolean;
   maxSteps?: number;
 }
 
@@ -35,6 +36,7 @@ export function parseArgs(argv: string[]): CliOptions {
     mode: "auto",
     continueSession: false,
     noSession: false,
+    noTui: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -108,6 +110,10 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.noSession = true;
         break;
+      case "--no-tui":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.noTui = true;
+        break;
       case "--max-steps": {
         const { value, next } = takeValue(argv, i, flag, inline);
         const parsed = Number(value);
@@ -157,6 +163,7 @@ Options:
   -c, --continue       resume the latest session for this workspace
   --session <id>       resume a specific session id
   --no-session         do not save this conversation
+  --no-tui             use the plain scrollback REPL instead of the full-screen TUI
   --max-steps <n>      maximum model steps per turn (default 40)
   -h, --help           show this help
   -v, --version        show version

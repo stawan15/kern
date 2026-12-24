@@ -15,6 +15,7 @@ export interface Style {
   warn(s: string): string;
   err(s: string): string;
   muted(s: string): string;
+  border(s: string): string;
 }
 
 export type Rgb = readonly [number, number, number];
@@ -26,6 +27,7 @@ const PALETTE = {
   warn: [253, 214, 99],
   err: [242, 139, 130],
   muted: [154, 160, 166],
+  border: [59, 66, 82],
 } as const satisfies Record<string, Rgb>;
 
 export function createStyle(enabled: boolean, truecolor = false): Style {
@@ -52,6 +54,7 @@ export function createStyle(enabled: boolean, truecolor = false): Style {
     warn: color("33", "warn"),
     err: color("31", "err"),
     muted: color("2", "muted"),
+    border: color("2", "border"),
   };
 }
 
