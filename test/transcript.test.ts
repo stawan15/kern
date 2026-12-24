@@ -98,6 +98,30 @@ describe("markdown line renderer", () => {
     expect(out).toEqual(["before", null, "  const x = 1;", null, "    indented();", null, "", "after"]);
   });
 
+  test("inline markdown nests bold around code and links, and keeps escapes literal", () => {
+    const nested = formatMarkdownLine(
+      "- **`src/cli.ts` / `args.ts`** — flags and [**`kern` docs**](https://x.test) plus **bold `code`**",
+      plain,
+      createLineState(),
+    );
+    expect(nested).toBe("- src/cli.ts / args.ts — flags and kern docs (https://x.test) plus bold code");
+    expect(nested).not.toContain("**");
+    expect(nested).not.toContain("`");
+
+    const colored = formatMarkdownLine(
+      "- **`src/cli.ts` / `args.ts`** and [link](https://x.test)",
+      color,
+      createLineState(),
+    );
+    expect(colored).toContain("\x1b[1m");
+    expect(colored).toContain("\x1b[33m");
+    expect(colored?.replace(/\x1b\[[0-9;]*m/g, "")).toBe("- src/cli.ts / args.ts and link (https://x.test)");
+
+    expect(formatMarkdownLine("\\*\\*literal\\*\\* and **open", plain, createLineState())).toBe(
+      "**literal** and **open",
+    );
+  });
+
   test("colored inline markdown carries ANSI but stripping it yields the same text", () => {
     const out = formatMarkdownLine("Use `code` and **bold** [docs](https://x.test)", color, createLineState());
     expect(out).toContain("\x1b[");

@@ -388,6 +388,28 @@ test("renderTuiFrame keeps multiline errors/notices inside fixed single-line row
   expect(text).toContain("│ Commands");
 });
 
+test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.pushItem({
+    kind: "assistant",
+    text: "- **`src/cli.ts`** — flag parsing and configuration resolution for providers, models and sessions without breaking words",
+  });
+  const frame = renderTuiFrame(frameOptions(model, { width: 44, height: 20 }));
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(44);
+  const text = frame.lines.join("\n");
+  expect(text).not.toContain("**");
+  expect(text).not.toContain("`");
+  const transcript = frame.lines.slice(6, 6 + frame.transcriptHeight);
+  const bulletLines = transcript.filter((line) => line.startsWith("  - "));
+  expect(bulletLines.length).toBe(1);
+  expect(bulletLines[0]).toContain("flag parsing");
+  const continuation = transcript.filter((line) => line.startsWith("    ") && line.trim().length > 0);
+  expect(continuation.length).toBeGreaterThanOrEqual(1);
+  const joined = continuation.join(" ").replace(/\s+/g, " ");
+  expect(joined).toContain("configuration resolution");
+});
+
 test("renderTuiFrame handles narrow and wide widths with bounded lines and cursor", () => {
   const model = new TuiModel();
   for (const width of [10, 15, 20, 40, 80, 200]) {
