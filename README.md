@@ -110,13 +110,12 @@ Interactive commands:
 - `/exit`, `/quit` — leave Kern
 
 End a line with `\` to continue on the next line. Press Ctrl-C during a turn to
-interrupt it; press Ctrl-C at an empty prompt to exit.
+interrupt it; at an empty prompt press it twice (or type `/exit`) to quit.
 
 The interactive interface is plain scrollback (`> ` prompt, `ok` / `failed`
 marks, tool activity lines and a quiet turn receipt). It reflows naturally when
 the terminal is resized or tiled. `NO_COLOR` and `TERM=dumb` disable ANSI
-styling. Press Ctrl-C during a turn to interrupt; at an empty prompt press it
-twice (or type `/exit`) to quit.
+styling.
 
 ## Interface
 

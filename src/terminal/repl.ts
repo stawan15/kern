@@ -51,6 +51,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
   });
   rl.on("SIGINT", () => {
     if (busy) {
+      lastSigint = 0;
       controller?.abort();
       process.stdout.write("\n");
       return;
@@ -95,6 +96,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       prompt();
       continue;
     }
+    lastSigint = 0;
     if (trimmed === "/exit" || trimmed === "/quit") {
       rl.close();
       break;
