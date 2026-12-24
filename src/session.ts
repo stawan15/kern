@@ -101,6 +101,16 @@ export class SessionWriter {
   }
 }
 
+export interface SessionSummary {
+  id: string;
+  cwd: string;
+  provider: string;
+  model: string;
+  created: string;
+  messages: number;
+  updated: number;
+}
+
 export class SessionStore {
   readonly root: string;
   readonly dir: string;
@@ -116,6 +126,64 @@ export class SessionStore {
 
   attach(id: string, secrets: string[] = []): SessionWriter {
     return SessionWriter.attach(this.root, id, secrets);
+  }
+
+  async list(limit = 20): Promise<SessionSummary[]> {
+    let names: string[];
+    try {
+      names = await fs.readdir(this.dir);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return [];
+      throw error;
+    }
+    const entries: { id: string; file: string; mtime: number }[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".jsonl")) continue;
+      const id = name.slice(0, -".jsonl".length);
+      if (!validId(id)) continue;
+      try {
+        const stat = await fs.stat(path.join(this.dir, name));
+        if (stat.isFile()) entries.push({ id, file: path.join(this.dir, name), mtime: stat.mtimeMs });
+      } catch {
+        // skip vanished entry
+      }
+    }
+    entries.sort((a, b) => b.mtime - a.mtime);
+    const summaries: SessionSummary[] = [];
+    for (const entry of entries) {
+      if (summaries.length >= limit) break;
+      let text: string;
+      try {
+        text = await fs.readFile(entry.file, "utf8");
+      } catch {
+        continue;
+      }
+      let meta: Record<string, unknown> | undefined;
+      let messages = 0;
+      for (const line of text.split("\n")) {
+        if (!line.trim()) continue;
+        try {
+          const parsed: unknown = JSON.parse(line);
+          if (parsed === null || typeof parsed !== "object") continue;
+          const record = parsed as Record<string, unknown>;
+          if (record.type === "meta" && !meta) meta = record;
+          else if (record.type === "message") messages++;
+        } catch {
+          // ignore torn lines
+        }
+      }
+      if (!meta) continue;
+      summaries.push({
+        id: entry.id,
+        cwd: typeof meta.cwd === "string" ? meta.cwd : "",
+        provider: typeof meta.provider === "string" ? meta.provider : "",
+        model: typeof meta.model === "string" ? meta.model : "",
+        created: typeof meta.created === "string" ? meta.created : "",
+        messages,
+        updated: entry.mtime,
+      });
+    }
+    return summaries;
   }
 
   async load(id: string, secrets: string[] = []): Promise<LoadedSession | undefined> {

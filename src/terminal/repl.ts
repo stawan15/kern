@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
-import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
+import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -21,6 +21,8 @@ export interface ReplRuntime {
   secrets: string[];
   session?: SessionWriter;
   noSession: boolean;
+  allowSensitive: boolean;
+  bashSandbox: boolean;
 }
 
 export interface ReplOptions {
@@ -30,6 +32,31 @@ export interface ReplOptions {
   banner: string;
   notes?: string[];
   runtime: ReplRuntime;
+}
+
+/**
+ * Creates the replacement session before mutating the agent so a failed
+ * session write leaves the current conversation intact.
+ */
+export async function clearReplConversation(opts: {
+  runtime: ReplRuntime;
+  agent: Pick<Agent, "clear" | "setSession" | "setSessionId">;
+}): Promise<void> {
+  let next: SessionWriter | undefined;
+  if (opts.runtime.session && !opts.runtime.noSession) {
+    next = await opts.runtime.store.create(
+      { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
+      opts.runtime.secrets,
+    );
+  }
+  opts.agent.clear();
+  if (next) {
+    opts.runtime.session = next;
+    opts.agent.setSession(next);
+    opts.agent.setSessionId(providerSessionId(next.id));
+  } else {
+    opts.agent.setSessionId(ephemeralProviderSessionId());
+  }
 }
 
 export async function runRepl(opts: ReplOptions): Promise<number> {
@@ -65,6 +92,11 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     lastSigint = now;
     process.stdout.write("\n" + opts.style.muted("Press Ctrl-C again to exit, or type /exit.") + "\n");
     prompt();
+  });
+
+  // Keep retry/rate-limit waits visible in the plain scrollback fallback.
+  opts.agent.setOnRetry((info) => {
+    process.stdout.write(opts.style.warn(formatRetryNotice(info)) + "\n");
   });
 
   process.stdout.write(opts.banner + "\n");
@@ -107,19 +139,12 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       continue;
     }
     if (trimmed === "/clear") {
-      opts.agent.clear();
-      if (opts.runtime.session && !opts.runtime.noSession) {
-        const next = await opts.runtime.store.create(
-          { cwd: opts.runtime.cwd, provider: opts.runtime.provider, model: opts.runtime.model },
-          opts.runtime.secrets,
-        );
-        opts.runtime.session = next;
-        opts.agent.setSession(next);
-        opts.agent.setSessionId(providerSessionId(next.id));
-      } else {
-        opts.agent.setSessionId(ephemeralProviderSessionId());
+      try {
+        await clearReplConversation({ runtime: opts.runtime, agent: opts.agent });
+        process.stdout.write(opts.style.muted("conversation cleared") + "\n");
+      } catch (error) {
+        process.stderr.write(formatError(errorMessage(error), errorStyle) + "\n");
       }
-      process.stdout.write(opts.style.muted("conversation cleared") + "\n");
       prompt();
       continue;
     }

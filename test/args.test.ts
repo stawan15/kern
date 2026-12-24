@@ -21,6 +21,26 @@ test("parseArgs defaults and flags", () => {
   expect(() => parseArgs(["--mode", "fast"])).toThrow(ArgsError);
   expect(() => parseArgs(["--continue", "--session", "x"])).toThrow(ArgsError);
   expect(() => parseArgs(["-p"])).toThrow(ArgsError);
+  expect(parseArgs(["--allow-sensitive"]).allowSensitive).toBe(true);
+  expect(parseArgs(["--bash-sandbox"]).bashSandbox).toBe(true);
+  expect(parseArgs(["--no-bash-sandbox"]).bashSandbox).toBe(false);
+  expect(() => parseArgs(["--bash-sandbox=1"])).toThrow(ArgsError);
+  expect(() => parseArgs(["--allow-sensitive=1"])).toThrow(ArgsError);
+});
+
+test("buildRuntimeConfig honors sensitive and bash sandbox env overrides", () => {
+  const base = { OPENAI_API_KEY: "k" };
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_ALLOW_SENSITIVE: "true" }, "/tmp")).toMatchObject({
+    allowSensitive: true,
+    bashSandbox: false,
+  });
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_BASH_SANDBOX: "1" }, "/tmp").bashSandbox).toBe(true);
+  expect(
+    buildRuntimeConfig(parseArgs(["--no-bash-sandbox"]), { ...base, KERN_BASH_SANDBOX: "1" }, "/tmp").bashSandbox,
+  ).toBe(false);
+  expect(
+    buildRuntimeConfig(parseArgs(["--bash-sandbox"]), { ...base, KERN_BASH_SANDBOX: "0" }, "/tmp").bashSandbox,
+  ).toBe(true);
 });
 
 test("buildRuntimeConfig resolves provider, cwd and env", () => {

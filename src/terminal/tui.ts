@@ -1,7 +1,8 @@
 import { StringDecoder } from "node:string_decoder";
-import type { Agent } from "../agent/loop.ts";
+import type { Agent, AgentChange, AgentEvent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionWriter } from "../session.ts";
-import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
+import { errorMessage, formatDuration, formatRetryNotice, formatTokens, plural, sanitizeTerminalText } from "../util/format.ts";
+import type { Message, Mode, RetryInfo, Usage } from "../types.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
@@ -39,10 +40,89 @@ export interface TuiKey {
   text?: string;
 }
 
-export type TuiAction = { action: "submit"; text: string } | { action: "interrupt" } | { action: "exit" } | null;
+export type TuiAction =
+  | { action: "submit"; text: string }
+  | { action: "interrupt" }
+  | { action: "exit" }
+  | { action: "toggle-mode" }
+  | { action: "complete" }
+  | null;
+
+export interface TuiCommand {
+  name: string;
+  description: string;
+}
+
+export const TUI_COMMANDS: readonly TuiCommand[] = [
+  { name: "/help", description: "show commands" },
+  { name: "/clear", description: "clear conversation and start a new session" },
+  { name: "/model", description: "show or set the model id for this run" },
+  { name: "/status", description: "show mode, session and usage summary" },
+  { name: "/diff", description: "show files changed in this session" },
+  { name: "/sessions", description: "list recent saved sessions" },
+  { name: "/copy", description: "copy the last answer (OSC 52)" },
+  { name: "/allow-sensitive", description: "allow credential-like paths this session" },
+  { name: "/sandbox", description: "toggle bash filesystem sandbox" },
+  { name: "/exit", description: "quit (also /quit)" },
+];
+
+export function commandCompletions(input: string): string[] {
+  if (!input.startsWith("/")) return [];
+  if (/\s/.test(input)) return [];
+  const prefix = input.trim();
+  if (!prefix) return [];
+  return TUI_COMMANDS.map((command) => command.name).filter((name) => name.startsWith(prefix));
+}
+
+/** Completes a slash command on Tab; returns null when nothing changes. */
+export function completeCommand(input: string): string | null {
+  const matches = commandCompletions(input);
+  if (matches.length === 0) return null;
+  if (matches.length === 1) return `${matches[0]} `;
+  let prefix = matches[0] ?? "";
+  for (const match of matches.slice(1)) {
+    while (prefix.length > 0 && !match.startsWith(prefix)) prefix = prefix.slice(0, -1);
+  }
+  const trimmed = input.trim();
+  if (prefix.length > trimmed.length) return prefix;
+  return `${matches[0]} `;
+}
+
+export function osc52Copy(text: string): string {
+  return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
+}
+
+export interface TuiStats {
+  turns: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  startedAt: number;
+}
+
+export function formatUsageSummary(stats: TuiStats, now = Date.now()): string {
+  const parts = [
+    plural(stats.turns, "turn"),
+    `${formatTokens(stats.inputTokens)} in / ${formatTokens(stats.outputTokens)} out`,
+  ];
+  if (stats.cacheReadTokens > 0) parts.push(`${formatTokens(stats.cacheReadTokens)} cached`);
+  parts.push(`${formatDuration(Math.max(0, now - stats.startedAt))} elapsed`);
+  return parts.join(" · ");
+}
+
+function formatSessionStamp(ms: number): string {
+  if (!Number.isFinite(ms) || ms <= 0) return "";
+  const date = new Date(ms);
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
+}
 
 const KEY_SEQUENCES: ReadonlyArray<readonly [string, string]> = [
   ["\x1b[200~", "paste-start"],
+  ["\x1b[Z", "shift-tab"],
+  ["\x1b\r", "newline"],
+  ["\x1b[13;2u", "newline"],
+  ["\x1b[27;2;13~", "newline"],
   ["\x1b[A", "up"],
   ["\x1b[B", "down"],
   ["\x1b[C", "right"],
@@ -64,7 +144,8 @@ const KEY_SEQUENCES: ReadonlyArray<readonly [string, string]> = [
 
 const CONTROL_KEYS: Record<string, string> = {
   "\r": "enter",
-  "\n": "enter",
+  "\n": "newline",
+  "\t": "tab",
   "\x7f": "backspace",
   "\b": "backspace",
   "\x03": "ctrl-c",
@@ -223,40 +304,59 @@ export class TuiModel {
   busy = false;
   spinner = 0;
   hintArmed = false;
+  activeTool?: { name: string; target: string };
+  retryInfo?: RetryInfo;
+  stats: TuiStats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
 
   inputText(): string {
     return this.inputChars.join("");
   }
 
+  private normalizeInput(text: string): string {
+    return sanitizeTerminalText(text.replace(/\r\n?/g, "\n")).replace(/\t/g, "    ");
+  }
+
+  private applyFullText(text: string, cursorOffset: number): void {
+    const all = graphemes(text);
+    const nextChars = all.slice(0, MAX_INPUT_GRAPHEMES);
+    let cursor = 0;
+    let consumed = 0;
+    for (const part of nextChars) {
+      if (consumed + part.length > cursorOffset) break;
+      consumed += part.length;
+      cursor++;
+    }
+    this.inputChars = nextChars;
+    this.cursor = cursor;
+  }
+
   setInput(text: string): void {
-    const clean = sanitizeTerminalText(text).replace(/[\r\n\t]+/g, " ");
-    this.inputChars = graphemes(clean).slice(0, MAX_INPUT_GRAPHEMES);
-    this.cursor = this.inputChars.length;
+    const clean = this.normalizeInput(text);
+    this.applyFullText(clean, clean.length);
   }
 
   insert(text: string): void {
-    const clean = sanitizeTerminalText(text).replace(/[\r\n\t]+/g, " ");
+    const clean = this.normalizeInput(text);
     if (!clean) return;
-    const room = MAX_INPUT_GRAPHEMES - this.inputChars.length;
-    if (room <= 0) return;
-    const chars = graphemes(clean).slice(0, room);
-    this.inputChars = this.inputChars
-      .slice(0, this.cursor)
-      .concat(chars, this.inputChars.slice(this.cursor));
-    this.cursor += chars.length;
+    const before = this.inputChars.slice(0, this.cursor).join("");
+    const after = this.inputChars.slice(this.cursor).join("");
+    this.applyFullText(before + clean + after, before.length + clean.length);
     this.historyIndex = -1;
     this.historyDraft = "";
   }
 
   backspace(): void {
     if (this.cursor <= 0) return;
-    this.inputChars.splice(this.cursor - 1, 1);
-    this.cursor--;
+    const before = this.inputChars.slice(0, this.cursor - 1).join("");
+    const after = this.inputChars.slice(this.cursor).join("");
+    this.applyFullText(before + after, before.length);
   }
 
   deleteForward(): void {
     if (this.cursor >= this.inputChars.length) return;
-    this.inputChars.splice(this.cursor, 1);
+    const before = this.inputChars.slice(0, this.cursor).join("");
+    const after = this.inputChars.slice(this.cursor + 1).join("");
+    this.applyFullText(before + after, before.length);
   }
 
   moveLeft(): void {
@@ -268,20 +368,22 @@ export class TuiModel {
   }
 
   clearBeforeCursor(): void {
-    this.inputChars.splice(0, this.cursor);
-    this.cursor = 0;
+    const after = this.inputChars.slice(this.cursor).join("");
+    this.applyFullText(after, 0);
   }
 
   clearAfterCursor(): void {
-    this.inputChars.splice(this.cursor);
+    const before = this.inputChars.slice(0, this.cursor).join("");
+    this.applyFullText(before, before.length);
   }
 
   deleteWord(): void {
     let start = this.cursor;
     while (start > 0 && this.inputChars[start - 1] === " ") start--;
     while (start > 0 && this.inputChars[start - 1] !== " ") start--;
-    this.inputChars.splice(start, this.cursor - start);
-    this.cursor = start;
+    const before = this.inputChars.slice(0, start).join("");
+    const after = this.inputChars.slice(this.cursor).join("");
+    this.applyFullText(before + after, before.length);
   }
 
   historyPrev(): void {
@@ -358,11 +460,41 @@ export class TuiModel {
     return false;
   }
 
+  home(): void {
+    let index = this.cursor;
+    while (index > 0 && this.inputChars[index - 1] !== "\n") index--;
+    this.cursor = index;
+  }
+
+  end(): void {
+    let index = this.cursor;
+    while (index < this.inputChars.length && this.inputChars[index] !== "\n") index++;
+    this.cursor = index;
+  }
+
+  lastAssistantText(): string {
+    for (let i = this.items.length - 1; i >= 0; i--) {
+      const item = this.items[i];
+      if (item?.kind === "assistant" && item.text.trim()) return item.text;
+    }
+    return "";
+  }
+
+  recordTurn(usage: Usage): void {
+    this.stats.turns++;
+    this.stats.inputTokens += usage.inputTokens ?? 0;
+    this.stats.outputTokens += usage.outputTokens ?? 0;
+    this.stats.cacheReadTokens += usage.cacheReadTokens ?? 0;
+  }
+
   clearConversation(): void {
     this.items = [];
     this.welcome = true;
     this.scrollOffset = 0;
     this.hintArmed = false;
+    this.activeTool = undefined;
+    this.retryInfo = undefined;
+    this.stats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
   }
 
   handleKey(key: TuiKey, pageSize = 10): TuiAction {
@@ -411,7 +543,20 @@ export class TuiModel {
     this.hintArmed = false;
     if (this.busy) return null;
 
+    if (key.name === "shift-tab") return { action: "toggle-mode" };
+    if (key.name === "tab") return { action: "complete" };
+    if (key.name === "newline") {
+      this.insert("\n");
+      return null;
+    }
     if (key.name === "enter") {
+      const current = this.inputText();
+      const trailingBackslashes = current.match(/\\+$/)?.[0].length ?? 0;
+      if (trailingBackslashes % 2 === 1) {
+        const before = this.inputChars.slice(0, -1).join("");
+        this.applyFullText(`${before}\n`, before.length + 1);
+        return null;
+      }
       const text = this.submit();
       return text ? { action: "submit", text } : null;
     }
@@ -438,10 +583,10 @@ export class TuiModel {
         this.moveRight();
         break;
       case "home":
-        this.cursor = 0;
+        this.home();
         break;
       case "end":
-        this.cursor = this.inputChars.length;
+        this.end();
         break;
       case "up":
         this.historyPrev();
@@ -465,6 +610,68 @@ export class TuiModel {
   }
 }
 
+export function toggleTuiMode(ctx: {
+  agent: Pick<Agent, "getMode" | "setMode">;
+  info: TuiHeaderInfo;
+  model: TuiModel;
+}): Mode {
+  const next: Mode = ctx.agent.getMode() === "plan" ? "auto" : "plan";
+  ctx.agent.setMode(next);
+  ctx.info.mode = next;
+  ctx.model.addNotice({
+    title: `Mode: ${next}`,
+    lines: [
+      next === "plan"
+        ? "plan is read-only: read, grep and glob are available"
+        : "auto mode: read, write, edit, bash, grep and glob are available",
+      "shift+tab toggles auto/plan",
+    ],
+    footer: "esc to dismiss",
+    tone: next === "plan" ? "warn" : "brand",
+  });
+  return next;
+}
+
+export function applyTurnEvent(
+  model: TuiModel,
+  event: AgentEvent,
+  state: { assistant?: Extract<TuiItem, { kind: "assistant" }> },
+): "immediate" | "render" {
+  model.retryInfo = undefined;
+  switch (event.type) {
+    case "text": {
+      if (!state.assistant) {
+        state.assistant = model.pushItem({ kind: "assistant", text: "" }) as Extract<TuiItem, { kind: "assistant" }>;
+      }
+      state.assistant.text += event.text;
+      return "render";
+    }
+    case "tool_start":
+      state.assistant = undefined;
+      model.activeTool = { name: event.name, target: event.target };
+      return "immediate";
+    case "tool":
+      state.assistant = undefined;
+      model.activeTool = undefined;
+      model.pushItem({ kind: "tool", display: event.display });
+      return "render";
+    case "turn_end":
+      state.assistant = undefined;
+      model.activeTool = undefined;
+      model.recordTurn(event.usage);
+      model.pushItem({
+        kind: "receipt",
+        receipt: { durationMs: event.durationMs, tools: event.tools, usage: event.usage },
+      });
+      return "render";
+    case "error":
+      state.assistant = undefined;
+      model.activeTool = undefined;
+      model.pushItem({ kind: "error", message: event.message });
+      return "render";
+  }
+}
+
 export interface TuiFrameOptions {
   width: number;
   height: number;
@@ -478,6 +685,8 @@ export interface TuiFrameOptions {
   spinner: number;
   scrollOffset: number;
   hintArmed: boolean;
+  activeTool?: { name: string; target: string };
+  retryInfo?: RetryInfo;
 }
 
 export interface TuiFrame {
@@ -672,6 +881,17 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
   return lines;
 }
 
+const MAX_INPUT_ROWS = 4;
+
+function splitInputLines(chars: string[]): string[][] {
+  const lines: string[][] = [[]];
+  for (const char of chars) {
+    if (char === "\n") lines.push([]);
+    else lines[lines.length - 1]?.push(char);
+  }
+  return lines;
+}
+
 function fitInputWindow(
   chars: string[],
   cursor: number,
@@ -708,7 +928,13 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const margin = " ".repeat(MARGIN);
   const lines = new Array<string>(rows).fill("");
 
-  const bottomRows = 4;
+  // Input box grows up to four rows when the draft contains newlines.
+  const inputChars = opts.busy || !opts.inputText ? [] : graphemes(opts.inputText);
+  const inputLines = splitInputLines(inputChars);
+  const desiredInputRows = opts.busy || !opts.inputText ? 1 : inputLines.length;
+  const maxInputRows = Math.max(1, Math.min(MAX_INPUT_ROWS, rows - 4));
+  const inputRows = Math.max(1, Math.min(desiredInputRows, maxInputRows));
+  const bottomRows = inputRows + 3;
   const ruleTopRow = rows - bottomRows;
   const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
   const transcriptHeight = Math.max(0, ruleTopRow - headerRows);
@@ -766,49 +992,101 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   // Bottom input box and footer.
   const rule = style.border("─".repeat(cols));
   lines[ruleTopRow] = rule;
-  lines[ruleTopRow + 2] = rule;
+  lines[ruleTopRow + inputRows + 1] = rule;
 
-  let inputLine: string;
   let cursorRow = ruleTopRow + 1;
   let cursorCol = MARGIN + 2;
   let cursorVisible = false;
   const avail = Math.max(1, cols - MARGIN * 2 - 2);
+  const promptStyled = style.bold(style.accent(">"));
   if (opts.busy) {
-    inputLine = `${margin}${style.bold(style.accent(">"))} ${style.muted(truncateToWidth("working...", avail))}`;
+    let workingStyled = style.muted(truncateToWidth("working...", avail));
+    if (opts.activeTool) {
+      const rawName = sanitizeTerminalText(opts.activeTool.name).replace(/\s+/g, " ").trim();
+      const rawTarget = sanitizeTerminalText(opts.activeTool.target).replace(/\s+/g, " ").trim();
+      const nameText = truncateToWidth(rawName || "tool", avail);
+      const remaining = Math.max(0, avail - displayWidth(nameText) - 1);
+      const targetText = remaining > 0 ? truncateToWidth(rawTarget, remaining) : "";
+      workingStyled = targetText
+        ? `${style.bold(nameText)} ${style.muted(targetText)}`
+        : style.bold(nameText);
+    }
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${workingStyled}`;
   } else if (opts.inputText.length === 0) {
-    inputLine = `${margin}${style.bold(style.accent(">"))} ${style.muted(truncateToWidth(INPUT_PLACEHOLDER, avail))}`;
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(INPUT_PLACEHOLDER, avail))}`;
     cursorRow = ruleTopRow + 1;
     cursorCol = MARGIN + 2;
     cursorVisible = true;
   } else {
-    const chars = graphemes(opts.inputText);
+    const chars = inputChars;
     const cursor = Math.min(Math.max(0, opts.inputCursor), chars.length);
-    const window = fitInputWindow(chars, cursor, avail);
-    inputLine = `${margin}${style.bold(style.accent(">"))} ${window.text}`;
-    cursorRow = ruleTopRow + 1;
-    cursorCol = MARGIN + 2 + window.cursorWidth;
-    cursorVisible = true;
+    let cursorLine = 0;
+    let cursorOffset = 0;
+    for (let index = 0; index < cursor; index++) {
+      if (chars[index] === "\n") {
+        cursorLine++;
+        cursorOffset = 0;
+      } else {
+        cursorOffset++;
+      }
+    }
+    let startLine = Math.max(0, cursorLine - inputRows + 1);
+    if (startLine + inputRows > inputLines.length) {
+      startLine = Math.max(0, inputLines.length - inputRows);
+    }
+    for (let rowIndex = 0; rowIndex < inputRows; rowIndex++) {
+      const logical = startLine + rowIndex;
+      const lineChars = inputLines[logical] ?? [];
+      let display: string;
+      if (logical === cursorLine) {
+        const window = fitInputWindow(lineChars, Math.min(cursorOffset, lineChars.length), avail);
+        display = window.text;
+        cursorRow = ruleTopRow + 1 + rowIndex;
+        cursorCol = MARGIN + 2 + window.cursorWidth;
+        cursorVisible = true;
+      } else {
+        display = fitInputWindow(lineChars, 0, avail).text;
+      }
+      const glyph = logical === 0 ? promptStyled : " ";
+      lines[ruleTopRow + 1 + rowIndex] = `${margin}${glyph} ${display}`;
+    }
   }
-  lines[ruleTopRow + 1] = inputLine;
 
-  // Footer left/right.
-  const rightAllowed = Math.max(0, cols - MARGIN * 2);
+  // Footer left/right. Busy tool/retry status takes the full footer width so
+  // wait notices stay readable even in an 80-column terminal.
+  const showRight = !(opts.busy && (opts.retryInfo || opts.activeTool));
+  const rightAllowed = showRight ? Math.max(0, cols - MARGIN * 2) : 0;
   const modeText = cleaner(opts.info.mode);
-  const modeFit = truncateToWidth(modeText, rightAllowed);
+  const modeFit = showRight ? truncateToWidth(modeText, rightAllowed) : "";
   const sep = " · ";
   const modelAllowed = rightAllowed - displayWidth(modeFit) - displayWidth(sep);
-  const modelFit = modelAllowed > 0 ? truncateToWidth(cleaner(opts.info.model), modelAllowed) : "";
+  const modelFit =
+    showRight && modelAllowed > 0 ? truncateToWidth(cleaner(opts.info.model), modelAllowed) : "";
   const rightStyled = modelFit
     ? `${style.warn(modeFit)}${style.muted(sep)}${style.muted(modelFit)}`
-    : style.warn(modeFit);
+    : showRight
+      ? style.warn(modeFit)
+      : "";
   const rightWidth = displayWidth(modeFit) + (modelFit ? displayWidth(sep) + displayWidth(modelFit) : 0);
 
   let leftPlain: string;
   let leftStyled: string;
   if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
-    leftPlain = `${frame} working... · ctrl+c interrupt`;
-    leftStyled = `${style.accent(frame)} ${style.muted("working... · ctrl+c interrupt")}`;
+    if (opts.retryInfo) {
+      const notice = formatRetryNotice(opts.retryInfo);
+      const tail = " · ctrl+c interrupt";
+      leftPlain = `${frame} ${notice}${tail}`;
+      leftStyled = `${style.accent(frame)} ${style.warn(notice)}${style.muted(tail)}`;
+    } else if (opts.activeTool) {
+      const name = sanitizeTerminalText(opts.activeTool.name).replace(/\s+/g, " ").trim() || "tool";
+      const label = `${name} running... · ctrl+c interrupt`;
+      leftPlain = `${frame} ${label}`;
+      leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
+    } else {
+      leftPlain = `${frame} working... · ctrl+c interrupt`;
+      leftStyled = `${style.accent(frame)} ${style.muted("working... · ctrl+c interrupt")}`;
+    }
   } else if (opts.hintArmed) {
     leftPlain = "Press Ctrl-C again to exit";
     leftStyled = style.warn(leftPlain);
@@ -817,8 +1095,24 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     leftPlain = `^ ${label}`;
     leftStyled = `${style.accent("^")} ${style.muted(label)}`;
   } else {
-    leftPlain = "? /help for commands";
-    leftStyled = `${style.bold(style.accent("?"))} ${style.muted("/help for commands")}`;
+    const trimmedInput = opts.inputText.trim();
+    const slashMatches =
+      trimmedInput.startsWith("/") && !/\s/.test(trimmedInput)
+        ? TUI_COMMANDS.filter((command) => command.name.startsWith(trimmedInput))
+        : [];
+    if (slashMatches.length === 1) {
+      const match = slashMatches[0]!;
+      const label = `${match.name} - ${match.description}`;
+      leftPlain = `tab ${label}`;
+      leftStyled = `${style.accent("tab")} ${style.muted(label)}`;
+    } else if (slashMatches.length > 1) {
+      const label = `tab complete · ${slashMatches.map((command) => command.name).join(" ")}`;
+      leftPlain = label;
+      leftStyled = `${style.accent("tab complete")}${style.muted(` · ${slashMatches.map((command) => command.name).join(" ")}`)}`;
+    } else {
+      leftPlain = "? /help for commands";
+      leftStyled = `${style.bold(style.accent("?"))} ${style.muted("/help for commands")}`;
+    }
   }
   let leftWidth = displayWidth(leftPlain);
   if (leftWidth + rightWidth + 1 > cols - MARGIN * 2) {
@@ -834,7 +1128,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     }
   }
   const gap = Math.max(0, cols - MARGIN * 2 - leftWidth - rightWidth);
-  lines[ruleTopRow + 3] = `${margin}${leftStyled}${" ".repeat(gap)}${rightStyled}`;
+  lines[ruleTopRow + inputRows + 2] = `${margin}${leftStyled}${" ".repeat(gap)}${rightStyled}`;
 
   return {
     lines,
@@ -858,16 +1152,215 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
   return {
     title: "Commands",
     lines: [
-      "/help    show this panel",
-      "/clear   clear the conversation and start a new session",
-      "/exit    quit (also /quit)",
-      "enter    send prompt · up/down history",
-      "pgup/pgdn or mouse wheel scroll transcript",
-      "ctrl+c   interrupt a turn; press twice on an empty prompt to quit",
+      "/help             show this panel",
+      "/model [id]       show or set model id for this run",
+      "/status           mode, session and usage summary",
+      "/diff             files changed by write/edit this session",
+      "/sessions         list recent saved sessions",
+      "/copy             copy the last answer (OSC 52)",
+      "/clear            clear conversation and start a new session",
+      "/allow-sensitive  allow credential-like paths",
+      "/sandbox [on|off] toggle bash filesystem sandbox",
+      "/exit             quit (also /quit)",
+      "",
+      "shift+tab  toggle auto/plan modes",
+      "tab        complete slash commands",
+      "enter      send · \\ enter or ctrl+j newline",
+      "pgup/pgdn  or mouse wheel scroll transcript",
+      "ctrl+c     interrupt a turn; twice on empty prompt quits",
     ],
     footer: "esc to dismiss",
     tone: "brand",
   };
+}
+
+export interface TuiCommandAgent {
+  readonly messages: readonly Message[];
+  getMode(): Mode;
+  setModel(model: string): void;
+  getChanges(): AgentChange[];
+  setAllowSensitive(allow: boolean): void;
+  setBashSandbox(enabled: boolean): void;
+}
+
+export interface TuiCommandContext {
+  agent: TuiCommandAgent;
+  info: TuiHeaderInfo;
+  runtime: ReplRuntime;
+  model: TuiModel;
+  write: (data: string) => void;
+  finish: (code: number) => void;
+  clearConversation: () => Promise<void> | void;
+  now?: () => number;
+}
+
+function parseOnOff(arg: string): boolean | null {
+  const lower = arg.toLowerCase();
+  if (["on", "true", "1", "yes"].includes(lower)) return true;
+  if (["off", "false", "0", "no"].includes(lower)) return false;
+  return null;
+}
+
+export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promise<void> {
+  const trimmed = text.trim();
+  const space = trimmed.search(/\s/);
+  const command = space < 0 ? trimmed : trimmed.slice(0, space);
+  const arg = space < 0 ? "" : trimmed.slice(space + 1).trim();
+  const { model, runtime, agent, info } = ctx;
+
+  switch (command) {
+    case "/exit":
+    case "/quit":
+      ctx.finish(0);
+      return;
+    case "/help":
+      model.addNotice(helpNotice());
+      return;
+    case "/clear":
+      await ctx.clearConversation();
+      return;
+    case "/model": {
+      if (!arg) {
+        model.addNotice({
+          title: "Model",
+          lines: [
+            `current: ${info.model}`,
+            `provider: ${runtime.provider}`,
+            "use /model <id> to switch for this run",
+          ],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      if (/\s/.test(arg)) {
+        model.addError("usage: /model [model id]");
+        return;
+      }
+      const prefix = `${runtime.provider}/`;
+      const nextModel = arg.startsWith(prefix) ? arg.slice(prefix.length) : arg;
+      if (!nextModel) {
+        model.addError("usage: /model [model id]");
+        return;
+      }
+      agent.setModel(nextModel);
+      runtime.model = nextModel;
+      info.model = `${runtime.provider}/${nextModel}`;
+      model.addNotice({
+        title: "Model",
+        lines: [`model set to ${info.model} for this run`],
+        footer: "saved session metadata keeps its original model",
+        tone: "brand",
+      });
+      return;
+    }
+    case "/status": {
+      const mode = agent.getMode();
+      const session = runtime.noSession ? "disabled (--no-session)" : (runtime.session?.id ?? "none");
+      const lines = [
+        `mode: ${mode} (shift+tab toggles auto/plan)`,
+        `model: ${info.model}`,
+        `cwd: ${runtime.cwd}`,
+        `session: ${session}`,
+        `messages: ${agent.messages.length}`,
+        `usage: ${formatUsageSummary(model.stats, ctx.now?.() ?? Date.now())}`,
+        `sensitive paths: ${runtime.allowSensitive ? "allowed" : "blocked (use /allow-sensitive)"}`,
+        `bash sandbox: ${runtime.bashSandbox ? "on" : "off (use /sandbox on)"}`,
+      ];
+      if (model.retryInfo) lines.push(`retry: ${formatRetryNotice(model.retryInfo)}`);
+      if (model.activeTool) lines.push(`running: ${model.activeTool.name} ${model.activeTool.target}`.trim());
+      model.addNotice({ title: "Status", lines, footer: "esc to dismiss", tone: "brand" });
+      return;
+    }
+    case "/diff": {
+      const changes = agent.getChanges();
+      model.addNotice({
+        title: "Changed files",
+        lines:
+          changes.length > 0
+            ? changes.map((change) => `${change.path}  +${change.added} -${change.removed}`)
+            : ["No files changed in this session yet."],
+        footer: changes.length > 0 ? "tracked write/edit tools this session" : "edit/write tools will be listed here",
+        tone: "brand",
+      });
+      return;
+    }
+    case "/sessions": {
+      const sessions = await runtime.store.list(10);
+      const currentId = runtime.session?.id;
+      model.addNotice({
+        title: "Sessions",
+        lines:
+          sessions.length > 0
+            ? sessions.map((session) => {
+                const marker = session.id === currentId ? "*" : " ";
+                const stamp = formatSessionStamp(session.updated);
+                return `${marker} ${session.id}  ${session.provider}/${session.model}  ${plural(session.messages, "msg")}${stamp ? `  ${stamp}` : ""}`;
+              })
+            : ["No saved sessions yet."],
+        footer: sessions.length > 0 ? "resume with: kern --session <id>" : `sessions dir: ${runtime.store.dir}`,
+        tone: "brand",
+      });
+      return;
+    }
+    case "/copy": {
+      const last = model.lastAssistantText();
+      if (!last) {
+        model.addError("no assistant answer to copy yet");
+        return;
+      }
+      ctx.write(osc52Copy(last));
+      model.addNotice({
+        title: "Clipboard",
+        lines: [`copied last answer (${last.length} chars) via OSC 52`],
+        footer: "some terminals require enabling OSC 52 clipboard access",
+        tone: "brand",
+      });
+      return;
+    }
+    case "/allow-sensitive": {
+      const allow = arg === "" ? true : parseOnOff(arg);
+      if (allow === null) {
+        model.addError("usage: /allow-sensitive [on|off]");
+        return;
+      }
+      runtime.allowSensitive = allow;
+      agent.setAllowSensitive(allow);
+      model.addNotice({
+        title: "Sensitive paths",
+        lines: [
+          allow
+            ? "credential-like paths are now allowed for this session"
+            : "credential-like paths are blocked again for this session",
+        ],
+        footer: "esc to dismiss",
+        tone: allow ? "warn" : "brand",
+      });
+      return;
+    }
+    case "/sandbox": {
+      const enabled = arg === "" ? !runtime.bashSandbox : parseOnOff(arg);
+      if (enabled === null) {
+        model.addError("usage: /sandbox [on|off]");
+        return;
+      }
+      runtime.bashSandbox = enabled;
+      agent.setBashSandbox(enabled);
+      model.addNotice({
+        title: "Bash sandbox",
+        lines: [
+          enabled
+            ? "bash writes are restricted to the workspace and temp dirs"
+            : "bash runs unsandboxed for this session",
+        ],
+        footer: enabled ? "disable with /sandbox off" : "enable with /sandbox on",
+        tone: enabled ? "brand" : "warn",
+      });
+      return;
+    }
+    default:
+      model.addError(`unknown command: ${sanitizeTerminalText(command)} (try /help)`);
+  }
 }
 
 export interface TuiTerminalInput {
@@ -916,6 +1409,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let spinnerTimer: ReturnType<typeof setInterval> | undefined;
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let lastFrame: TuiFrame | undefined;
   let finished = false;
   let restored = false;
@@ -925,6 +1419,31 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   const exitPromise = new Promise<number>((resolve) => {
     resolveExit = resolve;
   });
+
+  opts.info.mode = opts.agent.getMode();
+
+  function clearRetry(): void {
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    model.retryInfo = undefined;
+  }
+
+  function showRetry(info: RetryInfo): void {
+    if (finished) return;
+    model.retryInfo = info;
+    if (retryTimer) clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (finished) return;
+      if (model.retryInfo === info) {
+        model.retryInfo = undefined;
+        safeRender();
+      }
+    }, Math.max(0, info.delayMs) + 25);
+    scheduleRender();
+  }
 
   function writeRestore(): void {
     if (restored) return;
@@ -952,6 +1471,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         spinner: model.spinner,
         scrollOffset: model.scrollOffset,
         hintArmed: model.hintArmed,
+        activeTool: model.activeTool,
+        retryInfo: model.retryInfo,
       },
       renderCache,
     );
@@ -1009,6 +1530,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(renderTimer);
       renderTimer = undefined;
     }
+    if (retryTimer) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
     stdin.off("data", onData);
     stdin.off("end", onEnd);
     stdout.off("resize", onResize);
@@ -1047,6 +1572,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   async function clearConversation(): Promise<void> {
     if (clearing || model.busy) return;
+    clearRetry();
+    model.activeTool = undefined;
     clearing = true;
     model.busy = true;
     safeRender();
@@ -1083,40 +1610,25 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.busy = true;
     model.spinner = 0;
     model.scrollOffset = 0;
+    model.activeTool = undefined;
+    clearRetry();
     controller = new AbortController();
     startSpinner();
     safeRender();
 
-    let assistant: Extract<TuiItem, { kind: "assistant" }> | undefined;
+    const turnState: { assistant?: Extract<TuiItem, { kind: "assistant" }> } = {};
     try {
       for await (const event of opts.agent.run(text, controller.signal)) {
         if (finished) break;
-        if (event.type === "text") {
-          if (!assistant) {
-            assistant = model.pushItem({ kind: "assistant", text: "" }) as Extract<TuiItem, { kind: "assistant" }>;
-          }
-          assistant.text += event.text;
-          scheduleRender();
-        } else if (event.type === "tool") {
-          assistant = undefined;
-          model.pushItem({ kind: "tool", display: event.display });
-          scheduleRender();
-        } else if (event.type === "turn_end") {
-          assistant = undefined;
-          model.pushItem({
-            kind: "receipt",
-            receipt: { durationMs: event.durationMs, tools: event.tools, usage: event.usage },
-          });
-          scheduleRender();
-        } else if (event.type === "error") {
-          assistant = undefined;
-          model.pushItem({ kind: "error", message: event.message });
-          scheduleRender();
-        }
+        clearRetry();
+        if (applyTurnEvent(model, event, turnState) === "immediate") safeRender();
+        else scheduleRender();
       }
     } catch (error) {
       if (!finished) model.pushItem({ kind: "error", message: errorMessage(error) });
     } finally {
+      model.activeTool = undefined;
+      clearRetry();
       model.busy = false;
       controller = undefined;
       stopSpinner();
@@ -1124,23 +1636,30 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }
   }
 
+  function commandContext(): TuiCommandContext {
+    return {
+      agent: opts.agent,
+      info: opts.info,
+      runtime: opts.runtime,
+      model,
+      write: (data: string) => stdout.write(data),
+      finish: (code: number) => finish(code),
+      clearConversation,
+      now: () => Date.now(),
+    };
+  }
+
   function submit(text: string): void {
-    if (text === "/exit" || text === "/quit") {
-      finish(0);
-      return;
-    }
-    if (text === "/help") {
-      model.addNotice(helpNotice());
-      safeRender();
-      return;
-    }
-    if (text === "/clear") {
-      void clearConversation();
-      return;
-    }
     if (text.startsWith("/")) {
-      model.addError(`unknown command: ${text.split(/\s/)[0] ?? text} (try /help)`);
-      safeRender();
+      void runTuiCommand(text, commandContext())
+        .then(() => {
+          safeRender();
+        })
+        .catch((error: unknown) => {
+          if (finished) return;
+          model.addError(errorMessage(error));
+          safeRender();
+        });
       return;
     }
     void runTurn(text).catch((error: unknown) => {
@@ -1168,6 +1687,17 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         } catch {
           // ignore abort errors
         }
+        safeRender();
+        continue;
+      }
+      if (action?.action === "toggle-mode") {
+        toggleTuiMode({ agent: opts.agent, info: opts.info, model });
+        safeRender();
+        continue;
+      }
+      if (action?.action === "complete") {
+        const completed = completeCommand(model.inputText());
+        if (completed !== null && completed !== model.inputText()) model.setInput(completed);
         safeRender();
         continue;
       }
@@ -1233,6 +1763,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   try {
+    opts.agent.setOnRetry(showRetry);
     process.on("exit", writeRestore);
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);

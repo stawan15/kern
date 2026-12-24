@@ -1,5 +1,6 @@
 import fs from "node:fs/promises";
 import { resolveWorkspacePath } from "../util/paths.ts";
+import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
 import { requireString, type Tool, type ToolResult } from "./types.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -29,6 +30,7 @@ export const editTool: Tool = {
     if (oldString === "") throw new Error("old_string must not be empty");
 
     const full = await resolveWorkspacePath(ctx.cwd, input);
+    await assertWorkspaceFileAllowed(ctx.cwd, full, ctx, "edit");
     const stat = await fs.stat(full);
     if (!stat.isFile()) throw new Error(`not a file: ${input}`);
     if (stat.size > MAX_BYTES) throw new Error(`file is too large (${stat.size} bytes): ${input}`);

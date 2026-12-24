@@ -78,6 +78,8 @@ export async function main(argv: string[]): Promise<number> {
       projectInstructions,
       sessionId: session ? providerSessionId(session.id) : ephemeralProviderSessionId(),
       secrets,
+      allowSensitive: cfg.allowSensitive,
+      bashSandbox: cfg.bashSandbox,
       ...(messages ? { messages } : {}),
       ...(session ? { session } : {}),
     });
@@ -103,6 +105,8 @@ export async function main(argv: string[]): Promise<number> {
       store,
       secrets,
       noSession: cfg.noSession,
+      allowSensitive: cfg.allowSensitive,
+      bashSandbox: cfg.bashSandbox,
       ...(session ? { session } : {}),
     };
 

@@ -1,3 +1,5 @@
+import type { RetryInfo } from "../types.ts";
+
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   const seconds = ms / 1000;
@@ -25,6 +27,18 @@ const graphemeSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme
 
 function graphemes(text: string): string[] {
   return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
+}
+
+/** Keeps complete grapheme clusters within a UTF-16 code-unit budget. */
+export function clipTextLength(text: string, maxLength: number): string {
+  if (maxLength <= 0) return "";
+  if (text.length <= maxLength) return text;
+  let out = "";
+  for (const part of graphemeSegmenter.segment(text)) {
+    if (out.length + part.segment.length > maxLength) break;
+    out += part.segment;
+  }
+  return out;
 }
 
 export function truncate(s: string, max: number): string {
@@ -72,6 +86,13 @@ export function sanitizeTerminalText(text: string): string {
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b[ -/]*[0-~]/g, "")
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
+export function formatRetryNotice(info: RetryInfo): string {
+  const delay = info.delayMs >= 1000 ? `${(info.delayMs / 1000).toFixed(1)}s` : `${info.delayMs}ms`;
+  const reason = sanitizeTerminalText(info.reason).replace(/\s+/g, " ").trim() || "request failed";
+  const label = info.status === 429 && !/rate limit/i.test(reason) ? `${reason} rate limited` : reason;
+  return `retry ${info.attempt}/${info.maxRetries} in ${delay} (${label})`;
 }
 
 export function errorMessage(error: unknown): string {

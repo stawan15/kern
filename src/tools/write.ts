@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { resolveWorkspacePath } from "../util/paths.ts";
+import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
 import { requireString, type Tool, type ToolResult } from "./types.ts";
 
 export const writeTool: Tool = {
@@ -21,6 +22,7 @@ export const writeTool: Tool = {
     const input = requireString(args, "path");
     const content = requireString(args, "content");
     const full = await resolveWorkspacePath(ctx.cwd, input);
+    await assertWorkspaceFileAllowed(ctx.cwd, full, ctx, "write");
 
     if (ctx.signal?.aborted) throw new Error("aborted");
     await fs.mkdir(path.dirname(full), { recursive: true });

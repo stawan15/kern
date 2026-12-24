@@ -4,12 +4,13 @@
 
 <p align="center">A small, clean coding harness for the terminal.</p>
 
-Kern takes a plain problem statement, streams an answer, and uses four tools to
-read, write, edit and run code in the current project. It runs on Bun with
-TypeScript (strict ESM), has zero runtime dependencies, and opens a full-screen
-alt-screen terminal UI on interactive TTYs, inspired by Antigravity CLI. Piped
-runs, `-p`, and `--no-tui` use a plain line-based scrollback interface instead.
-No telemetry, no update checks.
+Kern takes a plain problem statement, streams an answer, and uses six tools to
+read, write, edit, run code, search file contents (`grep`) and find files
+(`glob`) in the current project. It runs on Bun with TypeScript (strict ESM),
+has zero runtime dependencies, and opens a full-screen alt-screen terminal UI
+on interactive TTYs, inspired by Antigravity CLI. Piped runs, `-p`, and
+`--no-tui` use a plain line-based scrollback interface instead. No telemetry,
+no update checks.
 
 ## Requirements
 
@@ -72,17 +73,24 @@ Overrides:
 - `--model <id>` / `KERN_MODEL`
 - `--base-url <url>` / `KERN_BASE_URL`
 - `--max-steps <n>` / `KERN_MAX_STEPS` (default 40 per turn)
-- `KERN_TIMEOUT_MS` — per-attempt provider timeout in ms (default 300000)
+- `KERN_HEADER_TIMEOUT_MS` — wait for provider response headers (default 300000)
+- `KERN_CHUNK_TIMEOUT_MS` — idle gap allowed between streamed response chunks
+  (default 300000); `KERN_TIMEOUT_MS` is still supported as a legacy fallback
+  that sets both timeouts
 - `KERN_MAX_RETRIES` — transient retry count (default 2, range 0–10)
 - `KERN_RETRY_DELAY_MS` — retry backoff base in ms (default 500, max 60000)
+- `KERN_ALLOW_SENSITIVE=1` — allow credential-like files (same as `--allow-sensitive`)
+- `KERN_BASH_SANDBOX=1` — run bash in the opt-in filesystem sandbox (same as
+  `--bash-sandbox`)
 
-Provider requests retry transient failures (network errors, timeouts, HTTP
-408/425/429/500/502/503/504) with exponential backoff, honoring `Retry-After`;
-each backoff delay and `Retry-After` value is capped at 10 seconds.
-Non-retryable 4xx responses and user aborts fail immediately. Retries happen
-before any streamed event is yielded, so partial answers are never duplicated.
-The timeout bounds each attempt including its streamed body, so long
-high-effort turns can raise `KERN_TIMEOUT_MS`.
+Provider requests use a header timeout and bounded retries for transient
+network/timeout/status failures (HTTP 408/425/429/500/502/503/504) with
+exponential backoff, honoring `Retry-After` (capped at 10 seconds). Once
+headers arrive, the timeout switches to a per-chunk idle timeout so long
+streaming answers can continue as long as chunks keep arriving; a stalled
+stream fails without retrying and never duplicates already-streamed text.
+Non-retryable 4xx responses and user aborts fail immediately. Retry and
+rate-limit waits are shown in the TUI footer, plain REPL and `-p` stderr.
 
 API keys are read from the environment only. They are never written to disk
 or logged, and are redacted from session files.
@@ -112,23 +120,42 @@ kern -p "prompt" [options]
 | `--session <id>` | resume a specific session id |
 | `--no-session` | do not save this conversation |
 | `--no-tui` | use the plain scrollback REPL instead of the full-screen TUI |
+| `--allow-sensitive` | allow credential-like paths such as `.env` or `*.pem` |
+| `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
+| `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
 | `--max-steps <n>` | maximum model steps per turn |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
 
-Interactive commands:
+Interactive TUI commands:
 
-- `/help` — show commands (help card in the TUI, list in scrollback)
+- `/help` — show commands
+- `/model [id]` — show or switch the model id for this run
+- `/status` — mode, model, session, messages and local usage summary
+- `/diff` — files changed by `write`/`edit` in this session
+- `/sessions` — list recent saved sessions
+- `/copy` — copy the last answer via OSC 52
 - `/clear` — clear the conversation and start a new session
+- `/allow-sensitive` — allow credential-like paths for this session
+- `/sandbox [on|off]` — toggle the bash filesystem sandbox
 - `/exit`, `/quit` — leave Kern
+
+The plain scrollback fallback keeps `/help`, `/clear`, `/exit` and `/quit`.
 
 Full-screen TUI keys:
 
-- `Enter` send · `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit
+- `Shift+Tab` toggles between only two modes: `auto` and `plan`
+- `Tab` completes slash commands; matching command hints show in the footer
+- `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
+- `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit by grapheme cluster
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
-- `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies text while mouse reporting is active) · `Esc` dismiss welcome/notice cards · bracketed paste
-- `Ctrl-C` interrupts a busy turn; press it twice at an empty prompt to quit
-- `Ctrl-D` exits when the input is empty
+- `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies
+  text while mouse reporting is active) · `Esc` dismiss welcome/notice cards ·
+  bracketed paste preserves newlines
+- `Ctrl-C` interrupts a busy turn, clears input or asks twice at an empty
+  prompt to quit · `Ctrl-D` exits when input is empty
+- While busy, the input/footer show the running tool name or retry/rate-limit
+  wait; tool results and receipts still stream into the transcript
 
 In the plain scrollback fallback, end a line with `\` to continue on the next
 line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
@@ -176,12 +203,17 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
   ? /help for commands                  auto · opencode-go/deepseek-v4.1-flash
 ```
 
-While a turn is busy the input shows `working...`, the footer shows an ASCII
-spinner plus `ctrl+c interrupt`, and tool activity streams into the transcript.
-`/help` adds a dismissible commands card; resuming a session shows a Session
-card. GFM pipe tables render as aligned box-drawing previews with wrapped
-cells and column alignment; when the terminal is too narrow (or the table has
-too many columns), Kern falls back to stacked `Header: value` cards.
+While a turn is busy the input shows `working...` or the active tool name, the
+footer shows an ASCII spinner plus status (`grep running...`, `retry 1/2 in
+2.0s (HTTP 429 rate limited)`) and `ctrl+c interrupt`; tool activity streams
+into the transcript. `/help` adds a dismissible commands card; `/status` shows
+the local per-session usage summary (turns, tokens in/out, cache and elapsed
+time); resuming a session shows a Session card. The multiline input box grows
+up to four rows; a draft with newlines pushes the top of the transcript area up
+and keeps the cursor row visible. GFM pipe tables render as aligned
+box-drawing previews with wrapped cells and column alignment; when the terminal
+is too narrow (or the table has too many columns), Kern falls back to stacked
+`Header: value` cards.
 
 ### Scrollback fallback (`--no-tui`, pipes, `-p`)
 
@@ -221,7 +253,12 @@ Only two modes exist:
 
 - **auto** (default): tools run without permission prompts inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
-  message and the model is told to produce a plan instead. `read` still works.
+  message and the model is told to produce a plan instead. `read`, `grep` and
+  `glob` still work.
+
+In the TUI, `Shift+Tab` switches between them. The system prompt follows the
+user's instructions: changes happen when asked; questions, reviews and advice
+get recommendations instead of unrequested edits or mutating commands.
 
 Tools:
 
@@ -234,11 +271,36 @@ Tools:
 - `bash` — run a command through the system shell (`/bin/sh` on macOS/Linux,
   `cmd.exe` on Windows) in the workspace root with a timeout (default 30s, max
   300s) and capped output.
+- `grep` — line-by-line JavaScript regex search with optional `path`, `glob`,
+  `ignore_case` and `max_results`; returns `path:line: text` matches.
+- `glob` — sorted workspace file matching with optional `path` and `limit`;
+  returns paths relative to the workspace root.
+
+`grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
+`.next`, `.turbo`, `.cache` and symlinks, and cap results/lines/bytes. `grep`
+skips binary files by content; `glob` matches file names without reading file
+contents.
+
+File tools (`read`, `write`, `edit`) and search tools block credential-like
+paths by default (`.env*` except `.env.example`/`.env.sample`/`.env.template`,
+`id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
+`.ssh`, `.aws`, `.gnupg`, `.netrc`, `.npmrc`, `.pypirc`, `credentials`).
+Files inside sensitive directories such as `.ssh` or `.env`/`.env.*`
+directories stay blocked even when their basename looks like a public example.
+Explicit permission works with `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
+the TUI `/allow-sensitive` command; skipped search hits are reported.
 
 File tools reject paths that escape the workspace, including through symlinks.
-`bash` starts in the workspace root but is a normal shell command, not a
-sandbox: it can still access anything your user account can access. Use `plan`
-mode or review commands when you need a read-only guarantee.
+`bash` starts in the workspace root and is a normal shell command by default,
+not a sandbox: it can still access anything your user account can access. Use
+`plan` mode when you need a read-only guarantee, or opt into `--bash-sandbox`
+/ `KERN_BASH_SANDBOX=1` (or `/sandbox on`) to wrap bash with `sandbox-exec`
+(macOS) or `bwrap`/Bubblewrap (Linux), restricting filesystem writes to the
+workspace and temp directories while keeping reads/network available. The
+sandbox is opt-in and can be turned off with `--no-bash-sandbox`,
+`KERN_BASH_SANDBOX=0` or `/sandbox off`; if the platform wrapper is unavailable
+the sandboxed command fails with a clear message instead of silently running
+unsandboxed.
 
 ## Sessions
 
@@ -263,12 +325,21 @@ messages are written (regardless of key length).
   configure.
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
+- Credential-like workspace paths are blocked for read/write/edit/grep/glob by
+  default; explicit `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
+  `/allow-sensitive` opts in for the run/session.
 - Tool output, file reads and shell output are capped.
 - `bash` removes provider credential env vars (`*_API_KEY`, `KERN_*KEY*`) and
   configured secret values from its child environment by default. Set
   `KERN_BASH_PASS_SECRETS=1` only if a project command genuinely needs them.
-- Provider requests time out and retry transient failures with bounded
-  backoff; retries never duplicate already-streamed output.
+- Optional `--bash-sandbox` / `KERN_BASH_SANDBOX=1` wraps bash writes with
+  `sandbox-exec` or `bwrap`; normal auto mode stays unsandboxed unless enabled,
+  and the sandbox can be turned off explicitly.
+- Provider requests use separate header and stream-chunk idle timeouts with
+  bounded backoff/Retry-After retries; retries never duplicate already-streamed
+  output, and waits are surfaced to the UI.
+- Session usage statistics (`/status`) are computed locally in memory; nothing
+  is sent anywhere.
 - The project `AGENTS.md` in the current workspace is loaded into the system
   prompt (up to 12,000 characters).
 

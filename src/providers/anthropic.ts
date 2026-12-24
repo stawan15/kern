@@ -127,6 +127,7 @@ export class AnthropicProvider implements Provider {
           signal: req.signal ?? null,
         },
         this.retry,
+        req.onRetry,
       );
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
@@ -220,8 +221,8 @@ export class AnthropicProvider implements Provider {
       }
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
-      if (result.timedOut()) throw new ProviderError(`request timed out after ${this.retry.timeoutMs}ms`);
       if (error instanceof ProviderError) throw error;
+      if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
       throw new ProviderError(error instanceof Error ? `provider stream failed: ${error.message}` : "provider stream failed");
     } finally {
       result.dispose();

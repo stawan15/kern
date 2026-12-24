@@ -1,5 +1,5 @@
 import type { Agent } from "../agent/loop.ts";
-import { sanitizeTerminalText } from "../util/format.ts";
+import { formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatToolLine } from "./transcript.ts";
 
@@ -19,6 +19,9 @@ export interface HeadlessOptions {
  */
 export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   let failed = false;
+  opts.agent.setOnRetry((info) => {
+    opts.err.write(formatRetryNotice(info) + "\n");
+  });
 
   for await (const event of opts.agent.run(opts.prompt, opts.signal)) {
     if (event.type === "tool") {

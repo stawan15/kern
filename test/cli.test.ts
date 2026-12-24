@@ -17,6 +17,7 @@ interface MockRequest {
 let server: ReturnType<typeof Bun.serve>;
 let requests: MockRequest[] = [];
 let mode: "text" | "tool" = "text";
+let transientFailures = 0;
 let baseUrl = "";
 let tmpRoot = "";
 
@@ -41,6 +42,10 @@ beforeAll(async () => {
         userAgent: request.headers.get("user-agent") ?? "",
         body,
       });
+      if (transientFailures > 0) {
+        transientFailures--;
+        return new Response("busy", { status: 503 });
+      }
       const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
       const isAnthropic = url.pathname.endsWith("/messages");
 
@@ -146,9 +151,14 @@ describe("CLI", () => {
     expect(help.stdout).toContain("Examples:");
     expect(help.stdout).toContain("--mode <mode>");
     expect(help.stdout).toContain("--no-tui");
+    expect(help.stdout).toContain("--allow-sensitive");
+    expect(help.stdout).toContain("--bash-sandbox");
     expect(help.stdout).toContain("opencode-go");
     expect(help.stdout).toContain("KERN_TIMEOUT_MS");
+    expect(help.stdout).toContain("KERN_HEADER_TIMEOUT_MS");
+    expect(help.stdout).toContain("KERN_CHUNK_TIMEOUT_MS");
     expect(help.stdout).toContain("KERN_BASH_PASS_SECRETS");
+    expect(help.stdout).toContain("KERN_BASH_SANDBOX");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);
@@ -198,6 +208,54 @@ describe("CLI", () => {
     expect(result.stderr).toContain("note.txt");
     expect(await fs.readFile(path.join(workspace, "note.txt"), "utf8")).toBe("from model\n");
     expect(requests).toHaveLength(2);
+  });
+
+  test("headless -p reports retry waits on stderr and still prints the answer", async () => {
+    requests = [];
+    mode = "text";
+    transientFailures = 1;
+    try {
+      const result = await runCli(["-p", "retry please", ...baseArgs()], {
+        env: {
+          KERN_API_KEY: "kern-secret-key",
+          KERN_RETRY_DELAY_MS: "1",
+          KERN_MAX_RETRIES: "1",
+          KERN_HEADER_TIMEOUT_MS: "2000",
+          KERN_CHUNK_TIMEOUT_MS: "2000",
+        },
+      });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe("OK from mock\n");
+      expect(result.stderr).toContain("retry 1/1 in 1ms (HTTP 503)");
+      expect(requests).toHaveLength(2);
+    } finally {
+      transientFailures = 0;
+    }
+  });
+
+  test("scrollback REPL shows retry waits and still answers", async () => {
+    requests = [];
+    mode = "text";
+    transientFailures = 1;
+    try {
+      const result = await runCli(baseArgs(), {
+        env: {
+          KERN_API_KEY: "kern-secret-key",
+          NO_COLOR: "1",
+          KERN_RETRY_DELAY_MS: "1",
+          KERN_MAX_RETRIES: "1",
+          KERN_HEADER_TIMEOUT_MS: "2000",
+          KERN_CHUNK_TIMEOUT_MS: "2000",
+        },
+        stdin: "hello\n/exit\n",
+      });
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("retry 1/1 in 1ms (HTTP 503)");
+      expect(result.stdout).toContain("OK from mock");
+      expect(requests).toHaveLength(2);
+    } finally {
+      transientFailures = 0;
+    }
   });
 
   test("plan mode blocks mutating tools in headless mode", async () => {
