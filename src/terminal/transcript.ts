@@ -11,23 +11,182 @@ export function createLineState(): LineState {
   return { inCode: false, lastBlank: true };
 }
 
+interface InlineContext {
+  bold?: boolean;
+  underline?: boolean;
+  tone?: (text: string) => string;
+}
+
+function applyInline(text: string, style: Style, ctx: InlineContext): string {
+  if (!text) return "";
+  let out = text;
+  if (ctx.tone) out = ctx.tone(out);
+  if (ctx.underline) out = style.underline(out);
+  if (ctx.bold) out = style.bold(out);
+  return out;
+}
+
+function skipCodeSpan(text: string, index: number): number {
+  let ticks = 1;
+  while (text[index + ticks] === "`") ticks++;
+  const marker = "`".repeat(ticks);
+  const close = text.indexOf(marker, index + ticks);
+  return close < 0 ? index + ticks : close + ticks;
+}
+
+function findBoldClose(text: string, from: number, marker: string): number {
+  let i = from;
+  while (i < text.length) {
+    if (text[i] === "\\") {
+      i += 2;
+      continue;
+    }
+    if (text[i] === "`") {
+      i = skipCodeSpan(text, i);
+      continue;
+    }
+    if (text.startsWith(marker, i)) {
+      if (marker === "__") {
+        const next = text[i + 2] ?? "";
+        if (/[A-Za-z0-9_]/.test(next)) {
+          i++;
+          continue;
+        }
+      }
+      return i;
+    }
+    i++;
+  }
+  return -1;
+}
+
+function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0): string {
+  if (depth > 6) return applyInline(text, style, ctx);
+  let out = "";
+  let plain = "";
+  let i = 0;
+
+  const flush = () => {
+    if (plain) {
+      out += applyInline(plain, style, ctx);
+      plain = "";
+    }
+  };
+
+  while (i < text.length) {
+    const ch = text[i] ?? "";
+    const next = text[i + 1] ?? "";
+
+    if (ch === "\\" && /[`*_\[\]()\\]/.test(next)) {
+      plain += next;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "`") {
+      const end = skipCodeSpan(text, i);
+      const ticks = text[i + 1] === "`" ? (text.slice(i).match(/^`+/) ?? ["`"])[0].length : 1;
+      if (end > i + ticks && text.slice(end - ticks, end) === "`".repeat(ticks)) {
+        flush();
+        const code = text.slice(i + ticks, end - ticks);
+        let styled = style.warn(code);
+        if (ctx.underline) styled = style.underline(styled);
+        if (ctx.bold) styled = style.bold(styled);
+        out += styled;
+        i = end;
+        continue;
+      }
+      plain += "`".repeat(ticks);
+      i += ticks;
+      continue;
+    }
+
+    if ((ch === "*" || ch === "_") && next === ch) {
+      const marker = ch + ch;
+      if (marker === "__") {
+        const before = text[i - 1] ?? "";
+        if (/[A-Za-z0-9_]/.test(before)) {
+          plain += marker;
+          i += 2;
+          continue;
+        }
+      }
+      const close = findBoldClose(text, i + 2, marker);
+      if (close > i + 2) {
+        flush();
+        out += parseInline(text.slice(i + 2, close), style, { ...ctx, bold: true }, depth + 1);
+        i = close + 2;
+        continue;
+      }
+      plain += marker;
+      i += 2;
+      continue;
+    }
+
+    if (ch === "[") {
+      let labelEnd = -1;
+      let j = i + 1;
+      while (j < text.length) {
+        if (text[j] === "\\") {
+          j += 2;
+          continue;
+        }
+        if (text[j] === "`") {
+          j = skipCodeSpan(text, j);
+          continue;
+        }
+        if (text[j] === "]") {
+          labelEnd = j;
+          break;
+        }
+        j++;
+      }
+      if (labelEnd > i && text[labelEnd + 1] === "(") {
+        let parens = 1;
+        let k = labelEnd + 2;
+        let urlEnd = -1;
+        while (k < text.length) {
+          const c = text[k] ?? "";
+          if (c === "\\") {
+            k += 2;
+            continue;
+          }
+          if (c === "(") parens++;
+          else if (c === ")") {
+            parens--;
+            if (parens === 0) {
+              urlEnd = k;
+              break;
+            }
+          }
+          k++;
+        }
+        if (urlEnd > labelEnd + 2) {
+          flush();
+          const label = text.slice(i + 1, labelEnd);
+          const url = text.slice(labelEnd + 2, urlEnd);
+          if (label === "" || label === url) {
+            out += applyInline(url, style, { ...ctx, underline: true, tone: style.accent });
+          } else {
+            out += parseInline(label, style, { ...ctx, underline: true, tone: style.accent }, depth + 1);
+            out += " " + applyInline(`(${url})`, style, { ...ctx, underline: false, tone: style.muted });
+          }
+          i = urlEnd + 1;
+          continue;
+        }
+      }
+    }
+
+    plain += ch;
+    i++;
+  }
+  flush();
+  return out;
+}
+
 /** Inline markdown for a single complete line: code spans, links, bold. */
 export function renderInline(input: string, style: Style): string {
-  const text = sanitizeTerminalText(input);
-  const parts = text.split(/(`[^`]+`)/g);
-  return parts
-    .map((part) => {
-      if (part.length >= 2 && part.startsWith("`") && part.endsWith("`")) {
-        return style.warn(part.slice(1, -1));
-      }
-      let out = part.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_match, label: string, url: string) => {
-        if (label === url || label === "") return style.underline(style.accent(url));
-        return `${style.underline(style.accent(label))} (${style.muted(url)})`;
-      });
-      out = out.replace(/\*\*([^*]+)\*\*/g, (_match, bold: string) => style.bold(bold));
-      return out;
-    })
-    .join("");
+  return parseInline(sanitizeTerminalText(input), style, {});
 }
 
 /**

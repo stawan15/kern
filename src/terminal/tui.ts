@@ -5,7 +5,14 @@ import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
-import { createLineState, formatError, formatMarkdownLine, formatReceipt, formatToolLine } from "./transcript.ts";
+import {
+  createLineState,
+  formatError,
+  formatMarkdownLine,
+  formatReceipt,
+  formatToolLine,
+  renderInline,
+} from "./transcript.ts";
 import type { Receipt, ToolDisplay } from "./transcript.ts";
 
 export interface TuiHeaderInfo {
@@ -496,6 +503,21 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style): string[]
       const rawLines = item.text.split("\n");
       if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
       for (const raw of rawLines) {
+        const list =
+          state.inCode || /^\s*```/.test(raw) ? null : raw.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+        if (list) {
+          state.lastBlank = false;
+          const indent = list[1] ?? "";
+          const marker = list[2] ?? "-";
+          const prefixStyled = `${indent}${style.dim(marker)} `;
+          const prefixWidth = displayWidth(`${indent}${marker} `);
+          const available = Math.max(1, contentWidth - prefixWidth);
+          const wrapped = wrapAnsiLine(renderInline(list[3] ?? "", style), available);
+          wrapped.forEach((line, index) => {
+            lines.push(margin + (index === 0 ? prefixStyled : " ".repeat(prefixWidth)) + line);
+          });
+          continue;
+        }
         const rendered = formatMarkdownLine(raw, style, state);
         if (rendered === null) continue;
         if (rendered === "") {

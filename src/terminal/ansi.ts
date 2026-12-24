@@ -46,51 +46,134 @@ export function tailToWidth(text: string, width: number): string {
   return prefix + out;
 }
 
-function wrapSingleLine(text: string, maxWidth: number): string[] {
-  if (text === "") return [""];
+interface Atom {
+  ch: string;
+  sgr: string;
+  width: number;
+}
 
-  const lines: string[] = [];
-  let current = "";
-  let currentWidth = 0;
+function atomize(text: string, maxWidth: number): Atom[] {
+  const atoms: Atom[] = [];
   let active = "";
+  let last = 0;
 
-  const pushCluster = (cluster: string, w: number) => {
-    let text = cluster;
-    let width = w;
-    if (width > maxWidth) {
-      // No single grapheme can fit the requested cell width; keep bounds with
-      // an ASCII placeholder rather than overflowing the frame.
-      text = "?";
-      width = 1;
+  const pushSegment = (segment: string) => {
+    for (const cluster of graphemes(segment)) {
+      let ch = cluster;
+      let width = displayWidth(cluster);
+      if (width > maxWidth) {
+        ch = "?";
+        width = 1;
+      }
+      atoms.push({ ch, sgr: active, width });
     }
-    if (currentWidth > 0 && currentWidth + width > maxWidth) {
-      lines.push(current + (active ? "\x1b[0m" : ""));
-      current = active;
-      currentWidth = 0;
-    }
-    current += text;
-    currentWidth += width;
   };
 
-  let last = 0;
   SGR.lastIndex = 0;
   let match: RegExpExecArray | null;
-  const pushPlain = (segment: string) => {
-    for (const cluster of graphemes(segment)) {
-      pushCluster(cluster, displayWidth(cluster));
-    }
-  };
-
   while ((match = SGR.exec(text)) !== null) {
-    if (match.index > last) pushPlain(text.slice(last, match.index));
-    current += match[0];
+    if (match.index > last) pushSegment(text.slice(last, match.index));
     if (match[0] === "\x1b[0m") active = "";
     else active += match[0];
     last = match.index + match[0].length;
   }
-  if (last < text.length) pushPlain(text.slice(last));
-  lines.push(current);
-  return lines;
+  if (last < text.length) pushSegment(text.slice(last));
+  return atoms;
+}
+
+function atomLine(atoms: Atom[]): string {
+  if (atoms.length === 0) return "";
+  let out = "";
+  let current = "";
+  for (const atom of atoms) {
+    if (atom.sgr !== current) {
+      if (current) out += "\x1b[0m";
+      if (atom.sgr) out += atom.sgr;
+      current = atom.sgr;
+    }
+    out += atom.ch;
+  }
+  if (current) out += "\x1b[0m";
+  return out;
+}
+
+const isSpaceAtom = (atom: Atom): boolean => atom.ch === " ";
+
+/** Groups atoms into word units with trailing spaces attached to the word. */
+function atomUnits(atoms: Atom[]): Atom[][] {
+  const units: Atom[][] = [];
+  let i = 0;
+  while (i < atoms.length) {
+    const unit: Atom[] = [];
+    if (units.length === 0) {
+      while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
+        unit.push(atoms[i]!);
+        i++;
+      }
+    }
+    while (i < atoms.length && !isSpaceAtom(atoms[i]!)) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    if (unit.length === 0 && i < atoms.length) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    if (unit.length > 0) units.push(unit);
+  }
+  return units;
+}
+
+function wrapSingleLine(text: string, maxWidth: number): string[] {
+  if (text === "") return [""];
+  const atoms = atomize(text, maxWidth);
+  const units = atomUnits(atoms);
+  const lines: Atom[][] = [];
+  let line: Atom[] = [];
+  let lineWidth = 0;
+
+  for (const unit of units) {
+    let unitWidth = 0;
+    for (const atom of unit) unitWidth += atom.width;
+
+    if (unitWidth <= maxWidth) {
+      if (lineWidth > 0 && lineWidth + unitWidth > maxWidth) {
+        lines.push(line);
+        line = [];
+        lineWidth = 0;
+      }
+      line.push(...unit);
+      lineWidth += unitWidth;
+      continue;
+    }
+
+    if (lineWidth > 0) {
+      lines.push(line);
+      line = [];
+      lineWidth = 0;
+    }
+    let chunk: Atom[] = [];
+    let chunkWidth = 0;
+    for (const atom of unit) {
+      if (chunkWidth > 0 && chunkWidth + atom.width > maxWidth) {
+        lines.push(chunk);
+        chunk = [];
+        chunkWidth = 0;
+      }
+      chunk.push(atom);
+      chunkWidth += atom.width;
+    }
+    if (chunk.length > 0) {
+      line = chunk;
+      lineWidth = chunkWidth;
+    }
+  }
+  if (line.length > 0 || lines.length === 0) lines.push(line);
+  return lines.map(atomLine);
 }
 
 /**
