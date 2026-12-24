@@ -5,6 +5,7 @@ import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
+import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
   createLineState,
   formatError,
@@ -529,8 +530,20 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style): string[]
       const state = createLineState();
       const rawLines = item.text.split("\n");
       if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
-      for (const raw of rawLines) {
-        const cleanRaw = sanitizeTerminalText(raw).replace(/\t/g, "    ");
+      const cleaned = rawLines.map((raw) => sanitizeTerminalText(raw).replace(/\t/g, "    "));
+      for (let index = 0; index < cleaned.length; index++) {
+        const cleanRaw = cleaned[index] ?? "";
+        if (!state.inCode && !/^\s*```/.test(cleanRaw)) {
+          const parsed = parseMarkdownTable(cleaned, index);
+          if (parsed) {
+            state.lastBlank = false;
+            for (const line of renderMarkdownTable(parsed.table, style, contentWidth)) {
+              lines.push(margin + line);
+            }
+            index = parsed.next - 1;
+            continue;
+          }
+        }
         const list =
           state.inCode || /^\s*```/.test(cleanRaw)
             ? null

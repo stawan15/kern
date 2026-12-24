@@ -99,31 +99,48 @@ function atomLine(atoms: Atom[]): string {
 
 const isSpaceAtom = (atom: Atom): boolean => atom.ch === " ";
 
-/** Groups atoms into word units with trailing spaces attached to the word. */
+/** Groups atoms into word units, splitting long path-like tokens after `/`. */
 function atomUnits(atoms: Atom[]): Atom[][] {
   const units: Atom[][] = [];
   let i = 0;
   while (i < atoms.length) {
-    const unit: Atom[] = [];
+    const lead: Atom[] = [];
     if (units.length === 0) {
       while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
-        unit.push(atoms[i]!);
+        lead.push(atoms[i]!);
         i++;
       }
     }
+    const word: Atom[] = [];
     while (i < atoms.length && !isSpaceAtom(atoms[i]!)) {
-      unit.push(atoms[i]!);
+      word.push(atoms[i]!);
       i++;
     }
+    const trail: Atom[] = [];
     while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
-      unit.push(atoms[i]!);
+      trail.push(atoms[i]!);
       i++;
     }
-    if (unit.length === 0 && i < atoms.length) {
-      unit.push(atoms[i]!);
-      i++;
+    if (word.length === 0) {
+      if (lead.length > 0 || trail.length > 0) units.push([...lead, ...trail]);
+      continue;
     }
-    if (unit.length > 0) units.push(unit);
+    const parts: Atom[][] = [];
+    let part: Atom[] = [];
+    for (const atom of word) {
+      part.push(atom);
+      if (atom.ch === "/") {
+        parts.push(part);
+        part = [];
+      }
+    }
+    if (part.length > 0) parts.push(part);
+    if (lead.length > 0 && parts[0]) parts[0] = [...lead, ...parts[0]];
+    const last = parts.length - 1;
+    if (trail.length > 0 && last >= 0 && parts[last]) {
+      parts[last] = [...parts[last]!, ...trail];
+    }
+    units.push(...parts);
   }
   return units;
 }
