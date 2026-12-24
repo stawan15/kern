@@ -1,19 +1,28 @@
 import { expect, test } from "bun:test";
+import type { AgentChange } from "../src/agent/loop.ts";
+import type { ReplRuntime } from "../src/terminal/repl.ts";
+import type { SessionStore, SessionSummary, SessionWriter } from "../src/session.ts";
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
+  applyTurnEvent,
   commandCompletions,
   completeCommand,
   createTuiRenderCache,
   formatUsageSummary,
   osc52Copy,
   renderTuiFrame,
+  runTuiCommand,
   shouldUseTui,
+  toggleTuiMode,
   TuiInputParser,
   TuiModel,
+  type TuiCommandAgent,
+  type TuiCommandContext,
   type TuiFrameOptions,
   type TuiItem,
 } from "../src/terminal/tui.ts";
+import type { Mode } from "../src/types.ts";
 
 const plain = createStyle(false);
 const truecolor = createStyle(true, true);
@@ -723,10 +732,310 @@ test("renderTuiFrame shows active tool and retry wait status while busy", () => 
   model.activeTool = undefined;
   model.setInput("/m");
   const hint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
-  expect(hint.lines[15]).toContain("/model - show or set the model id");
+  expect(hint.lines[15]).toContain("/model - show or set the model");
   model.setInput("/zzz");
   const noHint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
   expect(noHint.lines[15]).toContain("? /help for commands");
+});
+
+function makeCommandContext() {
+  const model = new TuiModel();
+  const infoCopy = { ...info, model: "openai/m1" };
+  let modeState: { mode: Mode } = { mode: "auto" };
+  let changes: AgentChange[] = [];
+  let sessions: SessionSummary[] = [];
+  const calls = {
+    models: [] as string[],
+    allow: [] as boolean[],
+    sandbox: [] as boolean[],
+    finish: [] as number[],
+    cleared: 0,
+    written: [] as string[],
+  };
+  const runtime: ReplRuntime = {
+    cwd: "/work",
+    provider: "openai",
+    model: "m1",
+    store: {
+      list: async () => sessions,
+      dir: "/tmp/sessions",
+    } as unknown as SessionStore,
+    secrets: [],
+    session: { id: "current-session" } as unknown as SessionWriter,
+    noSession: false,
+    allowSensitive: false,
+    bashSandbox: false,
+  };
+  const agent: TuiCommandAgent = {
+    messages: [{ role: "user", content: "hi" }],
+    getMode: () => modeState.mode,
+    setModel: (next) => calls.models.push(next),
+    getChanges: () => changes,
+    setAllowSensitive: (allow) => calls.allow.push(allow),
+    setBashSandbox: (enabled) => calls.sandbox.push(enabled),
+  };
+  const ctx: TuiCommandContext = {
+    agent,
+    info: infoCopy,
+    runtime,
+    model,
+    write: (data) => calls.written.push(data),
+    finish: (code) => calls.finish.push(code),
+    clearConversation: () => {
+      calls.cleared++;
+      model.clearConversation();
+    },
+    now: () => model.stats.startedAt + 1500,
+  };
+  return {
+    ctx,
+    model,
+    info: infoCopy,
+    runtime,
+    calls,
+    setChanges: (value: AgentChange[]) => {
+      changes = value;
+    },
+    setSessions: (value: SessionSummary[]) => {
+      sessions = value;
+    },
+    setMode: (value: Mode) => {
+      modeState = { mode: value };
+    },
+  };
+}
+
+function lastNoticeLines(model: TuiModel): string[] {
+  const last = model.items.at(-1);
+  return last?.kind === "notice" ? last.lines : [];
+}
+
+function lastErrorMessage(model: TuiModel): string | undefined {
+  const last = model.items.at(-1);
+  return last?.kind === "error" ? last.message : undefined;
+}
+
+test("TuiModel normalizes grapheme clusters across split composing input", () => {
+  const model = new TuiModel();
+  const parser = new TuiInputParser();
+  feed(model, parser, "ก");
+  feed(model, parser, "\u0e33");
+  expect(model.inputText()).toBe("กำ");
+  expect(model.inputChars).toHaveLength(1);
+  expect(model.cursor).toBe(1);
+  feed(model, parser, "\x1b[D");
+  expect(model.cursor).toBe(0);
+  feed(model, parser, "\x1b[C");
+  expect(model.cursor).toBe(1);
+  const frame = renderTuiFrame(frameOptions(model, { width: 50, height: 20 }));
+  expect(frame.cursorCol).toBe(4 + displayWidth("กำ"));
+  feed(model, parser, "\x7f");
+  expect(model.inputText()).toBe("");
+  expect(model.cursor).toBe(0);
+
+  feed(model, parser, "👨");
+  feed(model, parser, "\u200d");
+  feed(model, parser, "👩");
+  expect(model.inputText()).toBe("👨‍👩");
+  expect(model.inputChars).toHaveLength(1);
+  expect(model.cursor).toBe(1);
+  feed(model, parser, "\x1b[D\x1b[C");
+  expect(model.cursor).toBe(1);
+  feed(model, parser, "\x1b[3~");
+  expect(model.inputText()).toBe("👨‍👩");
+  feed(model, parser, "\x1b[D\x1b[3~");
+  expect(model.inputText()).toBe("");
+});
+
+test("toggleTuiMode flips only auto/plan and updates agent, header and notice", () => {
+  const model = new TuiModel();
+  const infoCopy = { ...info };
+  const modeState: { mode: Mode } = { mode: "auto" };
+  const agent = {
+    getMode: () => modeState.mode,
+    setMode: (next: Mode) => {
+      modeState.mode = next;
+    },
+  };
+  expect(toggleTuiMode({ agent, info: infoCopy, model })).toBe("plan");
+  expect(modeState.mode).toBe("plan");
+  expect(infoCopy.mode).toBe("plan");
+  expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: plan" });
+  expect(toggleTuiMode({ agent, info: infoCopy, model })).toBe("auto");
+  expect(modeState.mode).toBe("auto");
+  expect(infoCopy.mode).toBe("auto");
+  expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: auto" });
+});
+
+test("applyTurnEvent reduces streamed text, tool status, receipts and errors", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.retryInfo = { attempt: 1, maxRetries: 1, delayMs: 10, reason: "HTTP 429", status: 429 };
+  const state: { assistant?: Extract<TuiItem, { kind: "assistant" }> } = {};
+  expect(applyTurnEvent(model, { type: "text", text: "Hel" }, state)).toBe("render");
+  expect(model.retryInfo).toBeUndefined();
+  expect(applyTurnEvent(model, { type: "text", text: "lo" }, state)).toBe("render");
+  expect(state.assistant?.text).toBe("Hello");
+  expect(model.items.filter((item) => item.kind === "assistant")).toHaveLength(1);
+
+  model.retryInfo = { attempt: 1, maxRetries: 1, delayMs: 10, reason: "HTTP 503", status: 503 };
+  expect(applyTurnEvent(model, { type: "tool_start", name: "grep", target: "alpha in src" }, state)).toBe(
+    "immediate",
+  );
+  expect(model.activeTool).toEqual({ name: "grep", target: "alpha in src" });
+  expect(model.retryInfo).toBeUndefined();
+  expect(applyTurnEvent(model, { type: "text", text: "second" }, state)).toBe("render");
+  expect(state.assistant?.text).toBe("second");
+  expect(model.items.filter((item) => item.kind === "assistant")).toHaveLength(2);
+
+  expect(
+    applyTurnEvent(
+      model,
+      {
+        type: "tool",
+        display: { name: "grep", target: "alpha in src", detail: "2 matches", ok: true, durationMs: 5 },
+      },
+      state,
+    ),
+  ).toBe("render");
+  expect(model.activeTool).toBeUndefined();
+  expect(state.assistant).toBeUndefined();
+
+  expect(
+    applyTurnEvent(
+      model,
+      { type: "turn_end", durationMs: 100, tools: 1, usage: { inputTokens: 10, outputTokens: 3 }, steps: 2, text: "second" },
+      state,
+    ),
+  ).toBe("render");
+  expect(model.stats).toMatchObject({ turns: 1, inputTokens: 10, outputTokens: 3 });
+  expect(model.items.at(-1)).toMatchObject({ kind: "receipt" });
+
+  model.activeTool = { name: "stale", target: "x" };
+  model.retryInfo = { attempt: 1, maxRetries: 1, delayMs: 10, reason: "HTTP 503", status: 503 };
+  expect(applyTurnEvent(model, { type: "error", message: "boom" }, state)).toBe("render");
+  expect(model.activeTool).toBeUndefined();
+  expect(model.retryInfo).toBeUndefined();
+  expect(model.items.at(-1)).toEqual({ kind: "error", message: "boom" });
+});
+
+test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async () => {
+  const h = makeCommandContext();
+  await runTuiCommand("/model", h.ctx);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Model" });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("current: openai/m1");
+
+  await runTuiCommand("/model openai/m2", h.ctx);
+  expect(h.calls.models).toEqual(["m2"]);
+  expect(h.runtime.model).toBe("m2");
+  expect(h.info.model).toBe("openai/m2");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("model set to openai/m2 for this run");
+
+  await runTuiCommand("/model bad model", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /model [model id]");
+  await runTuiCommand("/model openai/", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /model [model id]");
+  expect(h.info.model).toBe("openai/m2");
+
+  h.model.recordTurn({ inputTokens: 10, outputTokens: 4, cacheReadTokens: 2 });
+  h.model.retryInfo = { attempt: 1, maxRetries: 2, delayMs: 50, reason: "HTTP 429", status: 429 };
+  h.model.activeTool = { name: "grep", target: "alpha in src" };
+  await runTuiCommand("/status", h.ctx);
+  const status = lastNoticeLines(h.model).join("\n");
+  expect(status).toContain("mode: auto (shift+tab toggles auto/plan)");
+  expect(status).toContain("model: openai/m2");
+  expect(status).toContain("session: current-session");
+  expect(status).toContain("messages: 1");
+  expect(status).toContain("usage: 1 turn · 10 in / 4 out · 2 cached · 1.5s elapsed");
+  expect(status).toContain("sensitive paths: blocked (use /allow-sensitive)");
+  expect(status).toContain("bash sandbox: off (use /sandbox on)");
+  expect(status).toContain("retry: retry 1/2 in 50ms (HTTP 429 rate limited)");
+  expect(status).toContain("running: grep alpha in src");
+
+  h.setChanges([{ path: "src/a.ts", added: 2, removed: 1, tool: "edit" }]);
+  await runTuiCommand("/diff", h.ctx);
+  expect(lastNoticeLines(h.model)).toEqual(["src/a.ts  +2 -1"]);
+  h.setChanges([]);
+  await runTuiCommand("/diff", h.ctx);
+  expect(lastNoticeLines(h.model)).toEqual(["No files changed in this session yet."]);
+
+  h.setSessions([
+    {
+      id: "current-session",
+      cwd: "/work",
+      provider: "openai",
+      model: "m1",
+      created: "2026-12-24T00:00:00.000Z",
+      messages: 3,
+      updated: Date.UTC(2026, 11, 24, 10, 30),
+    },
+    {
+      id: "other-session",
+      cwd: "/other",
+      provider: "anthropic",
+      model: "claude",
+      created: "2026-12-23T00:00:00.000Z",
+      messages: 1,
+      updated: Date.UTC(2026, 11, 23, 9, 0),
+    },
+  ]);
+  await runTuiCommand("/sessions", h.ctx);
+  const sessionsText = lastNoticeLines(h.model).join("\n");
+  expect(sessionsText).toContain("* current-session  openai/m1  3 msgs");
+  expect(sessionsText).toContain("  other-session  anthropic/claude  1 msg");
+  h.setSessions([]);
+  await runTuiCommand("/sessions", h.ctx);
+  expect(lastNoticeLines(h.model)).toEqual(["No saved sessions yet."]);
+
+  h.model.pushItem({ kind: "assistant", text: "answer!" });
+  await runTuiCommand("/copy", h.ctx);
+  expect(h.calls.written).toEqual([osc52Copy("answer!")]);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Clipboard" });
+
+  const empty = makeCommandContext();
+  await runTuiCommand("/copy", empty.ctx);
+  expect(lastErrorMessage(empty.model)).toBe("no assistant answer to copy yet");
+});
+
+test("runTuiCommand validates security toggles, clear, help, exit and unknown commands", async () => {
+  const h = makeCommandContext();
+  await runTuiCommand("/allow-sensitive", h.ctx);
+  expect(h.runtime.allowSensitive).toBe(true);
+  expect(h.calls.allow).toEqual([true]);
+  await runTuiCommand("/allow-sensitive off", h.ctx);
+  expect(h.runtime.allowSensitive).toBe(false);
+  expect(h.calls.allow).toEqual([true, false]);
+  await runTuiCommand("/allow-sensitive maybe", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /allow-sensitive [on|off]");
+  expect(h.runtime.allowSensitive).toBe(false);
+  expect(h.calls.allow).toEqual([true, false]);
+
+  await runTuiCommand("/sandbox", h.ctx);
+  expect(h.runtime.bashSandbox).toBe(true);
+  expect(h.calls.sandbox).toEqual([true]);
+  await runTuiCommand("/sandbox maybe", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /sandbox [on|off]");
+  expect(h.runtime.bashSandbox).toBe(true);
+  expect(h.calls.sandbox).toEqual([true]);
+  await runTuiCommand("/sandbox off", h.ctx);
+  expect(h.runtime.bashSandbox).toBe(false);
+  expect(h.calls.sandbox).toEqual([true, false]);
+
+  await runTuiCommand("/clear", h.ctx);
+  expect(h.calls.cleared).toBe(1);
+  expect(h.model.welcome).toBe(true);
+  expect(h.model.items).toEqual([]);
+
+  await runTuiCommand("/help", h.ctx);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Commands" });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("shift+tab");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("/sandbox");
+
+  await runTuiCommand("/exit", h.ctx);
+  await runTuiCommand("/quit", h.ctx);
+  expect(h.calls.finish).toEqual([0, 0]);
+  await runTuiCommand("/nope", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("unknown command: /nope (try /help)");
 });
 
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {
