@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { executeTool, TOOLS } from "../src/tools/index.ts";
+import { grepTool } from "../src/tools/grep.ts";
 import { createSandboxLaunch } from "../src/tools/sandbox.ts";
 import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
 
@@ -84,6 +85,23 @@ describe("read / write / edit tools", () => {
     const result = await executeTool("read", { path: "long.txt" }, ctx);
     expect(result.content.length).toBeLessThan(65_000);
     expect(result.content).toContain("output truncated");
+  });
+
+  test("read truncation never splits grapheme clusters or surrogate pairs", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "emoji.txt"), "😀".repeat(40_000));
+    const emoji = await executeTool("read", { path: "emoji.txt" }, ctx);
+    expect(emoji.content).toContain("output truncated");
+    const emojiLine = emoji.content.split("\n")[0] ?? "";
+    expect(emojiLine.endsWith("😀")).toBe(true);
+    expect(emojiLine).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/);
+
+    await fs.writeFile(path.join(workspace, "thai.txt"), "น้ำ".repeat(40_000));
+    const thai = await executeTool("read", { path: "thai.txt" }, ctx);
+    expect(thai.content).toContain("output truncated");
+    const thaiLine = thai.content.split("\n")[0] ?? "";
+    expect(thaiLine.endsWith("น้ำ")).toBe(true);
+    expect(thai.content).not.toContain("\uFFFD");
   });
 
   test("read handles empty files, binary and directories", async () => {
@@ -351,9 +369,19 @@ describe("sensitive credential paths", () => {
     await fs.writeFile(path.join(workspace, "cert.pem"), "PEM\n");
     await fs.mkdir(path.join(workspace, ".ssh"), { recursive: true });
     await fs.writeFile(path.join(workspace, ".ssh", "config"), "Host *\n");
+    await fs.mkdir(path.join(workspace, "config", ".env"), { recursive: true });
+    await fs.writeFile(path.join(workspace, "config", ".env", "secret.txt"), "inside env dir\n");
+    await fs.writeFile(path.join(workspace, ".ssh", ".env.example"), "EXAMPLE=inside ssh\n");
     await fs.writeFile(path.join(workspace, ".env.example"), "EXAMPLE=ok\n");
 
-    for (const file of [".env", "id_rsa", "cert.pem", ".ssh/config"]) {
+    for (const file of [
+      ".env",
+      "id_rsa",
+      "cert.pem",
+      ".ssh/config",
+      ".ssh/.env.example",
+      "config/.env/secret.txt",
+    ]) {
       const result = await executeTool("read", { path: file }, ctx);
       expect(result.isError).toBe(true);
       expect(result.content).toContain("sensitive credential path");
@@ -373,6 +401,9 @@ describe("sensitive credential paths", () => {
 
     const allowed = { ...ctx, allowSensitive: true };
     expect((await executeTool("read", { path: ".env" }, allowed)).content).toBe("1| SECRET=one");
+    expect((await executeTool("read", { path: ".ssh/.env.example" }, allowed)).content).toBe(
+      "1| EXAMPLE=inside ssh",
+    );
     expect((await executeTool("write", { path: ".env.local", content: "X=1\n" }, allowed)).isError).toBeFalsy();
     expect((await executeTool("read", { path: ".env.local" }, allowed)).content).toBe("1| X=1");
     const edited = await executeTool("edit", { path: ".env", old_string: "one", new_string: "two" }, allowed);
@@ -450,7 +481,42 @@ describe("grep and glob search tools", () => {
     expect((await executeTool("grep", { pattern: "alpha", path: "../outside" }, ctx)).content).toContain(
       "outside the workspace",
     );
+    expect((await executeTool("grep", { pattern: "alpha", path: 42 }, ctx)).content).toContain(
+      "path must be a string",
+    );
+    expect((await executeTool("grep", { pattern: "alpha", glob: 42 }, ctx)).content).toContain(
+      "glob must be a string",
+    );
+    expect((await executeTool("grep", { pattern: "alpha", ignore_case: "yes" }, ctx)).content).toContain(
+      "ignore_case must be a boolean",
+    );
     expect((await executeTool("grep", { pattern: "zzz-not-here" }, ctx)).content).toContain("No matches found.");
+  });
+
+  test("grep handles CRLF, exact result limits, abort and notes after clipping", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "crlf.txt"), "hello line\r\nbeta\r\n");
+    const crlf = await executeTool("grep", { pattern: "^hello line$" }, ctx);
+    expect(crlf.isError).toBeFalsy();
+    expect(crlf.content).toContain("crlf.txt:1: hello line");
+    expect(crlf.content).not.toContain("\r");
+
+    const exact = await executeTool("grep", { pattern: "const Beta", max_results: 1 }, ctx);
+    expect(exact.content).toContain("src/a.ts:3: const Beta = 2;");
+    expect(exact.content).not.toContain("stopped after");
+    expect(exact.meta).toMatchObject({ matches: 1, truncated: false });
+
+    const many = path.join(workspace, "many.txt");
+    await fs.writeFile(many, Array.from({ length: 450 }, () => "alpha many").join("\n"));
+    const clipped = await executeTool("grep", { pattern: "alpha", max_results: 500 }, ctx);
+    expect(clipped.content).toContain("... 54 more lines");
+    expect(clipped.content).toContain("skipped 3 sensitive credential paths");
+
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(
+      grepTool.execute({ pattern: "alpha", max_results: 1 }, { cwd: workspace, mode: "auto", signal: aborted.signal }),
+    ).rejects.toThrow("aborted");
   });
 
   test("glob lists matching workspace files sorted, scoped and capped", async () => {
@@ -469,12 +535,22 @@ describe("grep and glob search tools", () => {
     const allFiles = await executeTool("glob", { pattern: "**/*", limit: 100 }, ctx);
     expect(allFiles.content).toContain("src/a.ts");
     expect(allFiles.content).toContain("src/b.js");
+    expect(allFiles.content).toContain("binary.bin");
     expect(allFiles.content).not.toContain("cert.pem");
     expect(allFiles.content).not.toContain("node_modules");
     expect(allFiles.content).not.toContain(".git/config");
     expect(allFiles.content).not.toContain("dist/out.js");
     expect(allFiles.content).not.toContain(".env");
     expect(allFiles.content).toContain("skipped");
+    const grepBinary = await executeTool("grep", { pattern: "alpha", path: "binary.bin" }, ctx);
+    expect(grepBinary.content).toBe("No matches found.");
+
+    await fs.writeFile(path.join(workspace, "a-first.txt"), "a\n");
+    await fs.writeFile(path.join(workspace, "b-mid.txt"), "b\n");
+    await fs.writeFile(path.join(workspace, "z-last.txt"), "z\n");
+    const bounded = await executeTool("glob", { pattern: "*.txt", limit: 2 }, ctx);
+    expect(bounded.content).toBe("a-first.txt\nb-mid.txt\n... truncated to 2 of 3 matches");
+    expect(bounded.meta).toMatchObject({ count: 3, shown: 2, truncated: true });
 
     const pemOnly = await executeTool("glob", { pattern: "*.pem" }, ctx);
     expect(pemOnly.content).toContain("No files found.");
@@ -495,6 +571,9 @@ describe("grep and glob search tools", () => {
   test("glob validates patterns, paths and skips symlinks", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     expect((await executeTool("glob", { pattern: "" }, ctx)).content).toContain("must not be empty");
+    expect((await executeTool("glob", { pattern: "*", path: 42 }, ctx)).content).toContain(
+      "path must be a string",
+    );
     expect((await executeTool("glob", { pattern: "*", path: "src/a.ts" }, ctx)).content).toContain(
       "not a directory",
     );
@@ -535,6 +614,28 @@ describe("bash sandbox wrapper", () => {
     expect(() => createSandboxLaunch("x", workspace, "linux", () => null)).toThrow("bwrap");
     expect(() => createSandboxLaunch("x", workspace, "win32", () => null)).toThrow("not supported");
     expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("--no-bash-sandbox");
+  });
+
+  test("bwrap keeps temp dirs writable without shadowing temp-based workspaces", () => {
+    const tmpWorkspace = createSandboxLaunch("echo hi", "/tmp/ws", "linux", () => "/usr/bin/bwrap");
+    expect(tmpWorkspace.args).toContain("--bind");
+    expect(tmpWorkspace.args).toContain("/tmp");
+    const tmpJoined = tmpWorkspace.args.join(" ");
+    expect(tmpJoined).not.toContain("--tmpfs /tmp");
+    expect(tmpJoined).toContain("--tmpfs /var/tmp");
+    expect(tmpJoined).toContain("--bind /tmp/ws /tmp/ws");
+
+    const varTmpWorkspace = createSandboxLaunch("echo hi", "/var/tmp/ws", "linux", () => "/usr/bin/bwrap");
+    const varTmpJoined = varTmpWorkspace.args.join(" ");
+    expect(varTmpJoined).not.toContain("--tmpfs /var/tmp");
+    expect(varTmpJoined).toContain("--bind /var/tmp /var/tmp");
+    expect(varTmpJoined).toContain("--tmpfs /tmp");
+
+    const homeWorkspace = createSandboxLaunch("echo hi", "/home/user/project", "linux", () => "/usr/bin/bwrap");
+    const homeJoined = homeWorkspace.args.join(" ");
+    expect(homeJoined).toContain("--tmpfs /tmp");
+    expect(homeJoined).toContain("--tmpfs /var/tmp");
+    expect(homeJoined).not.toMatch(/--bind \/(?:var\/)?tmp /);
   });
 
   test("bash uses the opt-in sandbox on macOS when available and unsandboxed by default", async () => {

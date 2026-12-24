@@ -13,7 +13,7 @@ export const globTool: Tool = {
   definition: {
     name: "glob",
     description:
-      "Find workspace files matching a glob pattern (e.g. **/*.ts or src/**/*.test.ts). Pattern is matched relative to the optional path directory; results are returned relative to the workspace root, sorted and capped. Skips .git, node_modules, build/dist dirs, symlinks and sensitive credential files by default.",
+      "Find workspace files matching a glob pattern (e.g. **/*.ts or src/**/*.test.ts). Pattern is matched relative to the optional path directory; results are returned relative to the workspace root, sorted and capped. Skips .git, node_modules, build/dist dirs, symlinks and sensitive credential files by default. Matches file names without reading file contents.",
     parameters: {
       type: "object",
       properties: {
@@ -36,6 +36,7 @@ export const globTool: Tool = {
   async execute(args, ctx): Promise<ToolResult> {
     const pattern = requireString(args, "pattern");
     if (pattern.trim() === "") throw new Error("pattern must not be empty");
+    if (args.path !== undefined && typeof args.path !== "string") throw new Error("path must be a string");
     let matcher: Bun.Glob;
     try {
       matcher = new Bun.Glob(pattern);
@@ -54,33 +55,52 @@ export const globTool: Tool = {
     }
 
     const matches: string[] = [];
+    let totalMatches = 0;
     let skippedSensitive = 0;
-    await walkFiles(root, target, (file) => {
-      if (ctx.signal?.aborted) throw new Error("aborted");
-      const relSearch = relativeToSearchRoot(target, file.full);
-      if (!matcher.match(relSearch)) return;
-      if (!ctx.allowSensitive && isSensitivePath(file.rel)) {
-        skippedSensitive++;
-        return;
+    let truncated = false;
+    const addMatch = (rel: string) => {
+      totalMatches++;
+      const insertAt = matches.findIndex((existing) => existing > rel);
+      if (insertAt === -1) matches.push(rel);
+      else matches.splice(insertAt, 0, rel);
+      if (matches.length > limit) {
+        matches.pop();
+        truncated = true;
       }
-      matches.push(file.rel);
-    });
+    };
 
-    matches.sort();
-    const truncated = matches.length > limit;
-    const shown = matches.slice(0, limit);
+    await walkFiles(
+      root,
+      target,
+      (file) => {
+        if (ctx.signal?.aborted) throw new Error("aborted");
+        const relSearch = relativeToSearchRoot(target, file.full);
+        if (!matcher.match(relSearch)) return;
+        if (!ctx.allowSensitive && isSensitivePath(file.rel)) {
+          skippedSensitive++;
+          return;
+        }
+        addMatch(file.rel);
+      },
+      ctx.signal,
+    );
+
     const notes: string[] = [];
-    if (truncated) notes.push(`... truncated to ${limit} of ${matches.length} matches`);
+    if (truncated) notes.push(`... truncated to ${limit} of ${totalMatches} matches`);
     if (skippedSensitive > 0) {
       notes.push(
         `... skipped ${skippedSensitive} sensitive credential ${skippedSensitive === 1 ? "path" : "paths"} (pass --allow-sensitive to include them)`,
       );
     }
-    const raw = [...(shown.length > 0 ? shown : ["No files found."]), ...notes].join("\n");
-    const content = clipLines(raw, 400, 32_000);
+    const body = clipLines(
+      (matches.length > 0 ? matches : ["No files found."]).join("\n"),
+      400,
+      32_000,
+    );
+    const content = notes.length > 0 ? `${body}\n${notes.join("\n")}` : body;
     return {
       content,
-      meta: { count: matches.length, shown: shown.length, truncated, skippedSensitive },
+      meta: { count: totalMatches, shown: Math.min(totalMatches, limit), truncated, skippedSensitive },
     };
   },
 };

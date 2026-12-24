@@ -24,33 +24,40 @@ export interface WalkFile {
 
 /**
  * Walks regular files below `dirAbs` (inside `rootAbs`), skipping symlinks and
- * ignored dependency/build directories. Results are deterministic.
+ * ignored dependency/build directories. Results are deterministic. Returning
+ * `false` from `visit` stops the walk early; aborts throw `aborted`.
  */
 export async function walkFiles(
   rootAbs: string,
   dirAbs: string,
-  visit: (file: WalkFile) => Promise<void> | void,
-): Promise<void> {
+  visit: (file: WalkFile) => Promise<boolean | void> | boolean | void,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (signal?.aborted) throw new Error("aborted");
   let entries;
   try {
     entries = await fs.readdir(dirAbs, { withFileTypes: true });
   } catch (error) {
     if (dirAbs === rootAbs) throw error;
-    return;
+    return true;
   }
   entries.sort((a, b) => a.name.localeCompare(b.name));
   for (const entry of entries) {
+    if (signal?.aborted) throw new Error("aborted");
     if (entry.isSymbolicLink()) continue;
     const full = path.join(dirAbs, entry.name);
     if (entry.isDirectory()) {
       if (IGNORED_DIRS.has(entry.name)) continue;
-      await walkFiles(rootAbs, full, visit);
+      const keepWalking = await walkFiles(rootAbs, full, visit, signal);
+      if (!keepWalking) return false;
       continue;
     }
     if (!entry.isFile()) continue;
     const rel = toPosixPath(path.relative(rootAbs, full));
-    await visit({ full, rel });
+    const keepWalking = await visit({ full, rel });
+    if (keepWalking === false) return false;
   }
+  return true;
 }
 
 /** Path relative to a search root directory, using forward slashes. */

@@ -29,6 +29,13 @@ function graphemes(text: string): string[] {
   return Array.from(graphemeSegmenter.segment(text), (entry) => entry.segment);
 }
 
+export function clipGraphemes(text: string, max: number): string {
+  if (max <= 0) return "";
+  const parts = graphemes(text);
+  if (parts.length <= max) return text;
+  return parts.slice(0, max).join("");
+}
+
 export function truncate(s: string, max: number): string {
   if (max <= 0) return "";
   const parts = graphemes(s);
@@ -78,8 +85,9 @@ export function sanitizeTerminalText(text: string): string {
 
 export function formatRetryNotice(info: RetryInfo): string {
   const delay = info.delayMs >= 1000 ? `${(info.delayMs / 1000).toFixed(1)}s` : `${info.delayMs}ms`;
-  const reason = info.status === 429 ? `${info.reason} rate limited` : info.reason;
-  return `retry ${info.attempt}/${info.maxRetries} in ${delay} (${reason})`;
+  const reason = sanitizeTerminalText(info.reason).replace(/\s+/g, " ").trim() || "request failed";
+  const label = info.status === 429 && !/rate limit/i.test(reason) ? `${reason} rate limited` : reason;
+  return `retry ${info.attempt}/${info.maxRetries} in ${delay} (${label})`;
 }
 
 export function errorMessage(error: unknown): string {

@@ -64,11 +64,9 @@ export function createSandboxLaunch(
     if (!exec) {
       throw new Error(`bash sandbox requested but bwrap was not found; install bubblewrap or ${SANDBOX_DISABLED_HINT}`);
     }
-    const workspaceUnderTmp =
-      workspace === "/tmp" ||
-      workspace.startsWith("/tmp/") ||
-      workspace === "/var/tmp" ||
-      workspace.startsWith("/var/tmp/");
+    const inside = (base: string) => workspace === base || workspace.startsWith(`${base}/`);
+    const workspaceUnderTmp = inside("/tmp");
+    const workspaceUnderVarTmp = inside("/var/tmp");
     const args = [
       "--die-with-parent",
       "--ro-bind",
@@ -79,7 +77,12 @@ export function createSandboxLaunch(
       "--proc",
       "/proc",
     ];
-    if (!workspaceUnderTmp) args.push("--tmpfs", "/tmp");
+    // Keep temp dirs writable without shadowing a workspace that lives inside
+    // /tmp or /var/tmp: bind those trees writable in place instead of tmpfs.
+    if (workspaceUnderTmp) args.push("--bind", "/tmp", "/tmp");
+    else args.push("--tmpfs", "/tmp");
+    if (workspaceUnderVarTmp) args.push("--bind", "/var/tmp", "/var/tmp");
+    else args.push("--tmpfs", "/var/tmp");
     args.push(
       "--bind",
       workspace,

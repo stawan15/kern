@@ -6,18 +6,28 @@ const SENSITIVE_NAMES = new Set([".netrc", ".npmrc", ".pypirc", "credentials"]);
 const PUBLIC_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
 const SENSITIVE_DIRS = new Set([".ssh", ".aws", ".gnupg"]);
 
-/** True for credential-like workspace paths; public examples are allowed. */
+/** True for credential-like workspace paths; public examples are allowed outside sensitive dirs. */
 export function isSensitivePath(relPath: string): boolean {
   const normalized = relPath.replace(/\\/g, "/").replace(/^\.\//, "");
   const segments = normalized.split("/").filter(Boolean);
   if (segments.length === 0) return false;
+  if (segments.some((segment) => SENSITIVE_DIRS.has(segment.toLowerCase()))) return true;
+  if (
+    segments
+      .slice(0, -1)
+      .some((segment) => {
+        const lower = segment.toLowerCase();
+        return lower === ".env" || lower.startsWith(".env.");
+      })
+  ) {
+    return true;
+  }
   const base = (segments[segments.length - 1] ?? "").toLowerCase();
   if (PUBLIC_EXAMPLES.has(base)) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
   if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:\.|$)/.test(base)) return true;
   if (/\.(?:pem|key|p12|pfx)$/i.test(base)) return true;
-  if (SENSITIVE_NAMES.has(base)) return true;
-  return segments.some((segment) => SENSITIVE_DIRS.has(segment.toLowerCase()));
+  return SENSITIVE_NAMES.has(base);
 }
 
 export function assertPathAllowed(relPath: string, ctx: ToolContext, tool: string): void {

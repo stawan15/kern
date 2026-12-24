@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  clipGraphemes,
   clipLines,
   formatDuration,
   formatRetryNotice,
@@ -74,4 +75,15 @@ test("small formatting helpers", () => {
   expect(
     formatRetryNotice({ attempt: 2, maxRetries: 2, delayMs: 50, reason: "request timed out" }),
   ).toBe("retry 2/2 in 50ms (request timed out)");
+  expect(
+    formatRetryNotice({
+      attempt: 1,
+      maxRetries: 2,
+      delayMs: 100,
+      reason: "bad \x1b[31mred\x07\n  reason",
+    }),
+  ).toBe("retry 1/2 in 100ms (bad red reason)");
+  expect(clipGraphemes("น้ำ😀x", 2)).toBe("น้ำ😀");
+  expect(clipGraphemes("น้ำ😀x", 10)).toBe("น้ำ😀x");
+  expect(clipGraphemes("abc", 0)).toBe("");
 });
