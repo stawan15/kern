@@ -135,11 +135,14 @@ Tools (exactly six):
    (default 30s); output capped (lines/bytes); returns exit code and output;
    optional opt-in sandbox wrapper.
 5. **grep** — regex line search with `path`, `glob`, `ignore_case`,
-   `max_results`; skipped sensitive/dependency/binary files reported.
-6. **glob** — sorted workspace file matching with `path` and `limit`.
+   `max_results`; sensitive-path and result cap notes reported; binary content
+   skipped.
+6. **glob** — sorted workspace file matching with `path` and `limit`; matches
+   file names without reading contents.
 
-Search tools skip `.git`, `node_modules`, build/dist dirs, symlinks and binary
-files. Workspace boundary: file tools resolve paths against the workspace and
+Search tools skip `.git`, `node_modules`, build/dist dirs and symlinks; `grep`
+skips binary files by content, while `glob` matches file names without reading
+contents. Workspace boundary: file tools resolve paths against the workspace and
 reject paths outside it; bash runs with `cwd = workspace`. Credential-like
 paths (`.env*` except public examples, private keys, `*.pem`/`*.key`, `.ssh`,
 `.aws`, `.gnupg`, etc.) are blocked for file/search tools by default and can be
@@ -170,9 +173,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
     spinner plus active-tool/retry-wait status while busy; redraws on
     resize/tiling
-  - TUI commands: `/help`, `/model [id]`, `/status` (mode/session/usage summary),
-    `/diff` (tracked write/edit changes), `/sessions`, `/copy` (OSC 52),
-    `/clear`, `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
+  - TUI commands: `/help`, `/model [id]` (this run), `/status`
+    (mode/session/usage summary), `/diff` (tracked write/edit changes),
+    `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`, `/sandbox`,
+    `/exit`/`/quit`
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,

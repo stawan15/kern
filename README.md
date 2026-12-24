@@ -130,7 +130,7 @@ kern -p "prompt" [options]
 Interactive TUI commands:
 
 - `/help` — show commands
-- `/model [id]` — show or switch the model id for this session
+- `/model [id]` — show or switch the model id for this run
 - `/status` — mode, model, session, messages and local usage summary
 - `/diff` — files changed by `write`/`edit` in this session
 - `/sessions` — list recent saved sessions
@@ -276,13 +276,17 @@ Tools:
 - `glob` — sorted workspace file matching with optional `path` and `limit`;
   returns paths relative to the workspace root.
 
-Search tools skip `.git`, `node_modules`, `dist`, `build`, `coverage`, `.next`,
-`.turbo`, `.cache`, symlinks and binary files, and cap results/lines/bytes.
+`grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
+`.next`, `.turbo`, `.cache` and symlinks, and cap results/lines/bytes. `grep`
+skips binary files by content; `glob` matches file names without reading file
+contents.
 
 File tools (`read`, `write`, `edit`) and search tools block credential-like
 paths by default (`.env*` except `.env.example`/`.env.sample`/`.env.template`,
 `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
 `.ssh`, `.aws`, `.gnupg`, `.netrc`, `.npmrc`, `.pypirc`, `credentials`).
+Files inside sensitive directories such as `.ssh` or `.env`/`.env.*`
+directories stay blocked even when their basename looks like a public example.
 Explicit permission works with `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
 the TUI `/allow-sensitive` command; skipped search hits are reported.
 
