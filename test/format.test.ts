@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   clipLines,
   formatDuration,
+  formatRetryNotice,
   formatTokens,
   plural,
   sanitizeTerminalText,
@@ -67,4 +68,10 @@ test("small formatting helpers", () => {
   expect(formatTokens(1_500_000)).toBe("1.5m");
   expect(plural(1, "tool")).toBe("1 tool");
   expect(plural(2, "tool")).toBe("2 tools");
+  expect(
+    formatRetryNotice({ attempt: 1, maxRetries: 2, delayMs: 2000, reason: "HTTP 429", status: 429 }),
+  ).toBe("retry 1/2 in 2.0s (HTTP 429 rate limited)");
+  expect(
+    formatRetryNotice({ attempt: 2, maxRetries: 2, delayMs: 50, reason: "request timed out" }),
+  ).toBe("retry 2/2 in 50ms (request timed out)");
 });

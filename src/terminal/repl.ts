@@ -1,7 +1,7 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
-import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
+import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -21,6 +21,8 @@ export interface ReplRuntime {
   secrets: string[];
   session?: SessionWriter;
   noSession: boolean;
+  allowSensitive: boolean;
+  bashSandbox: boolean;
 }
 
 export interface ReplOptions {
@@ -65,6 +67,11 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     lastSigint = now;
     process.stdout.write("\n" + opts.style.muted("Press Ctrl-C again to exit, or type /exit.") + "\n");
     prompt();
+  });
+
+  // Keep retry/rate-limit waits visible in the plain scrollback fallback.
+  opts.agent.setOnRetry((info) => {
+    process.stdout.write(opts.style.warn(formatRetryNotice(info)) + "\n");
   });
 
   process.stdout.write(opts.banner + "\n");

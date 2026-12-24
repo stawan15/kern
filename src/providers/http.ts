@@ -1,32 +1,44 @@
+import type { RetryInfo } from "../types.ts";
+
 export interface RetryConfig {
-  /** Maximum time in milliseconds for one request including its streamed body. */
-  timeoutMs: number;
+  /** Maximum time to wait for response headers. */
+  headerTimeoutMs: number;
+  /** Maximum gap between streamed response chunks. */
+  chunkTimeoutMs: number;
   /** Number of extra attempts after the first transient failure. */
   maxRetries: number;
   /** Base delay for exponential backoff; Retry-After can override it. */
   retryDelayMs: number;
 }
 
+export type TimeoutKind = "header" | "chunk";
+
 export class RequestTimeoutError extends Error {
+  readonly kind: TimeoutKind;
   readonly timeoutMs: number;
 
-  constructor(timeoutMs: number) {
-    super(`request timed out after ${timeoutMs}ms`);
+  constructor(kind: TimeoutKind, timeoutMs: number) {
+    super(
+      kind === "header"
+        ? `request timed out waiting for response headers after ${timeoutMs}ms`
+        : `stream timed out after ${timeoutMs}ms without data`,
+    );
     this.name = "RequestTimeoutError";
+    this.kind = kind;
     this.timeoutMs = timeoutMs;
   }
 }
 
 export interface FetchWithRetryResult {
   response: Response;
-  /** True when the per-attempt timeout fired (including during body streaming). */
-  timedOut: () => boolean;
-  /** Clears the timeout timer and caller abort listener; safe to call twice. */
+  /** Clears the caller abort listener; safe to call more than once. */
   dispose: () => void;
 }
 
 const RETRYABLE_STATUS = new Set([408, 425, 429, 500, 502, 503, 504]);
 export const MAX_RETRY_DELAY_MS = 10_000;
+export const DEFAULT_HEADER_TIMEOUT_MS = 300_000;
+export const DEFAULT_CHUNK_TIMEOUT_MS = 300_000;
 
 function envInt(
   value: string | undefined,
@@ -44,8 +56,14 @@ export function retryConfigFromEnv(
   env: Record<string, string | undefined> = process.env,
   overrides: Partial<RetryConfig> = {},
 ): RetryConfig {
+  const legacyTimeout = envInt(env.KERN_TIMEOUT_MS, DEFAULT_HEADER_TIMEOUT_MS, 1, 3_600_000);
   return {
-    timeoutMs: overrides.timeoutMs ?? envInt(env.KERN_TIMEOUT_MS, 300_000, 1000, 3_600_000),
+    headerTimeoutMs:
+      overrides.headerTimeoutMs ??
+      envInt(env.KERN_HEADER_TIMEOUT_MS, legacyTimeout, 1, 3_600_000),
+    chunkTimeoutMs:
+      overrides.chunkTimeoutMs ??
+      envInt(env.KERN_CHUNK_TIMEOUT_MS, legacyTimeout, 1, 3_600_000),
     maxRetries: overrides.maxRetries ?? envInt(env.KERN_MAX_RETRIES, 2, 0, 10),
     retryDelayMs: overrides.retryDelayMs ?? envInt(env.KERN_RETRY_DELAY_MS, 500, 0, 60_000),
   };
@@ -94,91 +112,171 @@ function isAbortError(error: unknown): boolean {
   );
 }
 
+function notifyRetry(onRetry: ((info: RetryInfo) => void) | undefined, info: RetryInfo): void {
+  if (!onRetry) return;
+  try {
+    onRetry(info);
+  } catch {
+    // observer errors must not break provider retries
+  }
+}
+
 interface AttemptContext {
   controller: AbortController;
-  isTimedOut: () => boolean;
+  headerTimedOut: () => boolean;
+  clearHeaderTimer: () => void;
   dispose: () => void;
 }
 
-function createAttempt(timeoutMs: number, callerSignal?: AbortSignal | null): AttemptContext {
+function createAttempt(headerTimeoutMs: number, callerSignal?: AbortSignal | null): AttemptContext {
   const controller = new AbortController();
-  let timedOut = false;
+  let headerTimedOut = false;
+  let timerCleared = false;
+  let disposed = false;
   const timer = setTimeout(() => {
-    timedOut = true;
+    headerTimedOut = true;
     controller.abort();
-  }, timeoutMs);
+  }, headerTimeoutMs);
   const onCallerAbort = () => controller.abort();
   if (callerSignal) {
     if (callerSignal.aborted) controller.abort();
     else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
   }
-  let disposed = false;
+  const clearHeaderTimer = () => {
+    if (timerCleared) return;
+    timerCleared = true;
+    clearTimeout(timer);
+  };
   return {
     controller,
-    isTimedOut: () => timedOut,
+    headerTimedOut: () => headerTimedOut,
+    clearHeaderTimer,
     dispose: () => {
       if (disposed) return;
       disposed = true;
-      clearTimeout(timer);
+      clearHeaderTimer();
       callerSignal?.removeEventListener("abort", onCallerAbort);
     },
   };
 }
 
+/** Replaces the response body with a stream that times out between chunks. */
+function withChunkTimeout(response: Response, chunkTimeoutMs: number, controller: AbortController): Response {
+  if (!response.body) return response;
+  const reader = response.body.getReader();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let closed = false;
+  const clearTimer = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
+  const wrapped = new ReadableStream<Uint8Array>({
+    async pull(stream) {
+      let timedOut = false;
+      const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          timedOut = true;
+          controller.abort();
+          reject(new RequestTimeoutError("chunk", chunkTimeoutMs));
+        }, chunkTimeoutMs);
+      });
+      try {
+        const result = await Promise.race([reader.read(), timeout]);
+        clearTimer();
+        if (result.done) {
+          closed = true;
+          stream.close();
+          return;
+        }
+        stream.enqueue(result.value);
+      } catch (error) {
+        clearTimer();
+        if (!closed) {
+          closed = true;
+          try {
+            await reader.cancel();
+          } catch {
+            // source already aborted
+          }
+        }
+        stream.error(timedOut ? new RequestTimeoutError("chunk", chunkTimeoutMs) : error);
+      }
+    },
+    cancel(reason) {
+      clearTimer();
+      closed = true;
+      return reader.cancel(reason);
+    },
+  });
+  return new Response(wrapped, {
+    status: response.status,
+    statusText: response.statusText,
+    headers: response.headers,
+  });
+}
+
 /**
- * Fetches a provider endpoint with a per-attempt timeout and bounded retries
- * for transient network failures and retryable HTTP statuses. The timeout
- * remains active while the returned response body is consumed; callers must
- * call `dispose()` once the body has been read or cancelled. Only complete
- * responses are returned, so retries never duplicate streamed output.
+ * Fetches a provider endpoint with a header timeout and bounded retries for
+ * transient network/timeout/status failures. Once headers arrive the timeout
+ * switches to a per-chunk idle timeout enforced on the returned body. Callers
+ * must call `dispose()` after consuming or cancelling the response body.
  */
 export async function fetchWithRetry(
   url: string,
   init: RequestInit,
   config: RetryConfig,
+  onRetry?: (info: RetryInfo) => void,
 ): Promise<FetchWithRetryResult> {
   const callerSignal = init.signal;
   let lastError: unknown;
 
   for (let attempt = 0; ; attempt++) {
     if (callerSignal?.aborted) throw new Error("request aborted");
-    const ctx = createAttempt(config.timeoutMs, callerSignal);
+    const ctx = createAttempt(config.headerTimeoutMs, callerSignal);
     try {
       const response = await fetch(url, { ...init, signal: ctx.controller.signal });
-      if (response.ok) {
-        return {
-          response,
-          timedOut: ctx.isTimedOut,
-          dispose: ctx.dispose,
-        };
-      }
-      const retryable = RETRYABLE_STATUS.has(response.status) && attempt < config.maxRetries;
+      ctx.clearHeaderTimer();
+      const retryable = !response.ok && RETRYABLE_STATUS.has(response.status) && attempt < config.maxRetries;
       if (!retryable) {
-        return {
-          response,
-          timedOut: ctx.isTimedOut,
-          dispose: ctx.dispose,
-        };
+        const finalResponse = response.body
+          ? withChunkTimeout(response, config.chunkTimeoutMs, ctx.controller)
+          : response;
+        return { response: finalResponse, dispose: ctx.dispose };
       }
       const delay = retryAfterMs(response, backoffDelayMs(config, attempt));
       try {
         await response.body?.cancel();
       } catch {
-        // ignore cancellation errors on a response being discarded
+        // ignored response already gone
       }
       ctx.dispose();
+      notifyRetry(onRetry, {
+        attempt: attempt + 1,
+        maxRetries: config.maxRetries,
+        delayMs: delay,
+        reason: `HTTP ${response.status}`,
+        status: response.status,
+      });
       await sleep(delay, callerSignal);
     } catch (error) {
       ctx.dispose();
-      if (callerSignal?.aborted || isAbortError(error) && !ctx.isTimedOut()) {
+      if (callerSignal?.aborted || (isAbortError(error) && !ctx.headerTimedOut())) {
         throw new Error("request aborted");
       }
-      const timedOut = ctx.isTimedOut();
-      const failure = timedOut ? new RequestTimeoutError(config.timeoutMs) : error;
+      const timedOut = ctx.headerTimedOut();
+      const failure = timedOut ? new RequestTimeoutError("header", config.headerTimeoutMs) : error;
       lastError = failure;
-      if (!timedOut && isAbortError(error)) throw failure;
-      if (attempt >= config.maxRetries) throw failure;
-      await sleep(backoffDelayMs(config, attempt), callerSignal);
+      if ((!timedOut && isAbortError(error)) || attempt >= config.maxRetries) throw failure;
+      const delay = backoffDelayMs(config, attempt);
+      notifyRetry(onRetry, {
+        attempt: attempt + 1,
+        maxRetries: config.maxRetries,
+        delayMs: delay,
+        reason: failure instanceof Error ? failure.message : "network error",
+      });
+      await sleep(delay, callerSignal);
     }
   }
   throw lastError instanceof Error ? lastError : new Error("provider request failed");

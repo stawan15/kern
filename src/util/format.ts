@@ -1,3 +1,5 @@
+import type { RetryInfo } from "../types.ts";
+
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))}ms`;
   const seconds = ms / 1000;
@@ -72,6 +74,12 @@ export function sanitizeTerminalText(text: string): string {
     .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
     .replace(/\x1b[ -/]*[0-~]/g, "")
     .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, "");
+}
+
+export function formatRetryNotice(info: RetryInfo): string {
+  const delay = info.delayMs >= 1000 ? `${(info.delayMs / 1000).toFixed(1)}s` : `${info.delayMs}ms`;
+  const reason = info.status === 429 ? `${info.reason} rate limited` : info.reason;
+  return `retry ${info.attempt}/${info.maxRetries} in ${delay} (${reason})`;
 }
 
 export function errorMessage(error: unknown): string {
