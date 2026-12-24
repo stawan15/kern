@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthropic.ts";
 import { ConfigError, ProviderError, resolveProvider } from "../src/providers/index.ts";
+import { retryConfigFromEnv } from "../src/providers/http.ts";
 import { mapOpenAIMessages, OpenAIProvider } from "../src/providers/openai.ts";
 import type { ChatRequest, Message, StreamEvent, ToolSchema } from "../src/types.ts";
 import { VERSION } from "../src/version.ts";
@@ -32,6 +33,29 @@ async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[
 const servers: ReturnType<typeof Bun.serve>[] = [];
 afterEach(() => {
   while (servers.length > 0) servers.pop()?.stop(true);
+});
+
+test("retryConfigFromEnv validates env values and applies defaults", () => {
+  expect(retryConfigFromEnv({})).toEqual({ timeoutMs: 300_000, maxRetries: 2, retryDelayMs: 500 });
+  expect(
+    retryConfigFromEnv({
+      KERN_TIMEOUT_MS: "5000",
+      KERN_MAX_RETRIES: "4",
+      KERN_RETRY_DELAY_MS: "25",
+    }),
+  ).toEqual({ timeoutMs: 5000, maxRetries: 4, retryDelayMs: 25 });
+  expect(
+    retryConfigFromEnv({
+      KERN_TIMEOUT_MS: "nope",
+      KERN_MAX_RETRIES: "99",
+      KERN_RETRY_DELAY_MS: "-1",
+    }),
+  ).toEqual({ timeoutMs: 300_000, maxRetries: 2, retryDelayMs: 500 });
+  expect(retryConfigFromEnv({ KERN_MAX_RETRIES: "0", KERN_RETRY_DELAY_MS: "0" })).toEqual({
+    timeoutMs: 300_000,
+    maxRetries: 0,
+    retryDelayMs: 0,
+  });
 });
 
 describe("OpenAI-compatible provider", () => {
@@ -106,6 +130,110 @@ describe("OpenAI-compatible provider", () => {
     expect(await collect(provider.stream(request))).toEqual([]);
     expect(seenUserAgent).toBe(`kern/${VERSION}`);
     expect(seenSession).toBe("ses_abc123");
+  });
+
+  test("retries transient HTTP failures and then streams successfully", async () => {
+    let attempts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        attempts++;
+        if (attempts < 3) return new Response("temporarily busy", { status: 503 });
+        return sseBody([
+          JSON.stringify({ choices: [{ delta: { content: "after retry" } }] }),
+          "[DONE]",
+        ]);
+      },
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      apiKey: "k",
+      retry: { maxRetries: 2, retryDelayMs: 1, timeoutMs: 2000 },
+    });
+    const events = await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+    expect(attempts).toBe(3);
+    expect(events.filter((e) => e.type === "text").map((e) => (e.type === "text" ? e.text : ""))).toEqual([
+      "after retry",
+    ]);
+  });
+
+  test("honors Retry-After and does not retry non-retryable 4xx responses", async () => {
+    let attempts = 0;
+    const rateLimited = Bun.serve({
+      port: 0,
+      fetch() {
+        attempts++;
+        if (attempts === 1) return new Response("slow down", { status: 429, headers: { "retry-after": "0" } });
+        return sseBody([JSON.stringify({ choices: [{ delta: { content: "ok" } }] }), "[DONE]"]);
+      },
+    });
+    servers.push(rateLimited);
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${rateLimited.port}/v1`,
+      apiKey: "k",
+      retry: { maxRetries: 2, retryDelayMs: 1, timeoutMs: 2000 },
+    });
+    const events = await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+    expect(attempts).toBe(2);
+    expect(events.some((e) => e.type === "text" && e.text === "ok")).toBe(true);
+
+    let badAttempts = 0;
+    const unauthorized = Bun.serve({
+      port: 0,
+      fetch() {
+        badAttempts++;
+        return new Response("bad key", { status: 401 });
+      },
+    });
+    servers.push(unauthorized);
+    const badProvider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${unauthorized.port}/v1`,
+      apiKey: "bad",
+      retry: { maxRetries: 3, retryDelayMs: 1, timeoutMs: 2000 },
+    });
+    await expect(collect(badProvider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(ProviderError);
+    expect(badAttempts).toBe(1);
+  });
+
+  test("times out stalled requests and maps abort without retrying", async () => {
+    const slow = Bun.serve({
+      port: 0,
+      async fetch() {
+        await Bun.sleep(200);
+        return sseBody(["[DONE]"]);
+      },
+    });
+    servers.push(slow);
+    const timed = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${slow.port}/v1`,
+      apiKey: "k",
+      retry: { maxRetries: 0, retryDelayMs: 1, timeoutMs: 25 },
+    });
+    await expect(collect(timed.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow(
+      "request timed out after 25ms",
+    );
+
+    let attempts = 0;
+    const server = Bun.serve({
+      port: 0,
+      fetch() {
+        attempts++;
+        return sseBody(["[DONE]"]);
+      },
+    });
+    servers.push(server);
+    const aborted = new AbortController();
+    aborted.abort();
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      apiKey: "k",
+      retry: { maxRetries: 2, retryDelayMs: 1, timeoutMs: 500 },
+    });
+    await expect(
+      collect(provider.stream({ ...req([{ role: "user", content: "hi" }]), signal: aborted.signal })),
+    ).rejects.toThrow("request aborted");
+    expect(attempts).toBe(0);
   });
 
   test("throws a readable ProviderError on HTTP errors", async () => {

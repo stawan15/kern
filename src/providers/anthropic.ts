@@ -3,10 +3,13 @@ import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
 import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
+import { fetchWithRetry, RequestTimeoutError, retryConfigFromEnv, type RetryConfig } from "./http.ts";
 
 export interface AnthropicProviderOptions {
   baseUrl: string;
   apiKey: string;
+  /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
+  retry?: Partial<RetryConfig>;
 }
 
 interface AnthropicBlock {
@@ -76,10 +79,12 @@ export class AnthropicProvider implements Provider {
   readonly id = "anthropic";
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly retry: RetryConfig;
 
   constructor(opts: AnthropicProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
+    this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
 
   private endpoint(): string {
@@ -102,19 +107,24 @@ export class AnthropicProvider implements Provider {
 
     let res: Response;
     try {
-      res = await fetch(this.endpoint(), {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "User-Agent": `kern/${VERSION}`,
-          "x-api-key": this.apiKey,
-          "anthropic-version": "2023-06-01",
+      res = await fetchWithRetry(
+        this.endpoint(),
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "User-Agent": `kern/${VERSION}`,
+            "x-api-key": this.apiKey,
+            "anthropic-version": "2023-06-01",
+          },
+          body: JSON.stringify(body),
+          signal: req.signal ?? null,
         },
-        body: JSON.stringify(body),
-        ...(req.signal ? { signal: req.signal } : {}),
-      });
+        this.retry,
+      );
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
+      if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
       throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
     }
     if (!res.ok) {

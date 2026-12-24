@@ -3,6 +3,7 @@ import { truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
 import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
+import { fetchWithRetry, RequestTimeoutError, retryConfigFromEnv, type RetryConfig } from "./http.ts";
 
 export interface OpenAIProviderOptions {
   baseUrl: string;
@@ -10,6 +11,8 @@ export interface OpenAIProviderOptions {
   headers?: Record<string, string>;
   /** Optional header that receives ChatRequest.sessionId (for example x-opencode-session). */
   sessionHeader?: string;
+  /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
+  retry?: Partial<RetryConfig>;
 }
 
 function parseArguments(raw: string): Record<string, unknown> {
@@ -64,12 +67,14 @@ export class OpenAIProvider implements Provider {
   private readonly apiKey: string;
   private readonly extraHeaders: Record<string, string>;
   private readonly sessionHeader?: string;
+  private readonly retry: RetryConfig;
 
   constructor(opts: OpenAIProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
     this.extraHeaders = opts.headers ?? {};
     if (opts.sessionHeader) this.sessionHeader = opts.sessionHeader;
+    this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
 
   async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
@@ -94,14 +99,19 @@ export class OpenAIProvider implements Provider {
 
     let res: Response;
     try {
-      res = await fetch(url, {
-        method: "POST",
-        headers,
-        body: JSON.stringify(body),
-        ...(req.signal ? { signal: req.signal } : {}),
-      });
+      res = await fetchWithRetry(
+        url,
+        {
+          method: "POST",
+          headers,
+          body: JSON.stringify(body),
+          signal: req.signal ?? null,
+        },
+        this.retry,
+      );
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
+      if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
       throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
     }
     if (!res.ok) {
