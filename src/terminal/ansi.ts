@@ -46,62 +46,203 @@ export function tailToWidth(text: string, width: number): string {
   return prefix + out;
 }
 
-function wrapSingleLine(text: string, maxWidth: number): string[] {
-  if (text === "") return [""];
+interface Atom {
+  ch: string;
+  sgr: string;
+  width: number;
+}
 
-  const lines: string[] = [];
-  let current = "";
-  let currentWidth = 0;
-  let active = "";
+function atomize(text: string, maxWidth: number, initialActive = ""): { atoms: Atom[]; active: string } {
+  const atoms: Atom[] = [];
+  let active = initialActive;
+  let last = 0;
 
-  const pushCluster = (cluster: string, w: number) => {
-    let text = cluster;
-    let width = w;
-    if (width > maxWidth) {
-      // No single grapheme can fit the requested cell width; keep bounds with
-      // an ASCII placeholder rather than overflowing the frame.
-      text = "?";
-      width = 1;
+  const pushSegment = (segment: string) => {
+    for (const cluster of graphemes(segment)) {
+      let ch = cluster;
+      let width = displayWidth(cluster);
+      if (width > maxWidth) {
+        ch = "?";
+        width = 1;
+      }
+      atoms.push({ ch, sgr: active, width });
     }
-    if (currentWidth > 0 && currentWidth + width > maxWidth) {
-      lines.push(current + (active ? "\x1b[0m" : ""));
-      current = active;
-      currentWidth = 0;
-    }
-    current += text;
-    currentWidth += width;
   };
 
-  let last = 0;
   SGR.lastIndex = 0;
   let match: RegExpExecArray | null;
-  const pushPlain = (segment: string) => {
-    for (const cluster of graphemes(segment)) {
-      pushCluster(cluster, displayWidth(cluster));
-    }
-  };
-
   while ((match = SGR.exec(text)) !== null) {
-    if (match.index > last) pushPlain(text.slice(last, match.index));
-    current += match[0];
+    if (match.index > last) pushSegment(text.slice(last, match.index));
     if (match[0] === "\x1b[0m") active = "";
     else active += match[0];
     last = match.index + match[0].length;
   }
-  if (last < text.length) pushPlain(text.slice(last));
-  lines.push(current);
-  return lines;
+  if (last < text.length) pushSegment(text.slice(last));
+  return { atoms, active };
+}
+
+function atomLine(atoms: Atom[]): string {
+  if (atoms.length === 0) return "";
+  let out = "";
+  let current = "";
+  for (const atom of atoms) {
+    if (atom.sgr !== current) {
+      if (current) out += "\x1b[0m";
+      if (atom.sgr) out += atom.sgr;
+      current = atom.sgr;
+    }
+    out += atom.ch;
+  }
+  if (current) out += "\x1b[0m";
+  return out;
+}
+
+const isSpaceAtom = (atom: Atom): boolean => atom.ch === " ";
+
+/** Groups atoms into word units with trailing spaces attached to the word. */
+function atomUnits(atoms: Atom[]): Atom[][] {
+  const units: Atom[][] = [];
+  let i = 0;
+  while (i < atoms.length) {
+    const unit: Atom[] = [];
+    if (units.length === 0) {
+      while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
+        unit.push(atoms[i]!);
+        i++;
+      }
+    }
+    while (i < atoms.length && !isSpaceAtom(atoms[i]!)) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    while (i < atoms.length && isSpaceAtom(atoms[i]!)) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    if (unit.length === 0 && i < atoms.length) {
+      unit.push(atoms[i]!);
+      i++;
+    }
+    if (unit.length > 0) units.push(unit);
+  }
+  return units;
+}
+
+function sumWidth(atoms: Atom[]): number {
+  let width = 0;
+  for (const atom of atoms) width += atom.width;
+  return width;
+}
+
+function splitUnit(unit: Atom[]): { lead: Atom[]; word: Atom[]; trail: Atom[] } {
+  let start = 0;
+  while (start < unit.length && isSpaceAtom(unit[start]!)) start++;
+  let end = unit.length;
+  while (end > start && isSpaceAtom(unit[end - 1]!)) end--;
+  return { lead: unit.slice(0, start), word: unit.slice(start, end), trail: unit.slice(end) };
+}
+
+function layoutAtoms(atoms: Atom[], maxWidth: number): string[] {
+  if (atoms.length === 0) return [""];
+  const units = atomUnits(atoms);
+  const lines: Atom[][] = [];
+  let line: Atom[] = [];
+  let lineWidth = 0;
+
+  const pushLine = () => {
+    lines.push(line);
+    line = [];
+    lineWidth = 0;
+  };
+
+  for (const unit of units) {
+    const unitWidth = sumWidth(unit);
+
+    if (unitWidth <= maxWidth) {
+      if (lineWidth === 0) {
+        line.push(...unit);
+        lineWidth = unitWidth;
+        continue;
+      }
+      if (lineWidth + unitWidth <= maxWidth) {
+        line.push(...unit);
+        lineWidth += unitWidth;
+        continue;
+      }
+      const { word, trail } = splitUnit(unit);
+      const wordWidth = sumWidth(word);
+      if (word.length > 0 && lineWidth + wordWidth <= maxWidth) {
+        line.push(...word);
+        lineWidth += wordWidth;
+        for (const atom of trail) {
+          if (lineWidth + atom.width > maxWidth) break;
+          line.push(atom);
+          lineWidth += atom.width;
+        }
+        continue;
+      }
+      pushLine();
+      line.push(...unit);
+      lineWidth = unitWidth;
+      continue;
+    }
+
+    if (lineWidth > 0) pushLine();
+    const { lead, word, trail } = splitUnit(unit);
+    const wordWidth = sumWidth(word);
+    if (word.length > 0 && wordWidth <= maxWidth) {
+      const maxLead = Math.max(0, maxWidth - wordWidth);
+      let leadUsed = 0;
+      for (const atom of lead) {
+        if (leadUsed + atom.width > maxLead) break;
+        line.push(atom);
+        leadUsed += atom.width;
+      }
+      line.push(...word);
+      lineWidth = leadUsed + wordWidth;
+      for (const atom of trail) {
+        if (lineWidth + atom.width > maxWidth) break;
+        line.push(atom);
+        lineWidth += atom.width;
+      }
+      continue;
+    }
+
+    let chunk: Atom[] = [];
+    let chunkWidth = 0;
+    for (const atom of unit) {
+      if (chunkWidth > 0 && chunkWidth + atom.width > maxWidth) {
+        lines.push(chunk);
+        chunk = [];
+        chunkWidth = 0;
+        if (isSpaceAtom(atom)) continue;
+      }
+      if (chunkWidth === 0 && isSpaceAtom(atom) && lines.length > 0) continue;
+      chunk.push(atom);
+      chunkWidth += atom.width;
+    }
+    line = chunk;
+    lineWidth = chunkWidth;
+  }
+  if (line.length > 0 || lines.length === 0) lines.push(line);
+  return lines.map(atomLine);
 }
 
 /**
  * Wraps styled text to a terminal width, preserving SGR state across wrapped
- * lines. Embedded newlines always start a new line, tabs expand to four
- * spaces, and visible output is the same text with no cluster splitting.
+ * lines and embedded newlines. Wrapping prefers word boundaries, keeps
+ * indentation where it fits, only splits long tokens when necessary, expands
+ * tabs to four spaces, and never splits grapheme clusters.
  */
 export function wrapAnsiLine(line: string, width: number): string[] {
   const maxWidth = Math.max(1, Math.floor(width));
   const parts = line.replace(/\t/g, "    ").split("\n");
   const lines: string[] = [];
-  for (const part of parts) lines.push(...wrapSingleLine(part, maxWidth));
+  let active = "";
+  for (const part of parts) {
+    const result = atomize(part, maxWidth, active);
+    lines.push(...layoutAtoms(result.atoms, maxWidth));
+    active = result.active;
+  }
   return lines;
 }

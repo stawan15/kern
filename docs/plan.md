@@ -134,7 +134,7 @@ read implicitly; secrets are never stored in config or sessions.
     mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the matching assets)
   - welcome notice card with vertical accent bar and `esc to dismiss`, or a
     resumed-session notice; transcript viewport with markdown answers, user
-    `>` lines, tool lines and receipts; PgUp/PgDn scroll
+    `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll
   - full-width input box with thin rules, accent `>` prompt, placeholder,
     and a footer with key hints on the left and `mode · model` on the right
   - raw input editing (arrows/Home/End/Delete/Backspace, Ctrl-U/K/W, history

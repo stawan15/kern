@@ -98,6 +98,57 @@ describe("markdown line renderer", () => {
     expect(out).toEqual(["before", null, "  const x = 1;", null, "    indented();", null, "", "after"]);
   });
 
+  test("inline markdown nests bold around code and links, and keeps escapes literal", () => {
+    const nested = formatMarkdownLine(
+      "- **`src/cli.ts` / `args.ts`** — flags and [**`kern` docs**](https://x.test) plus **bold `code`**",
+      plain,
+      createLineState(),
+    );
+    expect(nested).toBe("- src/cli.ts / args.ts — flags and kern docs (https://x.test) plus bold code");
+    expect(nested).not.toContain("**");
+    expect(nested).not.toContain("`");
+
+    const colored = formatMarkdownLine(
+      "- **`src/cli.ts` / `args.ts`** and [link](https://x.test)",
+      color,
+      createLineState(),
+    );
+    expect(colored).toContain("\x1b[1m");
+    expect(colored).toContain("\x1b[33m");
+    expect(colored?.replace(/\x1b\[[0-9;]*m/g, "")).toBe("- src/cli.ts / args.ts and link (https://x.test)");
+
+    expect(formatMarkdownLine("\\*\\*literal\\*\\* and **open", plain, createLineState())).toBe(
+      "**literal** and **open",
+    );
+  });
+
+  test("double-underscore bold does not mangle dunder filenames", () => {
+    const state = createLineState();
+    for (const literal of [
+      "src/__init__.py",
+      "pkg/__main__.py",
+      "foo.__init__",
+      "foo_bar.py",
+      "foo__bar__baz.ts",
+    ]) {
+      expect(formatMarkdownLine(literal, plain, state)).toBe(literal);
+    }
+    expect(formatMarkdownLine("__bold__ and __bold__, ok", plain, state)).toBe("bold and bold, ok");
+    expect(formatMarkdownLine("__bold__.", plain, state)).toBe("bold.");
+    expect(formatMarkdownLine("(__bold__)", plain, state)).toBe("(bold)");
+    expect(formatMarkdownLine("**__bold__**", plain, state)).toBe("bold");
+  });
+
+  test("inline parser finishes linear work on long malformed markup", () => {
+    const state = createLineState();
+    const brackets = "[".repeat(4000);
+    expect(formatMarkdownLine(brackets, plain, state)).toBe(brackets);
+    const stars = "**" + "a".repeat(4000);
+    expect(formatMarkdownLine(stars, plain, state)).toBe(stars);
+    const links = "[a](".repeat(1000);
+    expect(formatMarkdownLine(links, plain, state)).toBe(links);
+  });
+
   test("colored inline markdown carries ANSI but stripping it yields the same text", () => {
     const out = formatMarkdownLine("Use `code` and **bold** [docs](https://x.test)", color, createLineState());
     expect(out).toContain("\x1b[");
