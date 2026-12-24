@@ -9,7 +9,8 @@ export const OUTPUT_MAX_BYTES = 32_000;
 export function formatSearchOutput(lines: string[], emptyMessage: string, notes: string[]): string {
   const suffix = notes.length > 0 ? `\n${notes.join("\n")}` : "";
   const suffixBytes = Buffer.byteLength(suffix, "utf8");
-  const lineReserve = notes.length > 0 ? notes.length + 1 : 0;
+  // Always reserve one line for clipLines' own truncation note.
+  const lineReserve = notes.length + 1;
   // Leave headroom for clipLines' own truncation note so the final content
   // still respects the byte cap.
   const body = clipLines(

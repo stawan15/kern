@@ -6,6 +6,7 @@ import path from "node:path";
 import { executeTool, TOOLS } from "../src/tools/index.ts";
 import { grepTool } from "../src/tools/grep.ts";
 import { createSandboxLaunch } from "../src/tools/sandbox.ts";
+import { formatSearchOutput, OUTPUT_MAX_LINES } from "../src/tools/search.ts";
 import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
 
 const RUN_IN_WORKSPACE = `bun -e "console.log('hello'); console.log(process.cwd())"`;
@@ -528,6 +529,30 @@ describe("grep and glob search tools", () => {
     await expect(
       grepTool.execute({ pattern: "alpha", max_results: 1 }, { cwd: workspace, mode: "auto", signal: aborted.signal }),
     ).rejects.toThrow("aborted");
+  });
+
+  test("formatSearchOutput and grep respect line/byte caps without notes", async () => {
+    const lines = Array.from({ length: 450 }, (_, index) => `line-${index + 1}`);
+    const formatted = formatSearchOutput(lines, "empty", []);
+    expect(formatted.split("\n")).toHaveLength(OUTPUT_MAX_LINES);
+    expect(formatted).toContain("... 51 more lines");
+    expect(Buffer.byteLength(formatted, "utf8")).toBeLessThanOrEqual(32_000);
+    const byteHeavy = formatSearchOutput(Array.from({ length: 10 }, () => "x".repeat(5000)), "empty", []);
+    expect(Buffer.byteLength(byteHeavy, "utf8")).toBeLessThanOrEqual(32_000);
+    expect(byteHeavy.split("\n").length).toBeLessThanOrEqual(OUTPUT_MAX_LINES);
+
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.mkdir(path.join(workspace, "clean"), { recursive: true });
+    await fs.writeFile(
+      path.join(workspace, "clean", "needles.txt"),
+      Array.from({ length: 450 }, (_, index) => `needle ${index + 1}`).join("\n"),
+    );
+    const result = await executeTool("grep", { pattern: "needle", path: "clean", max_results: 500 }, ctx);
+    expect(result.isError).toBeFalsy();
+    expect(result.content.split("\n")).toHaveLength(OUTPUT_MAX_LINES);
+    expect(result.content).toContain("... 51 more lines");
+    expect(Buffer.byteLength(result.content, "utf8")).toBeLessThanOrEqual(32_000);
+    expect(result.content).not.toContain("sensitive credential");
   });
 
   test("glob lists matching workspace files sorted, scoped and capped", async () => {
