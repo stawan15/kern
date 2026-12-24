@@ -34,6 +34,22 @@ function skipCodeSpan(text: string, index: number): number {
   return close < 0 ? index + ticks : close + ticks;
 }
 
+function dunderOpenAllowed(text: string, index: number): boolean {
+  const before = text[index - 1] ?? "";
+  return before === "" || !/[A-Za-z0-9_./\\]/.test(before);
+}
+
+function dunderCloseAllowed(text: string, afterIndex: number): boolean {
+  const next = text[afterIndex] ?? "";
+  if (next === "") return true;
+  if (/[A-Za-z0-9_/\\]/.test(next)) return false;
+  if (next === ".") {
+    const after = text[afterIndex + 1] ?? "";
+    if (/[A-Za-z0-9_]/.test(after)) return false;
+  }
+  return true;
+}
+
 function findBoldClose(text: string, from: number, marker: string): number {
   let i = from;
   while (i < text.length) {
@@ -46,12 +62,9 @@ function findBoldClose(text: string, from: number, marker: string): number {
       continue;
     }
     if (text.startsWith(marker, i)) {
-      if (marker === "__") {
-        const next = text[i + 2] ?? "";
-        if (/[A-Za-z0-9_]/.test(next)) {
-          i++;
-          continue;
-        }
+      if (marker === "__" && !dunderCloseAllowed(text, i + 2)) {
+        i++;
+        continue;
       }
       return i;
     }
@@ -65,6 +78,8 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
   let out = "";
   let plain = "";
   let i = 0;
+  let noBracketAfter = -1;
+  let noParenAfter = -1;
 
   const flush = () => {
     if (plain) {
@@ -85,7 +100,8 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
 
     if (ch === "`") {
       const end = skipCodeSpan(text, i);
-      const ticks = text[i + 1] === "`" ? (text.slice(i).match(/^`+/) ?? ["`"])[0].length : 1;
+      let ticks = 1;
+      while (text[i + ticks] === "`") ticks++;
       if (end > i + ticks && text.slice(end - ticks, end) === "`".repeat(ticks)) {
         flush();
         const code = text.slice(i + ticks, end - ticks);
@@ -103,13 +119,10 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
 
     if ((ch === "*" || ch === "_") && next === ch) {
       const marker = ch + ch;
-      if (marker === "__") {
-        const before = text[i - 1] ?? "";
-        if (/[A-Za-z0-9_]/.test(before)) {
-          plain += marker;
-          i += 2;
-          continue;
-        }
+      if (marker === "__" && !dunderOpenAllowed(text, i)) {
+        plain += marker;
+        i += 2;
+        continue;
       }
       const close = findBoldClose(text, i + 2, marker);
       if (close > i + 2) {
@@ -125,43 +138,50 @@ function parseInline(text: string, style: Style, ctx: InlineContext, depth = 0):
 
     if (ch === "[") {
       let labelEnd = -1;
-      let j = i + 1;
-      while (j < text.length) {
-        if (text[j] === "\\") {
-          j += 2;
-          continue;
-        }
-        if (text[j] === "`") {
-          j = skipCodeSpan(text, j);
-          continue;
-        }
-        if (text[j] === "]") {
-          labelEnd = j;
-          break;
-        }
-        j++;
-      }
-      if (labelEnd > i && text[labelEnd + 1] === "(") {
-        let parens = 1;
-        let k = labelEnd + 2;
-        let urlEnd = -1;
-        while (k < text.length) {
-          const c = text[k] ?? "";
-          if (c === "\\") {
-            k += 2;
+      if (noBracketAfter === -1 || i < noBracketAfter) {
+        let j = i + 1;
+        while (j < text.length) {
+          if (text[j] === "\\") {
+            j += 2;
             continue;
           }
-          if (c === "(") parens++;
-          else if (c === ")") {
-            parens--;
-            if (parens === 0) {
-              urlEnd = k;
-              break;
-            }
+          if (text[j] === "`") {
+            j = skipCodeSpan(text, j);
+            continue;
           }
-          k++;
+          if (text[j] === "]") {
+            labelEnd = j;
+            break;
+          }
+          j++;
         }
-        if (urlEnd > labelEnd + 2) {
+        if (labelEnd < 0) noBracketAfter = i;
+      }
+      if (labelEnd > i && text[labelEnd + 1] === "(") {
+        let urlEnd = -1;
+        const urlStart = labelEnd + 2;
+        if (noParenAfter === -1 || urlStart < noParenAfter) {
+          let parens = 1;
+          let k = urlStart;
+          while (k < text.length) {
+            const c = text[k] ?? "";
+            if (c === "\\") {
+              k += 2;
+              continue;
+            }
+            if (c === "(") parens++;
+            else if (c === ")") {
+              parens--;
+              if (parens === 0) {
+                urlEnd = k;
+                break;
+              }
+            }
+            k++;
+          }
+          if (urlEnd < 0) noParenAfter = urlStart;
+        }
+        if (urlEnd > urlStart) {
           flush();
           const label = text.slice(i + 1, labelEnd);
           const url = text.slice(labelEnd + 2, urlEnd);

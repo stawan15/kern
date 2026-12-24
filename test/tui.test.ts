@@ -110,6 +110,35 @@ test("TuiInputParser handles bracketed paste split across chunks", () => {
   ]);
 });
 
+test("TuiInputParser parses mouse wheel events and ignores clicks", () => {
+  const parser = new TuiInputParser();
+  expect(parser.feed("\x1b[<64;12;8M")).toEqual([{ name: "wheelup" }]);
+  expect(parser.feed("\x1b[<65;12;8M")).toEqual([{ name: "wheeldown" }]);
+  expect(parser.feed("\x1b[<68;12;8M")).toEqual([{ name: "wheelup" }]);
+  expect(parser.feed("\x1b[<0;4;5M\x1b[<0;4;5m")).toEqual([]);
+  expect(parser.feed("\x1b[<64;12")).toEqual([]);
+  expect(parser.feed(";8M")).toEqual([{ name: "wheelup" }]);
+});
+
+test("TuiModel wheel scrolling moves transcript instead of input history", () => {
+  const model = new TuiModel();
+  model.history = ["old prompt"];
+  model.setInput("draft");
+  const pageup = model.handleKey({ name: "wheelup" });
+  expect(pageup).toBeNull();
+  expect(model.scrollOffset).toBe(3);
+  expect(model.inputText()).toBe("draft");
+  model.handleKey({ name: "wheelup" });
+  expect(model.scrollOffset).toBe(6);
+  model.handleKey({ name: "wheeldown" });
+  expect(model.scrollOffset).toBe(3);
+  model.handleKey({ name: "wheeldown" });
+  model.handleKey({ name: "wheeldown" });
+  expect(model.scrollOffset).toBe(0);
+  expect(model.inputText()).toBe("draft");
+  expect(model.historyIndex).toBe(-1);
+});
+
 test("TuiModel edits input by code point and keeps history", () => {
   const model = new TuiModel();
   const parser = new TuiInputParser();
@@ -386,6 +415,28 @@ test("renderTuiFrame keeps multiline errors/notices inside fixed single-line row
   expect(text).toContain("first line");
   expect(text).toContain("second line");
   expect(text).toContain("│ Commands");
+});
+
+test("renderTuiFrame sanitizes list indentation and keeps over-indented lists bounded", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.pushItem({ kind: "assistant", text: "\t- tab indented\r item" });
+  model.pushItem({ kind: "assistant", text: `${" ".repeat(60)}- over indented item with words` });
+  model.pushItem({
+    kind: "assistant",
+    text: "1234567890123456789012345678901234567890. long numeric marker",
+  });
+  const frame = renderTuiFrame(frameOptions(model, { width: 40, height: 24 }));
+  for (const line of frame.lines) {
+    expect(line).not.toContain("\r");
+    expect(displayWidth(line)).toBeLessThanOrEqual(40);
+  }
+  const text = frame.lines.join("\n");
+  expect(text).toContain("- tab indented item");
+  expect(text).toContain("- over");
+  expect(text).toContain("indented");
+  expect(text).toContain("words");
+  expect(text).toContain("marker");
 });
 
 test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {

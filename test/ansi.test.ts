@@ -57,6 +57,24 @@ test("wrapAnsiLine wraps at word boundaries before splitting long tokens", () =>
   expect(wrapAnsiLine(longToken, 10)).toEqual(["aaaaaaaaaa", "aaaaaaaaaa", "aaaaa"]);
 });
 
+test("wrapAnsiLine keeps SGR active across embedded newlines", () => {
+  const style = createStyle(true, true);
+  const lines = wrapAnsiLine(style.brand("alpha\nbeta"), 10);
+  expect(lines).toHaveLength(2);
+  for (const line of lines) {
+    expect(line.startsWith("\x1b[38;2;66;133;244m")).toBe(true);
+    expect(line.endsWith("\x1b[0m")).toBe(true);
+  }
+  expect(lines.map(stripAnsi)).toEqual(["alpha", "beta"]);
+});
+
+test("wrapAnsiLine handles boundary spaces without mid-word splits", () => {
+  expect(wrapAnsiLine("a".repeat(10) + " b", 10)).toEqual(["aaaaaaaaaa", "b"]);
+  const lines = wrapAnsiLine("    hello world", 8);
+  expect(lines.every((line) => displayWidth(line) <= 8)).toBe(true);
+  expect(lines.join("|")).toBe("   hello|world");
+});
+
 test("wrapAnsiLine expands tabs and splits embedded newlines into separate lines", () => {
   expect(wrapAnsiLine("a\tb", 10)).toEqual(["a    b"]);
   expect(wrapAnsiLine("first\nsecond line", 20)).toEqual(["first", "second line"]);

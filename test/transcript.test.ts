@@ -122,6 +122,33 @@ describe("markdown line renderer", () => {
     );
   });
 
+  test("double-underscore bold does not mangle dunder filenames", () => {
+    const state = createLineState();
+    for (const literal of [
+      "src/__init__.py",
+      "pkg/__main__.py",
+      "foo.__init__",
+      "foo_bar.py",
+      "foo__bar__baz.ts",
+    ]) {
+      expect(formatMarkdownLine(literal, plain, state)).toBe(literal);
+    }
+    expect(formatMarkdownLine("__bold__ and __bold__, ok", plain, state)).toBe("bold and bold, ok");
+    expect(formatMarkdownLine("__bold__.", plain, state)).toBe("bold.");
+    expect(formatMarkdownLine("(__bold__)", plain, state)).toBe("(bold)");
+    expect(formatMarkdownLine("**__bold__**", plain, state)).toBe("bold");
+  });
+
+  test("inline parser finishes linear work on long malformed markup", () => {
+    const state = createLineState();
+    const brackets = "[".repeat(4000);
+    expect(formatMarkdownLine(brackets, plain, state)).toBe(brackets);
+    const stars = "**" + "a".repeat(4000);
+    expect(formatMarkdownLine(stars, plain, state)).toBe(stars);
+    const links = "[a](".repeat(1000);
+    expect(formatMarkdownLine(links, plain, state)).toBe(links);
+  });
+
   test("colored inline markdown carries ANSI but stripping it yields the same text", () => {
     const out = formatMarkdownLine("Use `code` and **bold** [docs](https://x.test)", color, createLineState());
     expect(out).toContain("\x1b[");

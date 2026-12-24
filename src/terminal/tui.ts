@@ -130,6 +130,23 @@ export class TuiInputParser {
           }
           break;
         }
+        if (rest.startsWith("\x1b[<")) {
+          const mouse = rest.match(/^\x1b\[<(\d+);\d+;\d+([Mm])/);
+          if (mouse) {
+            const button = Number(mouse[1]) & ~28;
+            if (mouse[2] === "M") {
+              if (button === 64) keys.push({ name: "wheelup" });
+              else if (button === 65) keys.push({ name: "wheeldown" });
+            }
+            i += mouse[0].length;
+            continue;
+          }
+          if (flush) {
+            i = data.length;
+            continue;
+          }
+          break;
+        }
         let matched = false;
         for (const [sequence, name] of KEY_SEQUENCES) {
           if (name === "paste-start") continue;
@@ -378,6 +395,16 @@ export class TuiModel {
       this.scrollOffset = Math.max(0, this.scrollOffset - Math.max(1, pageSize));
       return null;
     }
+    if (key.name === "wheelup") {
+      this.hintArmed = false;
+      this.scrollOffset += 3;
+      return null;
+    }
+    if (key.name === "wheeldown") {
+      this.hintArmed = false;
+      this.scrollOffset = Math.max(0, this.scrollOffset - 3);
+      return null;
+    }
 
     this.hintArmed = false;
     if (this.busy) return null;
@@ -503,22 +530,32 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style): string[]
       const rawLines = item.text.split("\n");
       if (rawLines.length > 1 && rawLines[rawLines.length - 1] === "") rawLines.pop();
       for (const raw of rawLines) {
+        const cleanRaw = sanitizeTerminalText(raw).replace(/\t/g, "    ");
         const list =
-          state.inCode || /^\s*```/.test(raw) ? null : raw.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
+          state.inCode || /^\s*```/.test(cleanRaw)
+            ? null
+            : cleanRaw.match(/^(\s*)([-*+]|\d+\.)\s+(.*)$/);
         if (list) {
           state.lastBlank = false;
-          const indent = list[1] ?? "";
+          const rawIndent = list[1] ?? "";
           const marker = list[2] ?? "-";
-          const prefixStyled = `${indent}${style.dim(marker)} `;
-          const prefixWidth = displayWidth(`${indent}${marker} `);
-          const available = Math.max(1, contentWidth - prefixWidth);
-          const wrapped = wrapAnsiLine(renderInline(list[3] ?? "", style), available);
-          wrapped.forEach((line, index) => {
-            lines.push(margin + (index === 0 ? prefixStyled : " ".repeat(prefixWidth)) + line);
-          });
-          continue;
+          const markerWidth = displayWidth(marker) + 1;
+          if (markerWidth < contentWidth) {
+            const availableTarget = Math.min(12, Math.max(1, contentWidth - markerWidth));
+            const maxIndent = Math.max(0, contentWidth - markerWidth - availableTarget);
+            const indent =
+              displayWidth(rawIndent) <= maxIndent ? rawIndent : " ".repeat(maxIndent);
+            const prefixStyled = `${indent}${style.dim(marker)} `;
+            const prefixWidth = displayWidth(indent) + markerWidth;
+            const available = Math.max(1, contentWidth - prefixWidth);
+            const wrapped = wrapAnsiLine(renderInline(list[3] ?? "", style), available);
+            wrapped.forEach((line, index) => {
+              lines.push(margin + (index === 0 ? prefixStyled : " ".repeat(prefixWidth)) + line);
+            });
+            continue;
+          }
         }
-        const rendered = formatMarkdownLine(raw, style, state);
+        const rendered = formatMarkdownLine(cleanRaw, style, state);
         if (rendered === null) continue;
         if (rendered === "") {
           lines.push("");
@@ -859,7 +896,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (restored) return;
     restored = true;
     try {
-      stdout.write("\x1b[0m\x1b[?25h\x1b[?2004l\x1b[?1049l");
+      stdout.write("\x1b[?2026l\x1b[0m\x1b[?25h\x1b[?1006l\x1b[?1000l\x1b[?2004l\x1b[?1049l");
     } catch {
       // output stream already closed
     }
@@ -1172,7 +1209,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }
     stdin.resume();
     try {
-      stdout.write("\x1b[?1049h\x1b[?2004h\x1b[?25l");
+      stdout.write("\x1b[?1049h\x1b[?2004h\x1b[?1000h\x1b[?1006h\x1b[?25l");
     } catch {
       finish(1);
       return await exitPromise;
