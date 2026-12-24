@@ -2,7 +2,11 @@ import { expect, test } from "bun:test";
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
+  commandCompletions,
+  completeCommand,
   createTuiRenderCache,
+  formatUsageSummary,
+  osc52Copy,
   renderTuiFrame,
   shouldUseTui,
   TuiInputParser,
@@ -35,6 +39,8 @@ function frameOptions(model: TuiModel, overrides: Partial<TuiFrameOptions> = {})
     spinner: model.spinner,
     scrollOffset: model.scrollOffset,
     hintArmed: model.hintArmed,
+    activeTool: model.activeTool,
+    retryInfo: model.retryInfo,
     ...overrides,
   };
 }
@@ -184,20 +190,22 @@ test("TuiModel edits input by code point and keeps history", () => {
   expect(model.inputText()).toBe("second!");
 });
 
-test("TuiModel sanitizes pasted newlines, ignores empty submits and supports clear", () => {
+test("TuiModel preserves pasted newlines, ignores empty submits and supports clear", () => {
   const model = new TuiModel();
   const parser = new TuiInputParser();
   feed(model, parser, "  \r");
   expect(model.inputText()).toBe("");
   feed(model, parser, "\x1b[200~line1\nline2\tend\x1b[201~");
-  expect(model.inputText()).toBe("line1 line2 end");
+  expect(model.inputText()).toBe("line1\nline2    end");
   const actions = feed(model, parser, "\r");
-  expect(actions).toEqual([{ action: "submit", text: "line1 line2 end" }]);
+  expect(actions).toEqual([{ action: "submit", text: "line1\nline2    end" }]);
   expect(model.welcome).toBe(false);
   model.items.push({ kind: "user", text: "x" });
+  model.recordTurn({ inputTokens: 10, outputTokens: 4, cacheReadTokens: 2 });
   model.clearConversation();
   expect(model.items).toEqual([]);
   expect(model.welcome).toBe(true);
+  expect(model.stats).toMatchObject({ turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
 });
 
 test("TuiModel handles Ctrl-C arm/exit, input clearing, busy interrupt and Ctrl-D", () => {
@@ -574,6 +582,151 @@ test("renderTuiFrame reuses cached transcript items and invalidates streaming te
   item.text += " world";
   const second = renderTuiFrame(frameOptions(model, { width: 60, height: 20 }), cache);
   expect(second.lines.join("\n")).toContain("hello world");
+});
+
+test("TuiInputParser parses shift-tab and newline sequences", () => {
+  const parser = new TuiInputParser();
+  expect(parser.feed("\x1b[Z")).toEqual([{ name: "shift-tab" }]);
+  expect(parser.feed("\x1b\r\x1b[13;2u\n\x1b[27;2;13~")).toEqual([
+    { name: "newline" },
+    { name: "newline" },
+    { name: "newline" },
+    { name: "newline" },
+  ]);
+});
+
+test("TuiModel switches modes with shift-tab and supports multiline entry", () => {
+  const model = new TuiModel();
+  const parser = new TuiInputParser();
+  expect(feed(model, parser, "\x1b[Z")).toEqual([{ action: "toggle-mode" }]);
+  expect(model.inputText()).toBe("");
+  feed(model, parser, "a\\\r");
+  expect(model.inputText()).toBe("a\n");
+  expect(model.cursor).toBe(2);
+  feed(model, parser, "b\nc");
+  expect(model.inputText()).toBe("a\nb\nc");
+  expect(feed(model, parser, "\r")).toEqual([{ action: "submit", text: "a\nb\nc" }]);
+
+  feed(model, parser, "x\\\\\r");
+  expect(model.inputText()).toBe("");
+  expect(model.history.at(-1)).toBe("x\\\\");
+
+  model.busy = true;
+  expect(feed(model, parser, "\x1b[Z")).toEqual([null]);
+  expect(model.inputText()).toBe("");
+});
+
+test("slash command completion and hint helpers", () => {
+  expect(commandCompletions("/m")).toEqual(["/model"]);
+  expect(commandCompletions("/s")).toEqual(["/status", "/sessions", "/sandbox"]);
+  expect(commandCompletions("hello")).toEqual([]);
+  expect(commandCompletions("/model x")).toEqual([]);
+  expect(completeCommand("/m")).toBe("/model ");
+  expect(completeCommand("/mod")).toBe("/model ");
+  expect(completeCommand("/s")).toBe("/status ");
+  expect(completeCommand("/")).toBe("/help ");
+  expect(completeCommand("hello")).toBeNull();
+  expect(completeCommand("/zzz")).toBeNull();
+
+  const model = new TuiModel();
+  const parser = new TuiInputParser();
+  feed(model, parser, "/m");
+  expect(feed(model, parser, "\t")).toEqual([{ action: "complete" }]);
+  expect(model.inputText()).toBe("/m");
+});
+
+test("TuiModel tracks per-session usage stats and copies last answer", () => {
+  const model = new TuiModel();
+  const started = model.stats.startedAt;
+  model.recordTurn({ inputTokens: 10, outputTokens: 4, cacheReadTokens: 2 });
+  model.recordTurn({ inputTokens: 5 });
+  expect(model.stats).toMatchObject({ turns: 2, inputTokens: 15, outputTokens: 4, cacheReadTokens: 2 });
+  expect(formatUsageSummary(model.stats, started + 1500)).toBe(
+    "2 turns · 15 in / 4 out · 2 cached · 1.5s elapsed",
+  );
+  expect(formatUsageSummary({ turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: 1000 }, 1000)).toBe(
+    "0 turns · 0 in / 0 out · 0ms elapsed",
+  );
+  model.pushItem({ kind: "assistant", text: "first" });
+  model.pushItem({ kind: "assistant", text: "last" });
+  model.pushItem({ kind: "user", text: "question" });
+  expect(model.lastAssistantText()).toBe("last");
+  const seq = osc52Copy("last");
+  expect(seq.startsWith("\x1b]52;c;")).toBe(true);
+  expect(seq.endsWith("\x07")).toBe(true);
+  expect(Buffer.from(seq.slice(7, -1), "base64").toString("utf8")).toBe("last");
+});
+
+test("renderTuiFrame grows the input box for multiline drafts and keeps the cursor visible", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.setInput("line1\nline2");
+  const frame = renderTuiFrame(frameOptions(model, { width: 50, height: 24 }));
+  expect(frame.lines).toHaveLength(24);
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(50);
+  expect(frame.lines[19]).toBe("─".repeat(50));
+  expect(frame.lines[20]).toContain("> line1");
+  expect(frame.lines[21]).toContain("  line2");
+  expect(frame.lines[22]).toBe("─".repeat(50));
+  expect(frame.lines[23]).toContain("auto · opencode-go");
+  expect(frame.transcriptHeight).toBe(13);
+  expect(frame.cursorRow).toBe(21);
+  expect(frame.cursorCol).toBe(9);
+  expect(frame.cursorVisible).toBe(true);
+
+  model.setInput("l1\nl2\nl3\nl4\nl5");
+  const scrolled = renderTuiFrame(frameOptions(model, { width: 30, height: 24 }));
+  expect(scrolled.lines[18]).toContain("l2");
+  expect(scrolled.lines[19]).toContain("l3");
+  expect(scrolled.lines[20]).toContain("l4");
+  expect(scrolled.lines[21]).toContain("l5");
+  expect(scrolled.lines[18]).not.toContain("l1");
+  expect(scrolled.cursorRow).toBe(21);
+  for (const line of scrolled.lines) expect(displayWidth(line)).toBeLessThanOrEqual(30);
+
+  model.setInput("end\n");
+  const trailing = renderTuiFrame(frameOptions(model, { width: 40, height: 20 }));
+  expect(trailing.lines[15]).toBe("─".repeat(40));
+  expect(trailing.lines[16]).toContain("> end");
+  expect(trailing.lines[17]).toContain("  ");
+  expect(trailing.cursorRow).toBe(17);
+  expect(trailing.cursorCol).toBe(4);
+
+  const short = renderTuiFrame(frameOptions(model, { width: 10, height: 5 }));
+  expect(short.lines).toHaveLength(5);
+  for (const line of short.lines) expect(displayWidth(line)).toBeLessThanOrEqual(10);
+});
+
+test("renderTuiFrame shows active tool and retry wait status while busy", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  model.busy = true;
+  model.activeTool = { name: "grep", target: "alpha in src" };
+  const toolFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 16 }));
+  expect(toolFrame.lines[13]).toContain("> grep");
+  expect(toolFrame.lines[13]).toContain("alpha in src");
+  expect(toolFrame.lines[15]).toContain("grep running... · ctrl+c interrupt");
+  expect(toolFrame.cursorVisible).toBe(false);
+  for (const line of toolFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
+
+  model.retryInfo = { attempt: 1, maxRetries: 2, delayMs: 2000, reason: "HTTP 429", status: 429 };
+  const retryFrame = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
+  expect(retryFrame.lines[15]).toContain("retry 1/2 in 2.0s (HTTP 429 rate limited)");
+  expect(retryFrame.lines[15]).toContain("ctrl+c interrupt");
+  expect(retryFrame.lines.join("\n")).not.toContain("working...");
+
+  const narrow = renderTuiFrame(frameOptions(model, { width: 30, height: 16 }));
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(30);
+
+  model.busy = false;
+  model.retryInfo = undefined;
+  model.activeTool = undefined;
+  model.setInput("/m");
+  const hint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
+  expect(hint.lines[15]).toContain("/model - show or set the model id");
+  model.setInput("/zzz");
+  const noHint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
+  expect(noHint.lines[15]).toContain("? /help for commands");
 });
 
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {
