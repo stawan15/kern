@@ -140,9 +140,12 @@ Fields:
   Defaults to matching the protocol.
 
 Built-in provider names cannot be redefined. Use `--provider <custom-name>` at
-startup or `/provider <custom-name> [model]` inside the TUI. All custom
-provider key env values are treated as secrets for bash env stripping and
-session redaction, even when that provider is not currently active.
+startup, or in the TUI run `/provider` to open the provider menu (select a
+provider to switch, or **Add provider** to fill a form that writes
+`providers.json` for you). `/provider add` opens the form directly, and
+`/provider <name> [model]` switches directly. All custom provider key env
+values are treated as secrets for bash env stripping and session redaction,
+even when that provider is not currently active.
 
 ### Model effort
 
@@ -204,7 +207,8 @@ kern -p "prompt" [options]
 Interactive TUI commands:
 
 - `/help` — show commands
-- `/provider [name] [model]` — list configured providers or switch provider/model
+- `/provider [name] [model]` — open the provider menu (list/switch/Add provider)
+  or switch directly; `/provider add` opens the Add provider form
 - `/model [id]` — show or switch the model id for this run
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages and local usage summary
@@ -244,8 +248,11 @@ Antigravity CLI. The header pairs a block `>_` mark with the version, tagline,
 model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
 a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
 The transcript viewport streams markdown, tool lines and receipts; a
-full-width input box and status footer anchor the bottom. It redraws on
-resize/tiling.
+full-width input box and status footer anchor the bottom. `/provider` opens a
+keyboard provider menu overlay (Up/Down + Enter; `+ Add provider` opens a form
+with Name, Protocol, Base URL, API key env, Default model, Effort, Save and
+Cancel — Tab/Up/Down moves fields, Enter toggles selects or saves, Esc goes
+back; saves to `providers.json`). It redraws on resize/tiling.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
