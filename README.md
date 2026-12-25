@@ -23,7 +23,12 @@ bun install
 bun run src/cli.ts
 ```
 
-Set a provider API key (or use the keyless `ollama` / `lmstudio` presets):
+On an interactive TTY, running `kern` with no provider configured opens the
+provider menu so you can pick a built-in provider, enter its API key, and start
+immediately. Keys entered in the menu stay in memory for that session only; set
+an environment variable to skip the prompt next time.
+
+Or set a provider API key (keyless `ollama` / `lmstudio` also work):
 
 ```sh
 OPENAI_API_KEY=sk-... bun run src/cli.ts
@@ -50,8 +55,11 @@ bun run build
 Presets are selected with `--provider` or `KERN_PROVIDER`. When omitted, Kern
 picks the first configured provider key in this order:
 `openai`, `anthropic`, `openrouter`, `groq`, `deepseek`, `xai`, `mistral`,
-`gemini`, `opencode-go`. If `KERN_BASE_URL` is set without a provider, `custom`
-is used.
+`gemini`, `opencode-go`, `moonshot`, `zai`, `minimax`, `together`,
+`fireworks`, `cerebras`, `perplexity`, `dashscope`. If `KERN_BASE_URL` is set
+without a provider, `custom` is used. The TUI `/provider` menu lists every
+provider preset (with its default model and whether a key is configured), so
+you can select one and enter its API key without creating a custom provider.
 
 | provider | protocol | default base URL | API key env |
 | --- | --- | --- | --- |
@@ -64,6 +72,14 @@ is used.
 | `xai` | OpenAI-compatible | `https://api.x.ai/v1` | `XAI_API_KEY` |
 | `mistral` | OpenAI-compatible | `https://api.mistral.ai/v1` | `MISTRAL_API_KEY` |
 | `gemini` | OpenAI-compatible | `https://generativelanguage.googleapis.com/v1beta/openai` | `GEMINI_API_KEY` |
+| `moonshot` | OpenAI-compatible | `https://api.moonshot.ai/v1` | `MOONSHOT_API_KEY` |
+| `zai` | OpenAI-compatible | `https://api.z.ai/api/paas/v4` | `ZAI_API_KEY` |
+| `minimax` | OpenAI-compatible | `https://api.minimax.io/v1` | `MINIMAX_API_KEY` |
+| `together` | OpenAI-compatible | `https://api.together.xyz/v1` | `TOGETHER_API_KEY` |
+| `fireworks` | OpenAI-compatible | `https://api.fireworks.ai/inference/v1` | `FIREWORKS_API_KEY` |
+| `cerebras` | OpenAI-compatible | `https://api.cerebras.ai/v1` | `CEREBRAS_API_KEY` |
+| `perplexity` | OpenAI-compatible | `https://api.perplexity.ai` | `PERPLEXITY_API_KEY` |
+| `dashscope` | OpenAI-compatible | `https://dashscope-intl.aliyuncs.com/compatible-mode/v1` | `DASHSCOPE_API_KEY` |
 | `ollama` | OpenAI-compatible | `http://localhost:11434/v1` | keyless |
 | `lmstudio` | OpenAI-compatible | `http://localhost:1234/v1` | keyless |
 | `custom` | OpenAI-compatible | `--base-url` required | `KERN_API_KEY` (optional) |
@@ -94,8 +110,10 @@ stream fails without retrying and never duplicates already-streamed text.
 Non-retryable 4xx responses and user aborts fail immediately. Retry and
 rate-limit waits are shown in the TUI footer, plain REPL and `-p` stderr.
 
-API keys are read from the environment only. They are never written to disk
-or logged, and are redacted from session files.
+API keys are read from environment variables, or can be entered in the TUI
+provider menu for the current session only (kept in memory, masked, and never
+written to disk or logs). Keys are redacted from session files and added to
+the bash secret-stripping set.
 
 `opencode-go` uses an OpenCode Go subscription and a Console personal/service
 API key from a workspace with Go enabled. Kern sends `User-Agent: kern/<version>`
@@ -146,8 +164,9 @@ Fields:
 
 Built-in provider names cannot be redefined. Use `--provider <custom-name>` at
 startup, or in the TUI run `/provider` to open the provider menu (select a
-provider to switch, or **Add provider** to fill a form that writes
-`providers.json` for you). `/provider add` opens the form directly, and
+provider to switch — entering its API key in memory for this session if no env
+key is set — or **Add provider** to fill a form that writes `providers.json`
+for you). `/provider add` opens the form directly, and
 `/provider <name> [model]` switches directly. All custom provider key env
 values are treated as secrets for bash env stripping and session redaction,
 even when that provider is not currently active.
@@ -212,8 +231,9 @@ kern -p "prompt" [options]
 Interactive TUI commands:
 
 - `/help` — show commands
-- `/provider [name] [model]` — open the provider menu (list/switch/Add provider)
-  or switch directly; `/provider add` opens the Add provider form
+- `/provider [name] [model]` — open the provider menu (select/connect a
+  provider, or Add provider) or switch directly; `/provider add` opens the Add
+  provider form
 - `/model [id]` — show or switch the model id for this run
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages and local usage summary
@@ -254,8 +274,17 @@ model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
 a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
 The transcript viewport streams markdown, tool lines and receipts; a
 full-width input box and status footer anchor the bottom. `/provider` opens a
-keyboard provider menu overlay: Up/Down moves, Enter selects (or opens
-`+ Add provider`), Esc closes. The Add provider form has Name, Protocol, Base
+keyboard provider menu overlay listing every built-in preset and custom
+provider: configured providers switch with Enter; unconfigured ones show
+`(enter API key)` and open a **Connect provider** screen where typing or
+pasting the key (masked) and pressing Enter stores it in memory for this
+session and switches immediately. Up/Down moves, Enter selects/connects, Esc
+goes back (or closes from the list), and Ctrl-C closes. If Kern starts on an
+interactive TTY with no provider configured, the menu opens locked on the
+provider (with `openai` preselected unless `--provider` was given); Esc does
+not dismiss it and Ctrl-C quits. Keys are shown only as bullets, are never
+written to disk or logs, and are added to session/bash redaction. The list
+also has `+ Add provider` for the form with Name, Protocol, Base
 URL, API key env, Default model, Fetch models, Effort, Save and Cancel:
 Tab/Up/Down or Shift+Tab moves fields, typing edits text fields, Enter advances
 text fields, toggles the Protocol/Effort selectors, starts Fetch models, or
@@ -424,9 +453,10 @@ canonical conversation messages (including tool calls and tool results).
 - `--no-session`: keep the conversation in memory only.
 
 API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
-the active provider API key, and configured custom-provider key env values
-(even when that provider is inactive) are replaced with `[REDACTED]` before
-messages are written (regardless of key length).
+the active provider API key, keys entered in the provider menu for this
+session, and configured custom-provider key env values (even when that
+provider is inactive) are replaced with `[REDACTED]` before messages are
+written (regardless of key length).
 
 ## Privacy and safety
 
@@ -450,10 +480,11 @@ messages are written (regardless of key length).
 - Provider requests use separate header and stream-chunk idle timeouts with
   bounded backoff/Retry-After retries; retries never duplicate already-streamed
   output, and waits are surfaced to the UI.
-- Custom providers are defined in `<config>/providers.json` with API keys read
-  from environment variables only (all configured custom key values are added
-  to the redaction/bash-stripping secret set, even inactive providers); effort
-  is mapped per protocol (OpenAI `reasoning_effort`, Anthropic
+- Custom providers are defined in `<config>/providers.json` with API keys from
+  environment variables or session-only provider-menu entry (all configured
+  custom key values and session-entered keys are added to the
+  redaction/bash-stripping secret set, even inactive providers); effort is
+  mapped per protocol (OpenAI `reasoning_effort`, Anthropic
   `output_config.effort`) and can be disabled.
 - Session usage statistics (`/status`) are computed locally in memory; nothing
   is sent anywhere. OpenCode Go quota percentages come from the provider's
