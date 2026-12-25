@@ -9,6 +9,7 @@ import {
   commandCompletions,
   completeCommand,
   createTuiRenderCache,
+  fetchModelsFromMenu,
   formatUsageSummary,
   osc52Copy,
   renderTuiFrame,
@@ -754,6 +755,7 @@ interface CommandContextOptions {
   usage?: TuiCommandContext["usage"];
   onProviderChanged?: TuiCommandContext["onProviderChanged"];
   openProviderMenu?: TuiCommandContext["openProviderMenu"];
+  fetchModels?: ReplRuntime["fetchModels"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -793,6 +795,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.effort ? { effort: options.effort } : {}),
     ...(options.listProviders ? { listProviders: options.listProviders } : {}),
     ...(options.switchProvider ? { switchProvider: options.switchProvider } : {}),
+    ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
@@ -1244,6 +1247,82 @@ test("switchProviderFromMenu supports provider named add and keeps menu open on 
   expect(keepOpen.error).toBe('provider "local" needs a model: use /provider local <model>');
   expect(failed.runtime.provider).toBe("openai");
   expect(failed.model.items.some((item) => item.kind === "error")).toBe(false);
+});
+
+test("fetchModelsFromMenu loads picker state, handles errors and aborts", async () => {
+  const request = {
+    name: "acme",
+    protocol: "openai" as const,
+    baseUrl: "https://api.acme.test/v1",
+    apiKeyEnv: "ACME_KEY",
+  };
+  const h = makeCommandContext({
+    fetchModels: async () => ({ models: ["m1", "m2"], total: 250, truncated: true }),
+  });
+  const menu = new ProviderMenu("form");
+  expect(await fetchModelsFromMenu(menu, h.ctx, request)).toBe("loaded");
+  expect(menu.mode).toBe("models");
+  expect(menu.models).toEqual(["m1", "m2"]);
+  expect(menu.modelTotal).toBe(250);
+  expect(menu.modelTruncated).toBe(true);
+  expect(menu.modelLoading).toBe(false);
+
+  const failing = makeCommandContext({
+    fetchModels: async () => {
+      throw new Error("model list rejected the API key (401)");
+    },
+  });
+  const failMenu = new ProviderMenu("form");
+  expect(await fetchModelsFromMenu(failMenu, failing.ctx, request)).toBe("error");
+  expect(failMenu.mode).toBe("form");
+  expect(failMenu.error).toContain("401");
+  expect(failMenu.modelLoading).toBe(false);
+
+  const unavailable = makeCommandContext();
+  const noFetch = new ProviderMenu("form");
+  expect(await fetchModelsFromMenu(noFetch, unavailable.ctx, request)).toBe("unavailable");
+  expect(noFetch.error).toBe("fetching models is not available");
+
+  const controller = new AbortController();
+  controller.abort();
+  const aborting = makeCommandContext({
+    fetchModels: async (_request, signal) => {
+      expect(signal).toBe(controller.signal);
+      throw new Error("model list request aborted");
+    },
+  });
+  const abortMenu = new ProviderMenu("form");
+  expect(await fetchModelsFromMenu(abortMenu, aborting.ctx, request, controller.signal)).toBe(
+    "aborted",
+  );
+  expect(abortMenu.mode).toBe("form");
+  expect(abortMenu.modelLoading).toBe(false);
+  expect(abortMenu.error).toBeUndefined();
+});
+
+test("renderTuiFrame keeps model picker count visible for deep selections on short terminals", () => {
+  const menu = new ProviderMenu("form");
+  const models = Array.from({ length: 200 }, (_, index) => `model-${String(index + 1).padStart(3, "0")}`);
+  menu.form.defaultModel = models[199]!;
+  menu.setModels(models, 250, true);
+  expect(menu.modelSelected).toBe(199);
+  const panel = menu.renderPanel(70, plain, [], "openai");
+  const frame = renderTuiFrame(
+    frameOptions(new TuiModel(), {
+      width: 70,
+      height: 12,
+      menu: {
+        lines: panel.lines,
+        hint: panel.hint,
+        focus: panel.focus,
+        ...(panel.errorLine !== undefined ? { errorLine: panel.errorLine } : {}),
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("model-200");
+  expect(frame.lines[11]).toContain("showing 200 of 250 models");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
 });
 
 test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {

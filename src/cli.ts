@@ -4,6 +4,10 @@ import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
 import {
+  createModelFetcher,
+  ModelCatalog,
+} from "./models.ts";
+import {
   addCustomProvider,
   createProvider,
   customProviderSecrets,
@@ -110,6 +114,8 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
 
+    const modelCatalog = new ModelCatalog();
+
     const runtime: ReplRuntime = {
       cwd: cfg.cwd,
       provider: cfg.provider.name,
@@ -148,6 +154,7 @@ export async function main(argv: string[]): Promise<number> {
           if (!secrets.includes(value)) secrets.push(value);
         }
       },
+      fetchModels: createModelFetcher(modelCatalog, process.env),
       ...(session ? { session } : {}),
     };
 

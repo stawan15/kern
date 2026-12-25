@@ -85,12 +85,12 @@ test("ProviderMenu form edits fields, toggles selects, validates and saves", asy
   expect(menu.field).toBe(3);
   send(menu, [{ name: "text", text: "ACME_KEY" }, "down"]);
   expect(menu.field).toBe(4);
-  send(menu, [{ name: "paste", text: "acme-1" }, "down"]);
-  expect(menu.field).toBe(5);
+  send(menu, [{ name: "paste", text: "acme-1" }, "down", "down"]);
+  expect(menu.field).toBe(6);
   expect(send(menu, ["enter"])).toBeNull();
   expect(menu.form.effort).toBe("none");
   send(menu, ["down"]);
-  expect(menu.field).toBe(6);
+  expect(menu.field).toBe(7);
   const action = send(menu, ["enter"]);
   expect(action).toEqual({
     action: "save",
@@ -116,33 +116,33 @@ test("ProviderMenu form edits fields, toggles selects, validates and saves", asy
   }
 
   const invalid = new ProviderMenu("form");
-  invalid.field = 6;
+  invalid.field = 7;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.error).toBe("name is required");
   invalid.field = 0;
   send(invalid, [{ name: "text", text: "bad name" }]);
-  invalid.field = 6;
+  invalid.field = 7;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.error).toContain("name must start");
   invalid.field = 0;
   send(invalid, ["ctrl-u", { name: "text", text: "good" }]);
   expect(invalid.form.name).toBe("good");
-  invalid.field = 6;
+  invalid.field = 7;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.error).toBe("base URL is required");
   invalid.field = 2;
   send(invalid, [{ name: "text", text: "ftp://nope" }]);
-  invalid.field = 6;
+  invalid.field = 7;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.error).toBe("base URL must start with http:// or https://");
   invalid.field = 2;
   send(invalid, ["ctrl-u", { name: "text", text: "https://ok.test" }]);
   invalid.field = 3;
   send(invalid, ["ctrl-u", { name: "text", text: "__proto__" }]);
-  invalid.field = 6;
+  invalid.field = 7;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.error).toContain("API key env must be a valid");
-  invalid.field = 7;
+  invalid.field = 8;
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.mode).toBe("list");
 
@@ -153,7 +153,7 @@ test("ProviderMenu form edits fields, toggles selects, validates and saves", asy
   const reserved = new ProviderMenu("form");
   reserved.form.name = "add";
   reserved.form.baseUrl = "https://api.test/v1";
-  reserved.field = 6;
+  reserved.field = 7;
   expect(send(reserved, ["enter"])).toBeNull();
   expect(reserved.error).toContain("reserved");
   for (const [baseUrl, expected] of [
@@ -164,11 +164,107 @@ test("ProviderMenu form edits fields, toggles selects, validates and saves", asy
     const invalidUrl = new ProviderMenu("form");
     invalidUrl.form.name = "okname";
     invalidUrl.form.baseUrl = baseUrl;
-    invalidUrl.field = 6;
+    invalidUrl.field = 7;
     expect(send(invalidUrl, ["enter"])).toBeNull();
     expect(invalidUrl.error).toContain(expected);
     expect(invalidUrl.error).not.toContain("menu-secret");
   }
+});
+
+test("ProviderMenu fetches models on request and lets the user pick one", () => {
+  const menu = new ProviderMenu("form");
+  menu.field = 7;
+  expect(send(menu, ["enter"])).toBeNull();
+  expect(menu.error).toBe("name is required");
+  menu.form.name = "acme";
+  menu.form.baseUrl = "https://api.acme.test/v1";
+  menu.form.apiKeyEnv = "ACME_KEY";
+  menu.field = 5;
+  expect(menu.modelLoading).toBe(false);
+  const action = send(menu, ["enter"]);
+  expect(action).toEqual({
+    action: "fetch-models",
+    request: {
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "https://api.acme.test/v1",
+      apiKeyEnv: "ACME_KEY",
+    },
+  });
+  expect(menu.modelLoading).toBe(true);
+  expect(menu.hint()).toContain("fetching models");
+  const loadingPanel = menu.renderPanel(60, plain, choices, "openai");
+  expect(loadingPanel.lines.join("\n")).toContain("fetching...");
+  expect(menu.handleKey({ name: "down" }, choices, "openai")).toBeNull();
+  expect(menu.field).toBe(5);
+
+  menu.setModelError("model list rejected the API key (401)");
+  expect(menu.modelLoading).toBe(false);
+  expect(menu.mode).toBe("form");
+  expect(menu.error).toContain("401");
+  const errorPanel = menu.renderPanel(60, plain, choices, "openai");
+  expect(errorPanel.errorLine).toBeDefined();
+  expect(errorPanel.lines[errorPanel.errorLine!]).toContain("401");
+
+  menu.form.defaultModel = "model-b";
+  menu.beginModelFetch();
+  menu.setModels(["model-a", "model-b", "model-c"], 250, true);
+  expect(menu.mode).toBe("models");
+  expect(menu.modelLoading).toBe(false);
+  expect(menu.modelSelected).toBe(1);
+  expect(menu.hint()).toContain("enter choose");
+  const pickerPanel = menu.renderPanel(60, plain, choices, "openai");
+  const pickerText = pickerPanel.lines.join("\n");
+  expect(pickerText).toContain("Select model");
+  expect(pickerText).toContain("showing 3 of 250 models");
+  expect(pickerText).toContain("> model-b");
+  expect(menu.hint()).toContain("showing 3 of 250 models");
+  expect(pickerPanel.lines[pickerPanel.focus]).toContain("model-b");
+  expect(pickerPanel.lines[0]).toContain("Select model");
+  for (const line of pickerPanel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
+
+  expect(send(menu, ["home"])).toBeNull();
+  expect(menu.modelSelected).toBe(0);
+  expect(send(menu, ["up"])).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(send(menu, ["down"])).toBeNull();
+  expect(menu.modelSelected).toBe(0);
+  expect(send(menu, ["end"])).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(send(menu, ["enter"])).toBeNull();
+  expect(menu.mode).toBe("form");
+  expect(menu.field).toBe(4);
+  expect(menu.form.defaultModel).toBe("model-c");
+
+  menu.setModels(["m1", "m2"], 2, false);
+  expect(menu.hint()).toContain("2 models");
+  expect(send(menu, ["esc"])).toBeNull();
+  expect(menu.mode).toBe("form");
+  expect(menu.form.defaultModel).toBe("model-c");
+  menu.beginModelFetch();
+  menu.cancelModelFetch();
+  expect(menu.modelLoading).toBe(false);
+
+  const builtin = new ProviderMenu("form");
+  builtin.form.name = "openai";
+  builtin.form.baseUrl = "https://api.test/v1";
+  builtin.field = 5;
+  expect(send(builtin, ["enter"])).toBeNull();
+  expect(builtin.error).toContain("built-in provider");
+  expect(builtin.modelLoading).toBe(false);
+
+  const badFetch = new ProviderMenu("form");
+  badFetch.form.name = "good";
+  badFetch.form.baseUrl = "https://";
+  badFetch.field = 5;
+  expect(send(badFetch, ["enter"])).toBeNull();
+  expect(badFetch.error).toContain("base URL must be a valid");
+  expect(badFetch.modelLoading).toBe(false);
+  badFetch.form.baseUrl = "https://ok.test/v1";
+  badFetch.form.apiKeyEnv = "__proto__";
+  expect(send(badFetch, ["enter"])).toBeNull();
+  expect(badFetch.error).toContain("API key env must be a valid");
+  expect(badFetch.modelLoading).toBe(false);
 });
 
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
@@ -193,6 +289,7 @@ test("ProviderMenu panel rendering stays within narrow widths and shows errors/f
   expect(text).toContain("Base URL");
   expect(text).toContain("API key env");
   expect(text).toContain("Default model");
+  expect(text).toContain("Fetch models");
   expect(text).toContain("Effort");
   expect(text).toContain("Save");
   expect(text).toContain("Cancel");
