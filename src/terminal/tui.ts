@@ -5,6 +5,7 @@ import { errorMessage, formatDuration, formatRetryNotice, formatTokens, plural, 
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
+import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
@@ -1335,6 +1336,29 @@ export async function switchProviderFromMenu(
   }
 }
 
+export async function fetchModelsFromMenu(
+  menu: ProviderMenu,
+  ctx: TuiCommandContext,
+  request: ModelFetchRequest,
+  signal?: AbortSignal,
+): Promise<"loaded" | "error" | "unavailable" | "aborted"> {
+  if (!ctx.runtime.fetchModels) {
+    menu.setModelError("fetching models is not available");
+    return "unavailable";
+  }
+  menu.beginModelFetch();
+  try {
+    const result = await ctx.runtime.fetchModels(request, signal);
+    if (signal?.aborted) return "aborted";
+    menu.setModels(result.models, result.total, result.truncated);
+    return "loaded";
+  } catch (error) {
+    if (signal?.aborted) return "aborted";
+    menu.setModelError(errorMessage(error));
+    return "error";
+  }
+}
+
 export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promise<void> {
   const trimmed = text.trim();
   const space = trimmed.search(/\s/);
@@ -1701,6 +1725,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
   let switchingProvider = false;
+  let fetchingModels = false;
+  let modelFetchController: AbortController | undefined;
   const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
@@ -1862,6 +1888,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
+    modelFetchController?.abort();
+    modelFetchController = undefined;
+    fetchingModels = false;
     usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
@@ -2030,6 +2059,17 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   function processKeys(keys: TuiKey[]): void {
     for (const key of keys) {
       if (finished) return;
+      if (fetchingModels) {
+        if (key.name === "esc" || key.name === "ctrl-c") {
+          modelFetchController?.abort();
+          modelFetchController = undefined;
+          fetchingModels = false;
+          if (key.name === "ctrl-c") providerMenu = undefined;
+          else providerMenu?.cancelModelFetch();
+          safeRender();
+        }
+        continue;
+      }
       if (switchingProvider) continue;
       if (providerMenu) {
         const result = providerMenu.handleKey(
@@ -2054,6 +2094,28 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               switchingProvider = false;
               if (!finished) safeRender();
             });
+          safeRender();
+          continue;
+        }
+        if (result?.action === "fetch-models") {
+          const menu = providerMenu;
+          if (!opts.runtime.fetchModels) {
+            menu.setModelError("fetching models is not available");
+            safeRender();
+            continue;
+          }
+          const controller = new AbortController();
+          modelFetchController = controller;
+          fetchingModels = true;
+          void fetchModelsFromMenu(menu, commandContext(), result.request, controller.signal).finally(
+            () => {
+              if (modelFetchController === controller) {
+                modelFetchController = undefined;
+                fetchingModels = false;
+              }
+              if (!finished) safeRender();
+            },
+          );
           safeRender();
           continue;
         }

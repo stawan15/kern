@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
-import type { ProviderChoice, CustomProviderDef } from "../providers/index.ts";
+import type { ModelFetchRequest, ModelListResult } from "../models.ts";
+import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort } from "../types.ts";
@@ -30,6 +31,7 @@ export interface ReplRuntime {
   listProviders?: () => ProviderChoice[];
   switchProvider?: (name: string, model?: string) => Promise<{ provider: string; model: string }>;
   addProvider?: (name: string, def: CustomProviderDef) => void;
+  fetchModels?: (request: ModelFetchRequest, signal?: AbortSignal) => Promise<ModelListResult>;
 }
 
 export interface ReplOptions {

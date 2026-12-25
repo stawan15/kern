@@ -1,4 +1,5 @@
 import { normalizeBaseUrl, type CustomProviderDef, type ProviderChoice } from "../providers/index.ts";
+import type { ModelFetchRequest } from "../models.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
@@ -12,6 +13,7 @@ export type ProviderMenuAction =
   | { action: "close" }
   | { action: "switch"; name: string }
   | { action: "save"; name: string; def: CustomProviderDef }
+  | { action: "fetch-models"; request: ModelFetchRequest }
   | null;
 
 export interface ProviderMenuForm {
@@ -37,6 +39,7 @@ const FIELDS = [
   "baseUrl",
   "apiKeyEnv",
   "defaultModel",
+  "fetchModels",
   "effort",
   "save",
   "cancel",
@@ -48,10 +51,22 @@ const FIELD_LABELS = [
   "Base URL",
   "API key env",
   "Default model",
+  "Fetch models",
   "Effort",
   "Save",
   "Cancel",
 ] as const;
+const FIELD = {
+  name: 0,
+  protocol: 1,
+  baseUrl: 2,
+  apiKeyEnv: 3,
+  defaultModel: 4,
+  fetchModels: 5,
+  effort: 6,
+  save: 7,
+  cancel: 8,
+} as const;
 const MAX_FIELD_GRAPHEMES = 300;
 const RESERVED_ENV_NAMES = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -67,15 +82,20 @@ function emptyForm(): ProviderMenuForm {
 }
 
 /**
- * Interactive TUI provider menu: lists configured providers plus an
- * "Add provider" form that writes a validated entry to providers.json.
+ * Interactive TUI provider menu: lists configured providers, adds a provider
+ * via a validated form, and fetches a model list on explicit request.
  */
 export class ProviderMenu {
-  mode: "list" | "form";
+  mode: "list" | "form" | "models";
   selected = 0;
   field = 0;
   form: ProviderMenuForm = emptyForm();
   error?: string;
+  modelLoading = false;
+  models: string[] = [];
+  modelTotal = 0;
+  modelTruncated = false;
+  modelSelected = 0;
 
   constructor(mode: "list" | "form" = "list") {
     this.mode = mode;
@@ -85,10 +105,37 @@ export class ProviderMenu {
     this.error = sanitizeTerminalText(message).replace(/[\r\n\t]+/g, " ");
   }
 
+  beginModelFetch(): void {
+    this.modelLoading = true;
+    this.error = undefined;
+  }
+
+  cancelModelFetch(): void {
+    this.modelLoading = false;
+    this.error = undefined;
+  }
+
+  setModelError(message: string): void {
+    this.modelLoading = false;
+    this.setError(message);
+  }
+
+  setModels(models: string[], total = models.length, truncated = false): void {
+    this.modelLoading = false;
+    this.error = undefined;
+    this.models = [...models];
+    this.modelTotal = total;
+    this.modelTruncated = truncated || total > models.length;
+    const current = models.indexOf(this.form.defaultModel);
+    this.modelSelected = current >= 0 ? current : 0;
+    this.mode = "models";
+  }
+
   hint(): string {
-    return this.mode === "list"
-      ? "up/down move · enter select · esc close"
-      : "tab/up/down field · type to edit · enter toggle/save · esc back";
+    if (this.mode === "list") return "up/down move · enter select · esc close";
+    if (this.mode === "models") return "up/down move · enter choose · esc back";
+    if (this.modelLoading) return "fetching models... esc cancel";
+    return "tab/up/down field · type to edit · enter toggle/save · esc back";
   }
 
   private listItems(
@@ -155,7 +202,12 @@ export class ProviderMenu {
     this.error = undefined;
   }
 
-  private trySave(): ProviderMenuAction {
+  private validateFormBase(): {
+    name: string;
+    baseUrl: string;
+    apiKeyEnv: string;
+    defaultModel: string;
+  } | null {
     const name = this.form.name.trim();
     if (!name) {
       this.error = "name is required";
@@ -185,19 +237,78 @@ export class ProviderMenu {
       return null;
     }
     const defaultModel = this.form.defaultModel.trim();
+    return { name, baseUrl, apiKeyEnv, defaultModel };
+  }
+
+  private trySave(): ProviderMenuAction {
+    const values = this.validateFormBase();
+    if (!values) return null;
     const def: CustomProviderDef = {
       protocol: this.form.protocol,
-      baseUrl,
-      ...(apiKeyEnv ? { apiKeyEnv } : {}),
-      ...(defaultModel ? { defaultModel } : {}),
+      baseUrl: values.baseUrl,
+      ...(values.apiKeyEnv ? { apiKeyEnv: values.apiKeyEnv } : {}),
+      ...(values.defaultModel ? { defaultModel: values.defaultModel } : {}),
       ...(this.form.effort === "none" ? { effort: "none" as const } : {}),
     };
     this.error = undefined;
-    return { action: "save", name, def };
+    return { action: "save", name: values.name, def };
+  }
+
+  private tryFetchModels(): ProviderMenuAction {
+    const values = this.validateFormBase();
+    if (!values) return null;
+    this.error = undefined;
+    this.modelLoading = true;
+    return {
+      action: "fetch-models",
+      request: {
+        name: values.name,
+        protocol: this.form.protocol,
+        baseUrl: values.baseUrl,
+        ...(values.apiKeyEnv ? { apiKeyEnv: values.apiKeyEnv } : {}),
+      },
+    };
   }
 
   handleKey(key: ProviderMenuKey, choices: ProviderChoice[], currentProvider: string): ProviderMenuAction {
     if (key.name === "ctrl-c") return { action: "close" };
+
+    if (this.mode === "models") {
+      if (key.name === "esc") {
+        this.mode = "form";
+        this.error = undefined;
+        return null;
+      }
+      const count = this.models.length;
+      if (count > 0) {
+        if (key.name === "up") {
+          this.modelSelected = (this.modelSelected - 1 + count) % count;
+          return null;
+        }
+        if (key.name === "down") {
+          this.modelSelected = (this.modelSelected + 1) % count;
+          return null;
+        }
+        if (key.name === "home") {
+          this.modelSelected = 0;
+          return null;
+        }
+        if (key.name === "end") {
+          this.modelSelected = count - 1;
+          return null;
+        }
+      }
+      if (key.name === "enter") {
+        const model = this.models[this.modelSelected];
+        if (!model) return null;
+        this.form.defaultModel = model;
+        this.mode = "form";
+        this.field = FIELD.defaultModel;
+        this.error = undefined;
+        return null;
+      }
+      return null;
+    }
 
     if (this.mode === "list") {
       const items = this.listItems(choices, currentProvider);
@@ -218,12 +329,20 @@ export class ProviderMenu {
         if (!item) return null;
         if (item.kind === "add") {
           this.mode = "form";
-          this.field = 0;
+          this.field = FIELD.name;
           this.form = emptyForm();
           this.error = undefined;
           return null;
         }
         return { action: "switch", name: item.choice.name };
+      }
+      return null;
+    }
+
+    if (this.modelLoading) {
+      if (key.name === "esc") {
+        this.cancelModelFetch();
+        return null;
       }
       return null;
     }
@@ -251,6 +370,7 @@ export class ProviderMenu {
         this.toggleSelect(field);
         return null;
       }
+      if (field === "fetchModels") return this.tryFetchModels();
       if (field === "save") return this.trySave();
       if (field === "cancel") {
         this.mode = "list";
@@ -289,7 +409,8 @@ export class ProviderMenu {
     const panelWidth = Math.max(10, Math.min(Math.max(10, Math.floor(cols)), 76));
     const innerWidth = Math.max(1, panelWidth - 4);
     const border = (text: string) => style.border(text);
-    const title = this.mode === "list" ? "Providers" : "Add provider";
+    const title =
+      this.mode === "list" ? "Providers" : this.mode === "form" ? "Add provider" : "Select model";
     const titleText = truncateToWidth(title, Math.max(1, panelWidth - 5));
     const topDashes = Math.max(0, panelWidth - displayWidth(titleText) - 5);
     const lines: string[] = [
@@ -340,29 +461,53 @@ export class ProviderMenu {
         );
       });
       if (this.error) addRow(this.error, "error");
+    } else if (this.mode === "models") {
+      if (this.modelTruncated || this.modelTotal > this.models.length) {
+        addRow(`showing ${this.models.length} of ${this.modelTotal} models`, "muted");
+      }
+      if (this.models.length === 0) {
+        addRow("(no models)", "muted");
+      } else {
+        this.modelSelected = Math.max(0, Math.min(this.modelSelected, this.models.length - 1));
+      }
+      this.models.forEach((model, index) => {
+        const selected = index === this.modelSelected;
+        const currentMark = model === this.form.defaultModel ? " *" : "";
+        addRow(
+          `${selected ? ">" : " "} ${model}${currentMark}`,
+          selected ? "selected" : "normal",
+          selected,
+        );
+      });
+      if (this.error) addRow(this.error, "error");
     } else {
       const fieldRow = (index: number, label: string, value: string) => {
         const selected = this.field === index;
         addRow(
-          `${selected ? ">" : " "} ${label.padEnd(12, " ")} ${value}`,
+          `${selected ? ">" : " "} ${label.padEnd(13, " ")} ${value}`,
           selected ? "selected" : "normal",
           selected,
         );
       };
-      fieldRow(0, FIELD_LABELS[0], this.form.name || "(required)");
-      fieldRow(1, FIELD_LABELS[1], `< ${this.form.protocol} >`);
-      fieldRow(2, FIELD_LABELS[2], this.form.baseUrl || "(required)");
-      fieldRow(3, FIELD_LABELS[3], this.form.apiKeyEnv || "(optional)");
-      fieldRow(4, FIELD_LABELS[4], this.form.defaultModel || "(optional)");
+      fieldRow(FIELD.name, FIELD_LABELS[FIELD.name], this.form.name || "(required)");
+      fieldRow(FIELD.protocol, FIELD_LABELS[FIELD.protocol], `< ${this.form.protocol} >`);
+      fieldRow(FIELD.baseUrl, FIELD_LABELS[FIELD.baseUrl], this.form.baseUrl || "(required)");
+      fieldRow(FIELD.apiKeyEnv, FIELD_LABELS[FIELD.apiKeyEnv], this.form.apiKeyEnv || "(optional)");
+      fieldRow(FIELD.defaultModel, FIELD_LABELS[FIELD.defaultModel], this.form.defaultModel || "(optional)");
       fieldRow(
-        5,
-        FIELD_LABELS[5],
+        FIELD.fetchModels,
+        FIELD_LABELS[FIELD.fetchModels],
+        this.modelLoading ? "fetching..." : "enter to fetch",
+      );
+      fieldRow(
+        FIELD.effort,
+        FIELD_LABELS[FIELD.effort],
         this.form.effort === "none"
           ? "none (disabled)"
           : `match protocol (${this.form.protocol})`,
       );
-      fieldRow(6, FIELD_LABELS[6], "");
-      fieldRow(7, FIELD_LABELS[7], "");
+      fieldRow(FIELD.save, FIELD_LABELS[FIELD.save], "");
+      fieldRow(FIELD.cancel, FIELD_LABELS[FIELD.cancel], "");
       if (this.error) addRow(this.error, "error");
     }
 
