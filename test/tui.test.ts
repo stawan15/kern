@@ -767,6 +767,7 @@ interface CommandContextOptions {
   openModelMenu?: TuiCommandContext["openModelMenu"];
   openSessionMenu?: TuiCommandContext["openSessionMenu"];
   compactConversation?: TuiCommandContext["compactConversation"];
+  undo?: TuiCommandContext["undo"];
   contextTokens?: number;
   getContextLimit?: ReplRuntime["getContextLimit"];
   autoCompact?: ReplRuntime["autoCompact"];
@@ -856,6 +857,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.openModelMenu ? { openModelMenu: options.openModelMenu } : {}),
     ...(options.openSessionMenu ? { openSessionMenu: options.openSessionMenu } : {}),
     ...(options.compactConversation ? { compactConversation: options.compactConversation } : {}),
+    ...(options.undo ? { undo: options.undo } : {}),
   };
   return {
     ctx,
@@ -1823,6 +1825,38 @@ test("TuiModel loadConversation rebuilds transcript from resumed messages", () =
     ok: true,
   });
   expect(tools[1]?.kind === "tool" ? tools[1].display.ok : true).toBe(false);
+});
+
+test("runTuiCommand restores files with /undo", async () => {
+  const calls: Array<number | undefined> = [];
+  const h = makeCommandContext({
+    undo: async (count) => {
+      calls.push(count);
+      return { restored: ["a.txt", "b.txt"], remaining: 2 };
+    },
+  });
+  await runTuiCommand("/undo", h.ctx);
+  expect(calls).toEqual([1]);
+  const notice = lastNoticeLines(h.model).join("\n");
+  expect(notice).toContain("restored 2 files: a.txt, b.txt");
+  expect(notice).toContain("2 undoable changes left in this session");
+  await runTuiCommand("/undo 2", h.ctx);
+  expect(calls).toEqual([1, 2]);
+  await runTuiCommand("/undo 0", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /undo [count 1..50]");
+  await runTuiCommand("/undo x", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /undo [count 1..50]");
+
+  const failing = makeCommandContext({
+    undo: async () => {
+      throw new Error("nothing to undo");
+    },
+  });
+  await runTuiCommand("/undo", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("undo failed: nothing to undo");
+  const unavailable = makeCommandContext();
+  await runTuiCommand("/undo", unavailable.ctx);
+  expect(lastErrorMessage(unavailable.model)).toBe("undo is not available");
 });
 
 test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {

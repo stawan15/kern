@@ -81,6 +81,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/usage", description: "show OpenCode Go quota windows" },
   { name: "/compact", description: "summarize older messages to free context" },
   { name: "/diff", description: "show files changed in this session" },
+  { name: "/undo", description: "restore files from session checkpoints" },
   { name: "/sessions", description: "resume, rename or delete saved sessions" },
   { name: "/copy", description: "copy the last answer (OSC 52)" },
   { name: "/allow-sensitive", description: "allow credential-like paths this session" },
@@ -1269,6 +1270,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
+      "/undo [n]         restore files from checkpoints before write/edit",
       "/sessions         resume, rename or delete saved sessions",
       "/copy             copy the last answer (OSC 52)",
       "/clear            clear conversation and start a new session",
@@ -1318,6 +1320,7 @@ export interface TuiCommandContext {
   openProviderMenu?: (startInForm?: boolean) => void;
   openModelMenu?: () => void;
   openSessionMenu?: () => void;
+  undo?: (count?: number) => Promise<{ restored: string[]; remaining: number }>;
   compactConversation?: () => Promise<{
     before: number;
     after: number;
@@ -1807,6 +1810,35 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         footer: changes.length > 0 ? "tracked write/edit tools this session" : "edit/write tools will be listed here",
         tone: "brand",
       });
+      return;
+    }
+    case "/undo": {
+      if (!ctx.undo) {
+        model.addError("undo is not available");
+        return;
+      }
+      let count = 1;
+      if (arg) {
+        if (!/^\d+$/.test(arg) || Number(arg) < 1 || Number(arg) > 50) {
+          model.addError("usage: /undo [count 1..50]");
+          return;
+        }
+        count = Number(arg);
+      }
+      try {
+        const result = await ctx.undo(count);
+        model.addNotice({
+          title: "Undo",
+          lines: [
+            `restored ${plural(result.restored.length, "file")}: ${result.restored.join(", ")}`,
+            `${result.remaining} undoable change${result.remaining === 1 ? "" : "s"} left in this session`,
+          ],
+          footer: "session-only checkpoints before write/edit; bash changes are not tracked",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`undo failed: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/sessions": {
@@ -2434,6 +2466,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       openProviderMenu: showProviderMenu,
       openModelMenu: showModelMenu,
       openSessionMenu: showSessionMenu,
+      undo: (count) => opts.agent.undo(count),
       compactConversation,
       ...(opts.usage
         ? {

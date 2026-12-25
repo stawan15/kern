@@ -64,6 +64,7 @@ src/context.ts             token/context estimate, formatting, auto-compact thre
 src/preferences.ts         non-secret config.json model overrides (0600 atomic)
 src/doctor.ts              --doctor diagnostics (config, provider, model list, sandbox, redaction)
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
+src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Credential Manager)
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
   index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
@@ -318,9 +319,15 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   provider menu; never written to disk, never logged. Session-entered keys are
   masked in the UI, restricted to visible ASCII without whitespace, added to
   the session redaction/bash-stripping secret set, and redacted from provider
-  error details. Custom providers store only env var names in
+  error details. Opt-in `--keychain`/`KERN_KEYCHAIN=1` reads missing keys
+  from and saves provider-menu keys to the OS keychain (env vars win;
+  `--no-keychain` disables); keys still never go to JSON/session files.
+  Custom providers store only env var names in
   `providers.json`. Session writer redacts configured key values before
   writing.
+- Undo checkpoints stay in memory for the current session only (no disk
+  copies), cap snapshots at 2MB, respect sensitive-path blocking, and are
+  cleared on `/clear`/resume/load.
 - File tools reject paths escaping the workspace; plan mode is read-only.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
@@ -388,7 +395,8 @@ Role definitions live in `.opencode/agents/`:
   parsing.
 - [x] Shift+Tab auto/plan toggle; instruction-following prompt; grep/glob
   workspace search tools; TUI multiline input, slash autocomplete, /model,
-  /status, /diff, /sessions, /copy, active tool/retry status; local usage
+  /status, /diff, /sessions, /compact, /undo, /copy, active tool/retry
+  status; local usage
   summary; sensitive credential path blocking with explicit allow; opt-in bash
   sandbox (sandbox-exec/bwrap); header vs chunk idle timeout + Retry-After
   observability.
@@ -406,8 +414,11 @@ Role definitions live in `.opencode/agents/`:
   permissions/provider/model list/sandbox/redaction; context token estimate
   in `/status`, `/compact` provider summarization with append-only compact
   snapshots, auto-compact at 85% when a limit is known (opt-out
-  `KERN_AUTO_COMPACT=0`), and `/sessions` keyboard overlay for
-  resume/rename/delete.
+  `KERN_AUTO_COMPACT=0`), `/sessions` keyboard overlay for
+  resume/rename/delete, in-memory write/edit checkpoints with `/undo [n]`,
+  and opt-in OS keychain fallback/save (`--keychain`/`KERN_KEYCHAIN=1`,
+  macOS security / Linux secret-tool / Windows PowerShell Credential Manager,
+  env precedence, `--no-keychain`).
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.

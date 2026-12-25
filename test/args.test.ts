@@ -36,6 +36,9 @@ test("parseArgs defaults and flags", () => {
   expect(() => parseArgs(["--effort", " "])).toThrow(ArgsError);
   expect(parseArgs(["--no-usage"]).noUsage).toBe(true);
   expect(() => parseArgs(["--no-usage=1"])).toThrow(ArgsError);
+  expect(parseArgs(["--keychain"]).keychain).toBe(true);
+  expect(parseArgs(["--no-keychain"]).keychain).toBe(false);
+  expect(() => parseArgs(["--keychain=1"])).toThrow(ArgsError);
 });
 
 test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrides", () => {

@@ -227,6 +227,8 @@ kern -p "prompt" [options]
 | `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
 | `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
 | `--max-steps <n>` | maximum model steps per turn |
+| `--keychain` | opt in to OS keychain fallback when env keys are missing; saves keys entered in the provider menu |
+| `--no-keychain` | disable `KERN_KEYCHAIN` for this run |
 | `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
@@ -248,6 +250,8 @@ Interactive TUI commands:
   replace them with a compact summary (persisted as a compact snapshot)
 - `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/diff` — files changed by `write`/`edit` in this session
+- `/undo [n]` — restore files to before the last `n` `write`/`edit` calls
+  (session-only in-memory checkpoints; defaults to 1)
 - `/sessions` — interactive overlay: Up/Down, Enter resumes a saved session,
   `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
 - `/copy` — copy the last answer via OSC 52
@@ -359,6 +363,34 @@ Run `kern --doctor` to check the provider/key resolution, `providers.json` and
 `config.json`, config permissions, one bounded model-list request, sandbox
 availability (`sandbox-exec`/`bwrap`) and the redaction self-test without
 printing secret values.
+
+### Undo checkpoints
+
+Before each successful `write` or `edit` tool call Kern keeps an in-memory
+checkpoint of the workspace file (up to 2 MB; existing content and mode, or
+"did not exist"). `/undo [n]` restores the last `n` checkpoints (default 1),
+re-creates/removes files accordingly, removes the corresponding `/diff`
+entries, and reports how many undoable changes remain. Checkpoints live only
+for the current process/session, are cleared by `/clear`, resume, or
+`--continue`, and never record `bash` mutations. Sensitive paths still require
+`--allow-sensitive`/`/allow-sensitive` at both edit and undo time.
+
+### OS keychain (opt-in)
+
+By default API keys come only from env vars or the session-only provider menu.
+With `--keychain` (or `KERN_KEYCHAIN=1`), Kern:
+
+- checks the OS keychain for missing provider key env vars (env vars always
+  take precedence), and
+- stores keys entered in the TUI provider Connect screen in the OS keychain.
+
+Backends: macOS Keychain via `security`, Linux Secret Service/libsecret via
+`secret-tool`, Windows Credential Manager via PowerShell. `--no-keychain`
+disables the env fallback for that run. Keychain entries use service `kern`
+and the env var name (for example `OPENAI_API_KEY`) as account, are never
+written to `providers.json`/`config.json`/session files, and secrets never
+appear in error messages. If the platform command is unavailable, enabling
+keychain fails with a clear error.
 
 ### Context management
 

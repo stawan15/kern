@@ -211,6 +211,37 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
     });
   }
 
+  // Optional OS keychain opt-in status.
+  const keychainEnabled =
+    opts.options.keychain ??
+    (env.KERN_KEYCHAIN === "1" || env.KERN_KEYCHAIN?.toLowerCase() === "true");
+  if (!keychainEnabled) {
+    checks.push({
+      status: "ok",
+      label: "keychain",
+      detail: "disabled (opt-in with --keychain or KERN_KEYCHAIN=1)",
+    });
+  } else {
+    const binary =
+      process.platform === "darwin"
+        ? "security"
+        : process.platform === "linux"
+          ? "secret-tool"
+          : process.platform === "win32"
+            ? "powershell.exe"
+            : undefined;
+    const found = binary && typeof Bun.which === "function" ? Bun.which(binary) : null;
+    checks.push({
+      status: found ? "ok" : "warn",
+      label: "keychain",
+      detail: binary
+        ? found
+          ? `enabled · ${binary} available`
+          : `enabled · ${binary} not found`
+        : `enabled · OS keychain not supported on ${process.platform}`,
+    });
+  }
+
   // Redaction self-test and secret tracking.
   const probe = "kern-doctor-redaction-probe";
   const redacted = redactString(`prefix ${probe} suffix`, [probe]);

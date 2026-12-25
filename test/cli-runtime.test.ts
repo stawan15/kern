@@ -290,6 +290,50 @@ test("createCliRuntime clears and replaces session keys and secret tracking", as
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+test("createCliRuntime saves keys to keychain callback and rolls back on failure", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-keychain-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--no-session"]),
+      { KERN_CONFIG_DIR: dir },
+      dir,
+      { allowUnconfigured: true },
+    );
+    const saved: Array<[string, string]> = [];
+    const secrets: string[] = [];
+    const { runtime, sessionKeys } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets,
+      sessionBox: {},
+      env: {},
+      keychainSave: (name, secret) => saved.push([name, secret]),
+    });
+    runtime.setSessionKey!("OPENAI_API_KEY", "sk-keychain");
+    expect(saved).toEqual([["OPENAI_API_KEY", "sk-keychain"]]);
+    expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-keychain");
+    expect(secrets).toEqual(["sk-keychain"]);
+
+    const failing = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+      keychainSave: () => {
+        throw new Error("could not save API key to OS keychain");
+      },
+    });
+    expect(() => failing.runtime.setSessionKey!("OPENAI_API_KEY", "sk-fail")).toThrow(
+      "could not save API key to OS keychain",
+    );
+    expect(failing.sessionKeys.get("OPENAI_API_KEY")).toBeUndefined();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("createCliRuntime fetches OpenCode Go models with a session key at the documented endpoint", async () => {
   const seen: Array<{ url: string; auth: string | undefined }> = [];
