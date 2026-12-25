@@ -200,6 +200,60 @@ test("createCliRuntime fetches picker models for custom providers without defaul
   }
 });
 
+test("createCliRuntime remembers models per provider and saves defaults", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-memory-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--no-session"]),
+      { KERN_CONFIG_DIR: dir },
+      dir,
+      { allowUnconfigured: true },
+    );
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+    });
+    runtime.setSessionKey!("OPENAI_API_KEY", "sk-open");
+    runtime.setSessionKey!("ANTHROPIC_API_KEY", "ak");
+    expect(await runtime.switchProvider!("openai", "m-open")).toEqual({
+      provider: "openai",
+      model: "m-open",
+    });
+    expect(await runtime.switchProvider!("anthropic")).toEqual({
+      provider: "anthropic",
+      model: PRESETS.anthropic!.defaultModel,
+    });
+    runtime.rememberModel!("anthropic", "claude-remembered");
+    expect(await runtime.switchProvider!("anthropic")).toEqual({
+      provider: "anthropic",
+      model: "claude-remembered",
+    });
+    expect(await runtime.switchProvider!("openai")).toEqual({
+      provider: "openai",
+      model: "m-open",
+    });
+
+    runtime.setProviderDefaultModel!("anthropic", "claude-default");
+    expect(cfg.modelOverrides.anthropic).toBe("claude-default");
+    expect(await runtime.switchProvider!("anthropic")).toEqual({
+      provider: "anthropic",
+      model: "claude-default",
+    });
+    const reloaded = buildRuntimeConfig(
+      parseArgs(["--provider", "anthropic"]),
+      { KERN_CONFIG_DIR: dir, ANTHROPIC_API_KEY: "ak" },
+      dir,
+    );
+    expect(reloaded.provider.model).toBe("claude-default");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("createCliRuntime fetches OpenCode Go models with a session key at the documented endpoint", async () => {
   const seen: Array<{ url: string; auth: string | undefined }> = [];
   const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {

@@ -411,6 +411,123 @@ describe("provider model listing", () => {
     expect(calls).toBe(3);
   });
 
+  test("parses model metadata (name/context/price) and filters non-chat types", async () => {
+    const fetchImpl = fakeFetch(() =>
+      new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "kimi-k3",
+              type: "chat",
+              name: "Kimi K3",
+              limit: { context: 1048576, output: 1048576 },
+              cost: { text: { input: { price: 3 }, output: { price: 15 } } },
+            },
+            {
+              id: "free-model",
+              type: "chat",
+              name: "Free Model",
+              cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+            },
+            { id: "embed-x", type: "embedding", name: "Embed" },
+          ],
+        }),
+        { status: 200 },
+      ),
+    );
+    const result = await listProviderModels({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      fetchImpl,
+    });
+    expect(result.models).toEqual(["free-model", "kimi-k3"]);
+    expect(result.metadata).toEqual({
+      "kimi-k3": {
+        name: "Kimi K3",
+        contextLimit: 1048576,
+        outputLimit: 1048576,
+        inputPrice: 3,
+        outputPrice: 15,
+      },
+      "free-model": {
+        name: "Free Model",
+        inputPrice: 0,
+        outputPrice: 0,
+      },
+    });
+  });
+
+  test("ModelCatalog refresh bypasses cache and remembers context limits", async () => {
+    let calls = 0;
+    const fetchImpl = fakeFetch(() => {
+      calls++;
+      return new Response(
+        JSON.stringify({
+          data: [
+            {
+              id: "kimi-k3",
+              type: "chat",
+              name: calls === 1 ? "Kimi K3" : "Kimi K3 Updated",
+              limit: { context: 1048576 },
+            },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const catalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    const baseUrl = "https://opencode.ai/inference/go/openai/v1";
+    const first = await catalog.list({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl,
+      apiKey: "key",
+    });
+    expect(calls).toBe(1);
+    expect(first.metadata?.["kimi-k3"]?.name).toBe("Kimi K3");
+    expect(catalog.contextLimit("opencode-go", baseUrl, "kimi-k3")).toBe(1048576);
+    expect(catalog.contextLimit("other", baseUrl, "kimi-k3")).toBeUndefined();
+    const cached = await catalog.list({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl,
+      apiKey: "key",
+    });
+    expect(cached).toBe(first);
+    expect(calls).toBe(1);
+    const refreshed = await catalog.list({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl,
+      apiKey: "key",
+      refresh: true,
+    });
+    expect(calls).toBe(2);
+    expect(refreshed.metadata?.["kimi-k3"]?.name).toBe("Kimi K3 Updated");
+
+    let fetchCalls = 0;
+    const refreshFetcher = createProviderModelFetcher(
+      new ModelCatalog({
+        fetchImpl: fakeFetch(() => {
+          fetchCalls++;
+          return new Response(JSON.stringify({ data: [{ id: "m1" }] }), { status: 200 });
+        }),
+      }),
+      () => ({
+        name: "opencode-go",
+        protocol: "openai" as const,
+        baseUrl,
+        apiKey: "key",
+      }),
+    );
+    await refreshFetcher("opencode-go");
+    await refreshFetcher("opencode-go");
+    expect(fetchCalls).toBe(1);
+    await refreshFetcher("opencode-go", undefined, { refresh: true });
+    expect(fetchCalls).toBe(2);
+  });
+
   test("createProviderModelFetcher resolves the active profile and passes provider/key", async () => {
     const seen: Array<{ url: string; auth: string | undefined }> = [];
     const fetchImpl = fakeFetch((url, init) => {

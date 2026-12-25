@@ -1,0 +1,80 @@
+import { expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { buildRuntimeConfig } from "../src/config.ts";
+import { parseArgs } from "../src/args.ts";
+import {
+  loadPreferences,
+  preferencesPath,
+  saveDefaultModel,
+} from "../src/preferences.ts";
+import { resolveProvider } from "../src/providers/index.ts";
+
+test("preferences save model overrides atomically without secrets", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-prefs-"));
+  try {
+    expect(loadPreferences(dir)).toEqual({ modelOverrides: {} });
+    expect(saveDefaultModel(dir, "openai", "  gpt-saved  ")).toBe("gpt-saved");
+    saveDefaultModel(dir, "opencode-go", "kimi-k3");
+    expect(loadPreferences(dir)).toEqual({
+      modelOverrides: { openai: "gpt-saved", "opencode-go": "kimi-k3" },
+    });
+    const file = preferencesPath(dir);
+    const text = await fs.readFile(file, "utf8");
+    expect(JSON.parse(text)).toEqual({
+      modelOverrides: { openai: "gpt-saved", "opencode-go": "kimi-k3" },
+    });
+    if (process.platform !== "win32") {
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+    }
+
+    expect(() => saveDefaultModel(dir, "bad name", "m")).toThrow("invalid provider name");
+    expect(() => saveDefaultModel(dir, "openai", "bad\nmodel")).toThrow("control characters");
+    expect(() => saveDefaultModel(dir, "openai", "x".repeat(300))).toThrow("too long");
+
+    await fs.writeFile(file, "{broken");
+    expect(() => loadPreferences(dir)).toThrow("invalid JSON");
+    await fs.writeFile(file, JSON.stringify({ modelOverrides: { openai: 1 } }));
+    expect(() => loadPreferences(dir)).toThrow("model must be a string");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("saved model overrides resolve after KERN_MODEL and before preset defaults", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-prefs-resolve-"));
+  try {
+    saveDefaultModel(dir, "openai", "saved-model");
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--provider", "openai"]),
+      { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k" },
+      dir,
+    );
+    expect(cfg.provider.model).toBe("saved-model");
+    expect(cfg.modelOverrides.openai).toBe("saved-model");
+    expect(
+      buildRuntimeConfig(
+        parseArgs(["--provider", "openai"]),
+        { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k", KERN_MODEL: "env-model" },
+        dir,
+      ).provider.model,
+    ).toBe("env-model");
+    expect(
+      buildRuntimeConfig(
+        parseArgs(["--provider", "openai", "--model", "cli-model"]),
+        { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k" },
+        dir,
+      ).provider.model,
+    ).toBe("cli-model");
+    expect(
+      resolveProvider({
+        provider: "openai",
+        env: { OPENAI_API_KEY: "k" },
+        modelOverrides: { openai: "override-model" },
+      }).model,
+    ).toBe("override-model");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

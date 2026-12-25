@@ -1228,7 +1228,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/help             show this panel",
       "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
-      "/model [id]       pick from provider models or set id",
+      "/model [id]       pick/search models, S default, r refresh",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
       "/status           mode, session and usage summary",
@@ -1301,6 +1301,7 @@ export async function switchTuiProvider(
   runtime.model = result.model;
   info.model = `${runtime.provider}/${result.model}`;
   agent.setModel(result.model);
+  runtime.rememberModel?.(result.provider, result.model);
   ctx.onProviderChanged?.(result.provider);
   if (result.provider !== "opencode-go") {
     info.usage = undefined;
@@ -1355,6 +1356,7 @@ export function setTuiModel(
   ctx.agent.setModel(next);
   ctx.runtime.model = next;
   ctx.info.model = `${ctx.runtime.provider}/${next}`;
+  ctx.runtime.rememberModel?.(ctx.runtime.provider, next);
   return ctx.info.model;
 }
 
@@ -1436,6 +1438,7 @@ export async function fetchProviderModelsForMenu(
   ctx: TuiCommandContext,
   providerName: string,
   signal?: AbortSignal,
+  options?: { refresh?: boolean },
 ): Promise<"loaded" | "error" | "unavailable" | "aborted"> {
   if (signal?.aborted) {
     menu.cancelModelFetch();
@@ -1447,12 +1450,12 @@ export async function fetchProviderModelsForMenu(
   }
   menu.beginModelFetch();
   try {
-    const result = await ctx.runtime.fetchProviderModels(providerName, signal);
+    const result = await ctx.runtime.fetchProviderModels(providerName, signal, options);
     if (signal?.aborted) {
       menu.cancelModelFetch();
       return "aborted";
     }
-    menu.setPickerModels(result.models, result.total, result.truncated);
+    menu.setPickerModels(result.models, result.total, result.truncated, result.metadata);
     return "loaded";
   } catch (error) {
     if (signal?.aborted) {
@@ -2330,18 +2333,66 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           safeRender();
           continue;
         }
+        if (result?.action === "refresh-models") {
+          const menu = providerMenu;
+          if (!opts.runtime.fetchProviderModels) {
+            menu.setModelError("fetching models is not available");
+            safeRender();
+            continue;
+          }
+          const controller = new AbortController();
+          modelFetchController = controller;
+          fetchingModels = true;
+          void fetchProviderModelsForMenu(
+            menu,
+            commandContext(),
+            opts.runtime.provider,
+            controller.signal,
+            { refresh: true },
+          ).finally(() => {
+            if (modelFetchController === controller) {
+              modelFetchController = undefined;
+              fetchingModels = false;
+            }
+            if (!finished) safeRender();
+          });
+          safeRender();
+          continue;
+        }
         if (result?.action === "set-model") {
           providerMenu = undefined;
           const label = setTuiModel(
             { agent: opts.agent, runtime: opts.runtime, info: opts.info },
             result.model,
           );
-          model.addNotice({
-            title: "Model",
-            lines: [`model set to ${label} for this run`],
-            footer: "saved session metadata keeps its original model",
-            tone: "brand",
-          });
+          if (result.saveDefault) {
+            try {
+              if (!opts.runtime.setProviderDefaultModel) {
+                throw new Error("saving a default model is not available");
+              }
+              opts.runtime.setProviderDefaultModel(opts.runtime.provider, result.model);
+              model.addNotice({
+                title: "Model",
+                lines: [
+                  `model set to ${label} for this run`,
+                  `saved as default for ${opts.runtime.provider}`,
+                ],
+                footer: "saved in config.json (no secrets)",
+                tone: "brand",
+              });
+            } catch (error) {
+              model.addError(
+                `model set to ${label}, but default was not saved: ${errorMessage(error)}`,
+              );
+            }
+          } else {
+            model.addNotice({
+              title: "Model",
+              lines: [`model set to ${label} for this run`],
+              footer: "saved session metadata keeps its original model",
+              tone: "brand",
+            });
+          }
           safeRender();
           continue;
         }

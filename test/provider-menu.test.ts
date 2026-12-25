@@ -519,6 +519,65 @@ test("ProviderMenu picker lists active-provider models and returns the chosen mo
   expect(failed.handleKey({ name: "esc" }, choices, "opencode-go")).toEqual({ action: "close" });
 });
 
+test("ProviderMenu picker supports metadata, filtering, refresh and save-default", () => {
+  const menu = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  const metadata = {
+    "deepseek-v4.1-flash": {
+      name: "DeepSeek V4.1 Flash",
+      contextLimit: 1000000,
+      inputPrice: 0.15,
+      outputPrice: 0.6,
+    },
+    "kimi-k3": { name: "Kimi K3", contextLimit: 1048576, inputPrice: 3, outputPrice: 15 },
+  };
+  menu.setPickerModels(["deepseek-v4.1-flash", "kimi-k3"], 32, true, metadata);
+  const panel = menu.renderPanel(76, plain, choices, "opencode-go");
+  const text = panel.lines.join("\n");
+  expect(text).toContain("filter: (type to filter)");
+  expect(text).toContain("DeepSeek V4.1 Flash · 1M ctx · $0.15/$0.6");
+  expect(text).toContain("Kimi K3 · 1M ctx · $3/$15");
+  expect(menu.hint()).toContain("S default");
+  expect(menu.hint()).toContain("r refresh");
+  expect(menu.hint()).toContain("showing 2 of 32 models");
+
+  expect(menu.handleKey({ name: "text", text: "S" }, choices, "opencode-go")).toEqual({
+    action: "set-model",
+    model: "deepseek-v4.1-flash",
+    saveDefault: true,
+  });
+  expect(menu.handleKey({ name: "text", text: "r" }, choices, "opencode-go")).toEqual({
+    action: "refresh-models",
+  });
+
+  expect(menu.handleKey({ name: "text", text: "kimi" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelQuery).toBe("kimi");
+  expect(menu.hint()).toContain("matching 1 of 2 models");
+  const filtered = menu.renderPanel(76, plain, choices, "opencode-go").lines.join("\n");
+  expect(filtered).toContain("kimi-k3");
+  expect(filtered).not.toContain("DeepSeek V4.1 Flash · 1M ctx");
+  // Typing r while filtering edits the query rather than refreshing.
+  expect(menu.handleKey({ name: "text", text: "r" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelQuery).toBe("kimir");
+  expect(menu.renderPanel(76, plain, choices, "opencode-go").lines.join("\n")).toContain(
+    "(no matches)",
+  );
+  expect(menu.handleKey({ name: "enter" }, choices, "opencode-go")).toBeNull();
+  expect(menu.handleKey({ name: "backspace" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelQuery).toBe("kimi");
+  expect(menu.handleKey({ name: "enter" }, choices, "opencode-go")).toEqual({
+    action: "set-model",
+    model: "kimi-k3",
+  });
+  expect(menu.handleKey({ name: "esc" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelQuery).toBe("");
+  expect(menu.modelSelected).toBe(0);
+  expect(menu.handleKey({ name: "ctrl-u" }, choices, "opencode-go")).toBeNull();
+  expect(menu.handleKey({ name: "esc" }, choices, "opencode-go")).toEqual({ action: "close" });
+});
+
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
   const menu = new ProviderMenu();
   menu.setError("provider already exists");

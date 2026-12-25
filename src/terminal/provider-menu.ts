@@ -5,7 +5,7 @@ import {
   type CustomProviderDef,
   type ProviderChoice,
 } from "../providers/index.ts";
-import type { ModelFetchRequest } from "../models.ts";
+import type { ModelFetchRequest, ModelMetadata } from "../models.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
@@ -21,7 +21,8 @@ export type ProviderMenuAction =
   | { action: "save"; name: string; def: CustomProviderDef }
   | { action: "fetch-models"; request: ModelFetchRequest }
   | { action: "connect"; name: string; apiKeyEnv: string; apiKey: string; model?: string }
-  | { action: "set-model"; model: string }
+  | { action: "set-model"; model: string; saveDefault?: boolean }
+  | { action: "refresh-models" }
   | null;
 
 export interface ProviderMenuForm {
@@ -89,6 +90,35 @@ function emptyForm(): ProviderMenuForm {
   };
 }
 
+export function formatModelContext(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    const value = tokens / 1_000_000;
+    return `${Number.isInteger(value) ? value : value.toFixed(1).replace(/\.0$/, "")}M`;
+  }
+  if (tokens >= 1_000) {
+    const value = tokens / 1_000;
+    return `${Number.isInteger(value) ? value : value.toFixed(1).replace(/\.0$/, "")}K`;
+  }
+  return String(tokens);
+}
+
+function formatModelPrice(value: number): string {
+  return `$${Number.isInteger(value) ? value : value.toFixed(2).replace(/0+$/, "").replace(/\.$/, "")}`;
+}
+
+export function formatModelDetails(meta: ModelMetadata | undefined): string {
+  if (!meta) return "";
+  const parts: string[] = [];
+  if (meta.name) parts.push(meta.name);
+  if (meta.contextLimit) parts.push(`${formatModelContext(meta.contextLimit)} ctx`);
+  if (meta.inputPrice !== undefined || meta.outputPrice !== undefined) {
+    const input = meta.inputPrice !== undefined ? formatModelPrice(meta.inputPrice) : "?";
+    const output = meta.outputPrice !== undefined ? formatModelPrice(meta.outputPrice) : "?";
+    parts.push(`${input}/${output}`);
+  }
+  return parts.join(" · ");
+}
+
 /**
  * Interactive TUI provider menu: lists configured providers, adds a provider
  * via a validated form, fetches a model list on explicit request, and connects
@@ -111,6 +141,8 @@ export class ProviderMenu {
   modelSelected = 0;
   currentModel = "";
   pickerProvider = "";
+  modelMetadata: Record<string, ModelMetadata> = {};
+  modelQuery = "";
   private readonly locked: boolean;
 
   constructor(
@@ -168,11 +200,30 @@ export class ProviderMenu {
     this.mode = "models";
   }
 
-  setPickerModels(models: string[], total = models.length, truncated = false): void {
+  setPickerModels(
+    models: string[],
+    total = models.length,
+    truncated = false,
+    metadata: Record<string, ModelMetadata> = {},
+  ): void {
     this.applyModels(models, total, truncated);
+    this.modelMetadata = { ...metadata };
+    this.modelQuery = "";
     const current = models.indexOf(this.currentModel);
     this.modelSelected = current >= 0 ? current : 0;
     this.mode = "picker";
+  }
+
+  private visibleModels(): string[] {
+    if (this.mode !== "picker" || !this.modelQuery) return this.models;
+    const needle = this.modelQuery.toLowerCase();
+    return this.models.filter((model) => {
+      const meta = this.modelMetadata[model];
+      return (
+        model.toLowerCase().includes(needle) ||
+        (meta?.name ? meta.name.toLowerCase().includes(needle) : false)
+      );
+    });
   }
 
   hint(): string {
@@ -189,8 +240,11 @@ export class ProviderMenu {
     if (this.mode === "picker") {
       const current = this.currentModel ? `current: ${this.currentModel} · ` : "";
       if (this.modelLoading) return `${current}fetching models... esc cancel`;
-      if (this.error) return `${current}esc close · /model to retry`;
-      const controls = "up/down move · enter choose · esc close";
+      if (this.error) return `${current}esc close · r retry`;
+      const controls = "up/down move · enter choose · S default · r refresh · esc close";
+      if (this.modelQuery) {
+        return `${current}matching ${this.visibleModels().length} of ${this.models.length} models · ${controls}`;
+      }
       if (this.modelTruncated || this.modelTotal > this.models.length) {
         return `${current}showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
       }
@@ -399,8 +453,14 @@ export class ProviderMenu {
     return null;
   }
 
+  private resetPickerSelection(): void {
+    const visible = this.visibleModels();
+    const current = visible.indexOf(this.currentModel);
+    this.modelSelected = current >= 0 ? current : 0;
+  }
+
   private moveModelSelection(key: ProviderMenuKey): boolean {
-    const count = this.models.length;
+    const count = this.visibleModels().length;
     if (count === 0) return false;
     if (key.name === "up") {
       this.modelSelected = (this.modelSelected - 1 + count) % count;
@@ -425,11 +485,51 @@ export class ProviderMenu {
     if (key.name === "ctrl-c") return { action: "close" };
 
     if (this.mode === "picker") {
-      if (key.name === "esc") return { action: "close" };
+      if (key.name === "esc") {
+        if (this.modelQuery) {
+          this.modelQuery = "";
+          this.resetPickerSelection();
+          this.error = undefined;
+          return null;
+        }
+        return { action: "close" };
+      }
       if (this.modelLoading) return null;
+      if (
+        key.name === "refresh" ||
+        (key.name === "text" && (key.text === "R" || (key.text === "r" && !this.modelQuery)))
+      ) {
+        return { action: "refresh-models" };
+      }
+      if (key.name === "text" && key.text === "S") {
+        const model = this.visibleModels()[this.modelSelected];
+        return model ? { action: "set-model", model, saveDefault: true } : null;
+      }
+      if (key.name === "text" || key.name === "paste") {
+        const clean = sanitizeTerminalText((key.text ?? "").replace(/[\r\n\t]+/g, " "));
+        if (!clean) return null;
+        this.modelQuery = graphemes(this.modelQuery + clean).slice(0, 80).join("");
+        this.modelSelected = 0;
+        this.error = undefined;
+        return null;
+      }
+      if (key.name === "backspace") {
+        const parts = graphemes(this.modelQuery);
+        parts.pop();
+        this.modelQuery = parts.join("");
+        this.modelSelected = 0;
+        this.error = undefined;
+        return null;
+      }
+      if (key.name === "ctrl-u") {
+        this.modelQuery = "";
+        this.resetPickerSelection();
+        this.error = undefined;
+        return null;
+      }
       this.moveModelSelection(key);
       if (key.name === "enter") {
-        const model = this.models[this.modelSelected];
+        const model = this.visibleModels()[this.modelSelected];
         if (!model) return null;
         return { action: "set-model", model };
       }
@@ -729,21 +829,28 @@ export class ProviderMenu {
       if (this.error) addRow(this.error, "error");
     } else if (this.mode === "picker") {
       if (this.currentModel) addRow(`current: ${this.currentModel}`, "muted");
+      addRow(`filter: ${this.modelQuery || "(type to filter)"}`, "muted");
       if (this.modelLoading) {
         addRow("fetching models...", "muted");
-      } else if (this.models.length === 0) {
-        if (!this.error) addRow("(no models)", "muted");
       } else {
-        this.modelSelected = Math.max(0, Math.min(this.modelSelected, this.models.length - 1));
-        this.models.forEach((model, index) => {
-          const selected = index === this.modelSelected;
-          const currentMark = model === this.currentModel ? " *" : "";
-          addRow(
-            `${selected ? ">" : " "} ${model}${currentMark}`,
-            selected ? "selected" : "normal",
-            selected,
-          );
-        });
+        const visible = this.visibleModels();
+        if (visible.length === 0) {
+          if (!this.error) {
+            addRow(this.models.length > 0 ? "(no matches)" : "(no models)", "muted");
+          }
+        } else {
+          this.modelSelected = Math.max(0, Math.min(this.modelSelected, visible.length - 1));
+          visible.forEach((model, index) => {
+            const selected = index === this.modelSelected;
+            const currentMark = model === this.currentModel ? " *" : "";
+            const details = formatModelDetails(this.modelMetadata[model]);
+            addRow(
+              `${selected ? ">" : " "} ${model}${currentMark}${details ? `  ${details}` : ""}`,
+              selected ? "selected" : "normal",
+              selected,
+            );
+          });
+        }
       }
       if (this.error) addRow(this.error, "error");
     } else if (this.mode === "models") {

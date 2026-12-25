@@ -765,6 +765,8 @@ interface CommandContextOptions {
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
+  rememberModel?: ReplRuntime["rememberModel"];
+  setProviderDefaultModel?: ReplRuntime["setProviderDefaultModel"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -807,6 +809,10 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
     ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
+    ...(options.rememberModel ? { rememberModel: options.rememberModel } : {}),
+    ...(options.setProviderDefaultModel
+      ? { setProviderDefaultModel: options.setProviderDefaultModel }
+      : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
@@ -986,6 +992,12 @@ test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async 
   expect(setTuiModel(direct.ctx, "m3")).toBe("openai/m3");
   expect(direct.calls.models).toEqual(["m3"]);
   expect(direct.runtime.model).toBe("m3");
+  const remembered: Array<[string, string]> = [];
+  const memory = makeCommandContext({
+    rememberModel: (provider, model) => remembered.push([provider, model]),
+  });
+  expect(setTuiModel(memory.ctx, "m4")).toBe("openai/m4");
+  expect(remembered).toEqual([["openai", "m4"]]);
 
   await runTuiCommand("/model bad model", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("usage: /model [model id]");
@@ -1447,6 +1459,30 @@ test("fetchProviderModelsForMenu loads picker models and handles errors and abor
   expect(await promise).toBe("aborted");
   expect(abortMenu.modelLoading).toBe(false);
   expect(abortMenu.mode).toBe("picker");
+});
+
+test("fetchProviderModelsForMenu forwards refresh and metadata", async () => {
+  const seen: Array<{ name: string; options?: { refresh?: boolean } }> = [];
+  const h = makeCommandContext({
+    provider: "opencode-go",
+    model: "m1",
+    fetchProviderModels: async (name, _signal, options) => {
+      seen.push({ name, ...(options ? { options } : {}) });
+      return {
+        models: ["m1", "m2"],
+        total: 2,
+        truncated: false,
+        metadata: { m1: { name: "Model One", contextLimit: 128000 } },
+      };
+    },
+  });
+  const menu = new ProviderMenu("picker", { currentModel: "m1", providerName: "opencode-go" });
+  expect(
+    await fetchProviderModelsForMenu(menu, h.ctx, "opencode-go", undefined, { refresh: true }),
+  ).toBe("loaded");
+  expect(seen).toEqual([{ name: "opencode-go", options: { refresh: true } }]);
+  expect(menu.modelMetadata.m1?.name).toBe("Model One");
+  expect(menu.modelMetadata.m1?.contextLimit).toBe(128000);
 });
 
 test("fetchModelsFromMenu loads picker state, handles errors and aborts", async () => {

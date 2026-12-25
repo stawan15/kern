@@ -18,6 +18,7 @@ export interface CliOptions {
   allowSensitive: boolean;
   bashSandbox?: boolean;
   maxSteps?: number;
+  doctor: boolean;
 }
 
 export class ArgsError extends Error {
@@ -44,6 +45,7 @@ export function parseArgs(argv: string[]): CliOptions {
     noTui: false,
     noUsage: false,
     allowSensitive: false,
+    doctor: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -147,6 +149,10 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.bashSandbox = false;
         break;
+      case "--doctor":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.doctor = true;
+        break;
       case "--max-steps": {
         const { value, next } = takeValue(argv, i, flag, inline);
         const parsed = Number(value);
@@ -202,6 +208,7 @@ Options:
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
   --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
   --max-steps <n>      maximum model steps per turn (default 40)
+  --doctor             check provider/config/permissions/model list/sandbox/redaction
   -h, --help           show this help
   -v, --version        show version
 
