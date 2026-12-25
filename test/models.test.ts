@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import {
+  createModelFetcher,
   listProviderModels,
   ModelCatalog,
   parseModelIds,
@@ -43,7 +44,7 @@ describe("provider model listing", () => {
     );
   });
 
-  test("parses payload shapes, trims, deduplicates and sorts ids", () => {
+  test("parses payload shapes, trims, sanitizes, caps, deduplicates and sorts ids", () => {
     expect(
       parseModelIds({ data: [{ id: " z-model " }, { id: "a-model" }, { id: "z-model" }, { name: "b" }] }),
     ).toEqual(["a-model", "b", "z-model"]);
@@ -51,6 +52,12 @@ describe("provider model listing", () => {
     expect(parseModelIds(["s2", "s1"])).toEqual(["s1", "s2"]);
     expect(parseModelIds({ nope: true })).toEqual([]);
     expect(parseModelIds(null)).toEqual([]);
+    const sanitized = parseModelIds({
+      data: [{ id: "\u001b[31mclean\u0007model\n" }, { id: "x".repeat(400) }, { id: "   " }],
+    });
+    expect(sanitized[0]).toBe("cleanmodel");
+    expect(sanitized).toHaveLength(2);
+    expect(sanitized[1]?.length).toBe(256);
   });
 
   test("lists OpenAI-compatible models with bearer auth, sorting and caps", async () => {
@@ -146,6 +153,35 @@ describe("provider model listing", () => {
         ),
       }),
     ).rejects.toThrow("model list rejected the API key (401): bad key");
+    const echoedSecret = "sk-super-secret-echoed";
+    try {
+      await listProviderModels({
+        protocol: "openai",
+        baseUrl: "http://mock/v1",
+        apiKey: echoedSecret,
+        fetchImpl: fakeFetch(
+          () =>
+            new Response(
+              JSON.stringify({ error: { message: `Incorrect API key provided: ${echoedSecret}` } }),
+              { status: 401 },
+            ),
+        ),
+      });
+      throw new Error("expected failure");
+    } catch (error) {
+      expect(String(error)).toContain("[REDACTED]");
+      expect(String(error)).not.toContain(echoedSecret);
+    }
+    const midController = new AbortController();
+    const midAbort = listProviderModels({
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      fetchImpl: hangingFetch(),
+      signal: midController.signal,
+      timeoutMs: 1000,
+    });
+    setTimeout(() => midController.abort(), 10);
+    await expect(midAbort).rejects.toThrow("model list request aborted");
     await expect(
       listProviderModels({
         protocol: "openai",
@@ -236,5 +272,132 @@ describe("provider model listing", () => {
     expect(a.models).toEqual(["shared"]);
     expect(b).toEqual(a);
     expect(calls).toBe(1);
+  });
+
+  test("ModelCatalog restarts after the owning waiter aborts and ignores aborted joiners", async () => {
+    let calls = 0;
+    const pending: Array<{ resolve: (response: Response) => void }> = [];
+    const fetchImpl = fakeFetch((_url, init) => {
+      calls++;
+      return new Promise<Response>((resolve, reject) => {
+        pending.push({ resolve });
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    });
+    const catalog = new ModelCatalog({ fetchImpl });
+
+    const ownerAbort = new AbortController();
+    const first = catalog.list({
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      apiKey: "owner",
+      signal: ownerAbort.signal,
+    });
+    ownerAbort.abort();
+    await expect(first).rejects.toThrow("model list request aborted");
+    expect(calls).toBe(1);
+    const retry = catalog.list({ protocol: "openai", baseUrl: "http://mock/v1", apiKey: "owner" });
+    expect(calls).toBe(2);
+    pending[1]?.resolve(new Response(JSON.stringify({ data: [{ id: "fresh" }] }), { status: 200 }));
+    expect((await retry).models).toEqual(["fresh"]);
+
+    const shared = catalog.list({ protocol: "openai", baseUrl: "http://mock/v1", apiKey: "joiner" });
+    expect(calls).toBe(3);
+    const joinerAbort = new AbortController();
+    const joiner = catalog.list({
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      apiKey: "joiner",
+      signal: joinerAbort.signal,
+    });
+    joinerAbort.abort();
+    await expect(joiner).rejects.toThrow("model list request aborted");
+    expect(calls).toBe(3);
+    pending[2]?.resolve(new Response(JSON.stringify({ data: [{ id: "shared-still" }] }), { status: 200 }));
+    expect((await shared).models).toEqual(["shared-still"]);
+
+    const preAborted = new AbortController();
+    preAborted.abort();
+    await expect(
+      catalog.list({
+        protocol: "openai",
+        baseUrl: "http://mock/v1",
+        apiKey: "pre",
+        signal: preAborted.signal,
+      }),
+    ).rejects.toThrow("model list request aborted");
+    expect(calls).toBe(3);
+  });
+
+  test("ModelCatalog bounds cache entries and createModelFetcher resolves env keys safely", async () => {
+    let calls = 0;
+    const seenAuth: Array<string | undefined> = [];
+    const fetchImpl = fakeFetch((_url, init) => {
+      calls++;
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seenAuth.push(headers.Authorization);
+      return new Response(JSON.stringify({ data: [{ id: `m${calls}` }] }), { status: 200 });
+    });
+    const catalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    for (let index = 0; index < 33; index++) {
+      await catalog.list({ protocol: "openai", baseUrl: "http://mock/v1", apiKey: `key-${index}` });
+    }
+    expect(calls).toBe(33);
+    await catalog.list({ protocol: "openai", baseUrl: "http://mock/v1", apiKey: "key-0" });
+    expect(calls).toBe(34);
+
+    const envCatalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    const fetcher = createModelFetcher(envCatalog, {
+      ACME_KEY: "  explicit-key  ",
+      ACME_API_KEY: "  derived-key  ",
+      WHITE_KEY: "   ",
+      LOCAL_API_KEY: "   ",
+    });
+    seenAuth.length = 0;
+    await fetcher({
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      apiKeyEnv: "ACME_KEY",
+    });
+    expect(seenAuth.at(-1)).toBe("Bearer explicit-key");
+    await fetcher({
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      apiKeyEnv: "   ",
+    });
+    expect(seenAuth.at(-1)).toBe("Bearer derived-key");
+    const beforeMissing = calls;
+    await expect(
+      fetcher({
+        name: "acme",
+        protocol: "openai",
+        baseUrl: "http://mock/v1",
+        apiKeyEnv: "MISSING_KEY",
+      }),
+    ).rejects.toThrow("missing MISSING_KEY in environment");
+    const whiteFetcher = createModelFetcher(new ModelCatalog({ fetchImpl }), { WHITE_KEY: "   " });
+    await expect(
+      whiteFetcher({
+        name: "white",
+        protocol: "openai",
+        baseUrl: "http://white/v1",
+        apiKeyEnv: "WHITE_KEY",
+      }),
+    ).rejects.toThrow("missing WHITE_KEY in environment");
+    expect(calls).toBe(beforeMissing);
+    await expect(
+      fetcher({
+        name: "openai",
+        protocol: "openai",
+        baseUrl: "http://builtin/v1",
+        apiKeyEnv: "ACME_KEY",
+      }),
+    ).rejects.toThrow("built-in provider name");
+    expect(calls).toBe(beforeMissing);
+    const keyless = createModelFetcher(new ModelCatalog({ fetchImpl }), { LOCAL_API_KEY: "   " });
+    await keyless({ name: "local", protocol: "openai", baseUrl: "http://local/v1" });
+    expect(seenAuth.at(-1)).toBeUndefined();
   });
 });

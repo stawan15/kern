@@ -216,11 +216,15 @@ export function normalizeBaseUrl(value: string, label = "base URL"): string {
 }
 
 /** Validates/normalizes one custom provider definition (shared by file loader and menu). */
+export function isBuiltInProviderName(name: string): boolean {
+  return Object.hasOwn(PRESETS, name);
+}
+
 function normalizeCustomProvider(name: string, raw: unknown): CustomProviderDef {
   if (!CUSTOM_NAME.test(name)) {
     throw new ConfigError(`providers file: invalid provider name "${name}"`);
   }
-  if (Object.hasOwn(PRESETS, name)) {
+  if (isBuiltInProviderName(name)) {
     throw new ConfigError(`providers file: "${name}" is a built-in provider name`);
   }
   if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {

@@ -1342,6 +1342,10 @@ export async function fetchModelsFromMenu(
   request: ModelFetchRequest,
   signal?: AbortSignal,
 ): Promise<"loaded" | "error" | "unavailable" | "aborted"> {
+  if (signal?.aborted) {
+    menu.cancelModelFetch();
+    return "aborted";
+  }
   if (!ctx.runtime.fetchModels) {
     menu.setModelError("fetching models is not available");
     return "unavailable";
@@ -1349,11 +1353,17 @@ export async function fetchModelsFromMenu(
   menu.beginModelFetch();
   try {
     const result = await ctx.runtime.fetchModels(request, signal);
-    if (signal?.aborted) return "aborted";
+    if (signal?.aborted) {
+      menu.cancelModelFetch();
+      return "aborted";
+    }
     menu.setModels(result.models, result.total, result.truncated);
     return "loaded";
   } catch (error) {
-    if (signal?.aborted) return "aborted";
+    if (signal?.aborted) {
+      menu.cancelModelFetch();
+      return "aborted";
+    }
     menu.setModelError(errorMessage(error));
     return "error";
   }

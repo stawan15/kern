@@ -1296,6 +1296,33 @@ test("fetchModelsFromMenu loads picker state, handles errors and aborts", async 
     "aborted",
   );
   expect(abortMenu.mode).toBe("form");
+  expect(abortMenu.modelLoading).toBe(false);
+  expect(abortMenu.error).toBeUndefined();
+});
+
+test("renderTuiFrame keeps model picker count visible for deep selections on short terminals", () => {
+  const menu = new ProviderMenu("form");
+  const models = Array.from({ length: 200 }, (_, index) => `model-${String(index + 1).padStart(3, "0")}`);
+  menu.form.defaultModel = models[199]!;
+  menu.setModels(models, 250, true);
+  expect(menu.modelSelected).toBe(199);
+  const panel = menu.renderPanel(70, plain, [], "openai");
+  const frame = renderTuiFrame(
+    frameOptions(new TuiModel(), {
+      width: 70,
+      height: 12,
+      menu: {
+        lines: panel.lines,
+        hint: panel.hint,
+        focus: panel.focus,
+        ...(panel.errorLine !== undefined ? { errorLine: panel.errorLine } : {}),
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("model-200");
+  expect(frame.lines[11]).toContain("showing 200 of 250 models");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
 });
 
 test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {

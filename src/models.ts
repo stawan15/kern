@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import { normalizeBaseUrl, type Protocol } from "./providers/index.ts";
+import {
+  customKeyEnvName,
+  isBuiltInProviderName,
+  normalizeBaseUrl,
+  type Protocol,
+} from "./providers/index.ts";
+import { ConfigError } from "./providers/errors.ts";
 import { sanitizeTerminalText, truncate } from "./util/format.ts";
 import { VERSION } from "./version.ts";
 
@@ -52,6 +58,16 @@ export function providerModelsUrl(protocol: Protocol, baseUrl: string): string {
   return `${base}/models`;
 }
 
+function cleanModelId(rawId: string): string {
+  return Array.from(
+    sanitizeTerminalText(rawId)
+      .replace(/[\r\n\t]+/g, " ")
+      .trim(),
+  )
+    .slice(0, 256)
+    .join("");
+}
+
 export function parseModelIds(payload: unknown): string[] {
   const list = Array.isArray(payload)
     ? payload
@@ -63,23 +79,25 @@ export function parseModelIds(payload: unknown): string[] {
   const ids = new Set<string>();
   for (const item of list) {
     if (typeof item === "string") {
-      const id = item.trim();
+      const id = cleanModelId(item);
       if (id) ids.add(id);
       continue;
     }
     if (!isRecord(item)) continue;
     const rawId = typeof item.id === "string" ? item.id : typeof item.name === "string" ? item.name : "";
-    const id = rawId.trim();
+    const id = cleanModelId(rawId);
     if (id) ids.add(id);
   }
   return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function modelListErrorMessage(status: number, payload: unknown): string {
-  const detail =
-    isRecord(payload) && isRecord(payload.error) && typeof payload.error.message === "string"
-      ? truncate(sanitizeTerminalText(payload.error.message).replace(/\s+/g, " ").trim(), 200)
-      : "";
+function modelListErrorMessage(status: number, payload: unknown, apiKey?: string): string {
+  let detail = "";
+  if (isRecord(payload) && isRecord(payload.error) && typeof payload.error.message === "string") {
+    let raw = sanitizeTerminalText(payload.error.message);
+    if (apiKey) raw = raw.split(apiKey).join("[REDACTED]");
+    detail = truncate(raw.replace(/\s+/g, " ").trim(), 200);
+  }
   const suffix = detail ? `: ${detail}` : "";
   if (status === 401) return `model list rejected the API key (401)${suffix}`;
   if (status === 403) return `model list forbidden (403)${suffix}`;
@@ -165,7 +183,7 @@ export async function listProviderModels(opts: ListModelsOptions): Promise<Model
     } catch {
       parseFailed = true;
     }
-    if (!response.ok) throw new Error(modelListErrorMessage(response.status, payload));
+    if (!response.ok) throw new Error(modelListErrorMessage(response.status, payload, opts.apiKey));
     if (parseFailed) throw new Error("model list response was not valid JSON");
     const ids = parseModelIds(payload);
     if (ids.length === 0) throw new Error("provider returned no models");
@@ -186,13 +204,21 @@ export async function listProviderModels(opts: ListModelsOptions): Promise<Model
   }
 }
 
+interface InFlightModelFetch {
+  controller: AbortController;
+  waiters: number;
+  promise: Promise<ModelListResult>;
+}
+
 /**
  * Small in-memory cache for fetched provider model lists. Explicit fetches
  * only; TTL avoids hammering provider endpoints while switching in the menu.
+ * Concurrent fetches share one request, but each waiter owns its abort signal;
+ * the shared request is aborted only when every waiter has gone away.
  */
 export class ModelCatalog {
   private readonly cache = new Map<string, { result: ModelListResult; expiresAt: number }>();
-  private readonly inFlight = new Map<string, Promise<ModelListResult>>();
+  private readonly inFlight = new Map<string, InFlightModelFetch>();
 
   constructor(private readonly opts: ModelCatalogOptions = {}) {}
 
@@ -202,6 +228,7 @@ export class ModelCatalog {
     apiKey?: string;
     signal?: AbortSignal;
   }): Promise<ModelListResult> {
+    if (request.signal?.aborted) throw new Error("model list request aborted");
     const baseUrl = normalizeBaseUrl(request.baseUrl).replace(/\/+$/, "");
     const key = crypto
       .createHash("sha256")
@@ -210,29 +237,103 @@ export class ModelCatalog {
     const now = this.opts.now?.() ?? Date.now();
     const hit = this.cache.get(key);
     if (hit && hit.expiresAt > now) return hit.result;
-    const pending = this.inFlight.get(key);
-    if (pending) return pending;
-    const task = listProviderModels({
-      protocol: request.protocol,
-      baseUrl,
-      ...(request.apiKey ? { apiKey: request.apiKey } : {}),
-      ...(request.signal ? { signal: request.signal } : {}),
-      ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
-      ...(this.opts.timeoutMs !== undefined ? { timeoutMs: this.opts.timeoutMs } : {}),
-    })
-      .then((result) => {
-        const ttlMs = this.opts.ttlMs ?? DEFAULT_CACHE_TTL_MS;
-        this.cache.set(key, { result, expiresAt: now + ttlMs });
-        if (this.cache.size > MAX_CACHE_ENTRIES) {
-          const oldest = this.cache.keys().next().value;
-          if (oldest !== undefined) this.cache.delete(oldest);
-        }
-        return result;
+    let entry = this.inFlight.get(key);
+    if (!entry) {
+      const controller = new AbortController();
+      const created: InFlightModelFetch = {
+        controller,
+        waiters: 0,
+        promise: Promise.resolve({ models: [], total: 0, truncated: false }),
+      };
+      created.promise = listProviderModels({
+        protocol: request.protocol,
+        baseUrl,
+        ...(request.apiKey ? { apiKey: request.apiKey } : {}),
+        signal: controller.signal,
+        ...(this.opts.fetchImpl ? { fetchImpl: this.opts.fetchImpl } : {}),
+        ...(this.opts.timeoutMs !== undefined ? { timeoutMs: this.opts.timeoutMs } : {}),
       })
-      .finally(() => {
-        this.inFlight.delete(key);
-      });
-    this.inFlight.set(key, task);
-    return task;
+        .then((result) => {
+          if (!controller.signal.aborted) {
+            const ttlMs = this.opts.ttlMs ?? DEFAULT_CACHE_TTL_MS;
+            this.cache.set(key, { result, expiresAt: now + ttlMs });
+            if (this.cache.size > MAX_CACHE_ENTRIES) {
+              const oldest = this.cache.keys().next().value;
+              if (oldest !== undefined) this.cache.delete(oldest);
+            }
+          }
+          return result;
+        })
+        .finally(() => {
+          if (this.inFlight.get(key) === created) this.inFlight.delete(key);
+        });
+      this.inFlight.set(key, created);
+      entry = created;
+    }
+    return this.attachWaiter(key, entry, request.signal);
   }
+
+  private attachWaiter(
+    key: string,
+    entry: InFlightModelFetch,
+    signal?: AbortSignal,
+  ): Promise<ModelListResult> {
+    if (signal?.aborted) return Promise.reject(new Error("model list request aborted"));
+    entry.waiters++;
+    return new Promise<ModelListResult>((resolve, reject) => {
+      let settled = false;
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        signal?.removeEventListener("abort", onAbort);
+        entry.waiters--;
+        if (entry.waiters <= 0) {
+          if (this.inFlight.get(key) === entry) this.inFlight.delete(key);
+          entry.controller.abort();
+        }
+        reject(new Error("model list request aborted"));
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      entry.promise.then(
+        (result) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          entry.waiters--;
+          resolve(result);
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          signal?.removeEventListener("abort", onAbort);
+          entry.waiters--;
+          reject(error);
+        },
+      );
+    });
+  }
+}
+
+export function createModelFetcher(
+  catalog: ModelCatalog,
+  env: Record<string, string | undefined> = process.env,
+): (request: ModelFetchRequest, signal?: AbortSignal) => Promise<ModelListResult> {
+  return async (request, signal) => {
+    if (isBuiltInProviderName(request.name)) {
+      throw new ConfigError(`cannot fetch models for built-in provider name "${request.name}"`);
+    }
+    const explicitEnv = request.apiKeyEnv?.trim();
+    const keyEnv = explicitEnv || customKeyEnvName(request.name);
+    const raw = Object.hasOwn(env, keyEnv) ? env[keyEnv] : undefined;
+    const envValue = typeof raw === "string" ? raw.trim() : "";
+    if (explicitEnv && !envValue) {
+      throw new ConfigError(`missing ${keyEnv} in environment`);
+    }
+    return catalog.list({
+      protocol: request.protocol,
+      baseUrl: request.baseUrl,
+      ...(envValue ? { apiKey: envValue } : {}),
+      ...(signal ? { signal } : {}),
+    });
+  };
 }

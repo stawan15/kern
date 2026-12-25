@@ -3,11 +3,13 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
-import { ModelCatalog } from "./models.ts";
+import {
+  createModelFetcher,
+  ModelCatalog,
+} from "./models.ts";
 import {
   addCustomProvider,
   createProvider,
-  customKeyEnvName,
   customProviderSecrets,
   listProviderChoices,
   modelLabel,
@@ -152,21 +154,7 @@ export async function main(argv: string[]): Promise<number> {
           if (!secrets.includes(value)) secrets.push(value);
         }
       },
-      fetchModels: async (request, signal) => {
-        const keyEnv = request.apiKeyEnv?.trim() || customKeyEnvName(request.name);
-        const envValue = Object.hasOwn(process.env, keyEnv)
-          ? process.env[keyEnv]?.trim()
-          : undefined;
-        if (request.apiKeyEnv && !envValue) {
-          throw new ConfigError(`missing ${keyEnv} in environment`);
-        }
-        return modelCatalog.list({
-          protocol: request.protocol,
-          baseUrl: request.baseUrl,
-          ...(envValue ? { apiKey: envValue } : {}),
-          ...(signal ? { signal } : {}),
-        });
-      },
+      fetchModels: createModelFetcher(modelCatalog, process.env),
       ...(session ? { session } : {}),
     };
 

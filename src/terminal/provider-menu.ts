@@ -1,4 +1,9 @@
-import { normalizeBaseUrl, type CustomProviderDef, type ProviderChoice } from "../providers/index.ts";
+import {
+  isBuiltInProviderName,
+  normalizeBaseUrl,
+  type CustomProviderDef,
+  type ProviderChoice,
+} from "../providers/index.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, truncateToWidth } from "./ansi.ts";
@@ -133,7 +138,13 @@ export class ProviderMenu {
 
   hint(): string {
     if (this.mode === "list") return "up/down move · enter select · esc close";
-    if (this.mode === "models") return "up/down move · enter choose · esc back";
+    if (this.mode === "models") {
+      const controls = "up/down move · enter choose · esc back";
+      if (this.modelTruncated || this.modelTotal > this.models.length) {
+        return `showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
+      }
+      return `${this.models.length} ${this.models.length === 1 ? "model" : "models"} · ${controls}`;
+    }
     if (this.modelLoading) return "fetching models... esc cancel";
     return "tab/up/down field · type to edit · enter toggle/save · esc back";
   }
@@ -219,6 +230,10 @@ export class ProviderMenu {
     }
     if (name === "add") {
       this.error = 'provider name "add" is reserved; choose another name';
+      return null;
+    }
+    if (isBuiltInProviderName(name)) {
+      this.error = `provider name "${name}" is a built-in provider; choose another name`;
       return null;
     }
     let baseUrl: string;

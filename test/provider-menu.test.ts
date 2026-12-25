@@ -218,22 +218,53 @@ test("ProviderMenu fetches models on request and lets the user pick one", () => 
   expect(pickerText).toContain("Select model");
   expect(pickerText).toContain("showing 3 of 250 models");
   expect(pickerText).toContain("> model-b");
+  expect(menu.hint()).toContain("showing 3 of 250 models");
   expect(pickerPanel.lines[pickerPanel.focus]).toContain("model-b");
   expect(pickerPanel.lines[0]).toContain("Select model");
   for (const line of pickerPanel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
 
-  expect(send(menu, ["down", "enter"])).toBeNull();
+  expect(send(menu, ["home"])).toBeNull();
+  expect(menu.modelSelected).toBe(0);
+  expect(send(menu, ["up"])).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(send(menu, ["down"])).toBeNull();
+  expect(menu.modelSelected).toBe(0);
+  expect(send(menu, ["end"])).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(send(menu, ["enter"])).toBeNull();
   expect(menu.mode).toBe("form");
   expect(menu.field).toBe(4);
   expect(menu.form.defaultModel).toBe("model-c");
 
   menu.setModels(["m1", "m2"], 2, false);
+  expect(menu.hint()).toContain("2 models");
   expect(send(menu, ["esc"])).toBeNull();
   expect(menu.mode).toBe("form");
   expect(menu.form.defaultModel).toBe("model-c");
   menu.beginModelFetch();
   menu.cancelModelFetch();
   expect(menu.modelLoading).toBe(false);
+
+  const builtin = new ProviderMenu("form");
+  builtin.form.name = "openai";
+  builtin.form.baseUrl = "https://api.test/v1";
+  builtin.field = 5;
+  expect(send(builtin, ["enter"])).toBeNull();
+  expect(builtin.error).toContain("built-in provider");
+  expect(builtin.modelLoading).toBe(false);
+
+  const badFetch = new ProviderMenu("form");
+  badFetch.form.name = "good";
+  badFetch.form.baseUrl = "https://";
+  badFetch.field = 5;
+  expect(send(badFetch, ["enter"])).toBeNull();
+  expect(badFetch.error).toContain("base URL must be a valid");
+  expect(badFetch.modelLoading).toBe(false);
+  badFetch.form.baseUrl = "https://ok.test/v1";
+  badFetch.form.apiKeyEnv = "__proto__";
+  expect(send(badFetch, ["enter"])).toBeNull();
+  expect(badFetch.error).toContain("API key env must be a valid");
+  expect(badFetch.modelLoading).toBe(false);
 });
 
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
