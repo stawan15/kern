@@ -458,6 +458,55 @@ describe("provider model listing", () => {
     });
   });
 
+  test("model metadata maps are prototype-safe", async () => {
+    const payload = {
+      data: [
+        { id: "constructor", type: "chat" },
+        { id: "__proto__", type: "chat" },
+        { id: "toString", type: "chat" },
+        { id: "m1", type: "chat", limit: { context: 1000 } },
+      ],
+    };
+    const result = await listProviderModels({
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      fetchImpl: fakeFetch(() => new Response(JSON.stringify(payload), { status: 200 })),
+    });
+    expect(result.models).toEqual(["__proto__", "constructor", "m1", "toString"]);
+    expect(Object.getPrototypeOf(result.metadata)).toBeNull();
+    expect(Object.hasOwn(result.metadata ?? {}, "constructor")).toBe(false);
+    expect(Object.hasOwn(result.metadata ?? {}, "toString")).toBe(false);
+    expect(result.metadata?.m1?.contextLimit).toBe(1000);
+    expect(parseModelIds(payload)).toEqual(result.models);
+  });
+
+  test("ModelCatalog refresh removes stale context limits", async () => {
+    let calls = 0;
+    const fetchImpl = fakeFetch(() => {
+      calls++;
+      return new Response(
+        JSON.stringify({
+          data: [
+            calls === 1
+              ? { id: "m1", type: "chat", limit: { context: 1000 } }
+              : { id: "m1", type: "chat" },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const catalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    await catalog.list({ provider: "p", protocol: "openai", baseUrl: "http://mock/v1" });
+    expect(catalog.contextLimit("p", "http://mock/v1", "m1")).toBe(1000);
+    await catalog.list({
+      provider: "p",
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      refresh: true,
+    });
+    expect(catalog.contextLimit("p", "http://mock/v1", "m1")).toBeUndefined();
+  });
+
   test("ModelCatalog refresh bypasses cache and remembers context limits", async () => {
     let calls = 0;
     const fetchImpl = fakeFetch(() => {

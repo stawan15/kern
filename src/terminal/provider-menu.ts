@@ -141,7 +141,7 @@ export class ProviderMenu {
   modelSelected = 0;
   currentModel = "";
   pickerProvider = "";
-  modelMetadata: Record<string, ModelMetadata> = {};
+  modelMetadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
   modelQuery = "";
   private readonly locked: boolean;
 
@@ -207,7 +207,9 @@ export class ProviderMenu {
     metadata: Record<string, ModelMetadata> = {},
   ): void {
     this.applyModels(models, total, truncated);
-    this.modelMetadata = { ...metadata };
+    const copy = Object.create(null) as Record<string, ModelMetadata>;
+    for (const [id, meta] of Object.entries(metadata)) copy[id] = meta;
+    this.modelMetadata = copy;
     this.modelQuery = "";
     const current = models.indexOf(this.currentModel);
     this.modelSelected = current >= 0 ? current : 0;
@@ -218,7 +220,7 @@ export class ProviderMenu {
     if (this.mode !== "picker" || !this.modelQuery) return this.models;
     const needle = this.modelQuery.toLowerCase();
     return this.models.filter((model) => {
-      const meta = this.modelMetadata[model];
+      const meta = Object.hasOwn(this.modelMetadata, model) ? this.modelMetadata[model] : undefined;
       return (
         model.toLowerCase().includes(needle) ||
         (meta?.name ? meta.name.toLowerCase().includes(needle) : false)
@@ -229,8 +231,8 @@ export class ProviderMenu {
   hint(): string {
     if (this.mode === "list") {
       return this.locked
-        ? "up/down move · enter select/connect · ctrl-c quit"
-        : "up/down move · enter select · esc close";
+        ? "up/down move · enter select/connect · k set key · ctrl-c quit"
+        : "up/down move · enter select · k set key · esc close";
     }
     if (this.mode === "key") {
       return this.pendingProvider?.available
@@ -238,17 +240,18 @@ export class ProviderMenu {
         : "tab field · enter connect · memory only · esc back";
     }
     if (this.mode === "picker") {
-      const current = this.currentModel ? `current: ${this.currentModel} · ` : "";
+      const current = this.currentModel ? `* ${this.currentModel} ` : "";
       if (this.modelLoading) return `${current}fetching models... esc cancel`;
-      if (this.error) return `${current}esc close · r retry`;
-      const controls = "up/down move · enter choose · S default · r refresh · esc close";
-      if (this.modelQuery) {
-        return `${current}matching ${this.visibleModels().length} of ${this.models.length} models · ${controls}`;
+      if (this.error) {
+        return `${current}${this.modelQuery ? "esc clear · R retry" : "esc close · R retry"}`;
       }
-      if (this.modelTruncated || this.modelTotal > this.models.length) {
-        return `${current}showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
-      }
-      return `${current}${this.models.length} ${this.models.length === 1 ? "model" : "models"} · ${controls}`;
+      const shown = this.visibleModels().length;
+      const count = this.modelQuery
+        ? `${shown}/${this.models.length}`
+        : this.modelTruncated || this.modelTotal > this.models.length
+          ? `${this.models.length}/${this.modelTotal}`
+          : `${this.models.length}${this.models.length === 1 ? " model" : " models"}`;
+      return `${current}${count} · ↑↓ enter·S save·r refresh·esc`;
     }
     if (this.mode === "models") {
       const controls = "up/down move · enter choose · esc back";
@@ -489,7 +492,6 @@ export class ProviderMenu {
         if (this.modelQuery) {
           this.modelQuery = "";
           this.resetPickerSelection();
-          this.error = undefined;
           return null;
         }
         return { action: "close" };
@@ -510,7 +512,6 @@ export class ProviderMenu {
         if (!clean) return null;
         this.modelQuery = graphemes(this.modelQuery + clean).slice(0, 80).join("");
         this.modelSelected = 0;
-        this.error = undefined;
         return null;
       }
       if (key.name === "backspace") {
@@ -518,13 +519,11 @@ export class ProviderMenu {
         parts.pop();
         this.modelQuery = parts.join("");
         this.modelSelected = 0;
-        this.error = undefined;
         return null;
       }
       if (key.name === "ctrl-u") {
         this.modelQuery = "";
         this.resetPickerSelection();
-        this.error = undefined;
         return null;
       }
       this.moveModelSelection(key);
@@ -641,6 +640,25 @@ export class ProviderMenu {
       if (key.name === "end") {
         this.selected = Math.max(0, items.length - 1);
         this.error = undefined;
+        return null;
+      }
+      if (key.name === "text" && key.text === "k") {
+        const item = items[this.selected];
+        if (item?.kind === "provider") {
+          const choice = item.choice;
+          if (choice.needsBaseUrl) {
+            this.error = `provider "${choice.name}" needs --base-url or KERN_BASE_URL`;
+          } else if (!choice.apiKeyEnv) {
+            this.error = `provider "${choice.name}" does not use an API key`;
+          } else {
+            this.pendingProvider = { ...choice, available: false };
+            this.keyInput = "";
+            this.keyModel = "";
+            this.keyField = 0;
+            this.mode = "key";
+            this.error = undefined;
+          }
+        }
         return null;
       }
       if (key.name === "enter") {
@@ -843,7 +861,10 @@ export class ProviderMenu {
           visible.forEach((model, index) => {
             const selected = index === this.modelSelected;
             const currentMark = model === this.currentModel ? " *" : "";
-            const details = formatModelDetails(this.modelMetadata[model]);
+            const meta = Object.hasOwn(this.modelMetadata, model)
+              ? this.modelMetadata[model]
+              : undefined;
+            const details = formatModelDetails(meta);
             addRow(
               `${selected ? ">" : " "} ${model}${currentMark}${details ? `  ${details}` : ""}`,
               selected ? "selected" : "normal",

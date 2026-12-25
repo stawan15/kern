@@ -13,6 +13,7 @@ import {
   fetchModelsFromMenu,
   fetchProviderModelsForMenu,
   formatUsageSummary,
+  cancelClosesProviderMenu,
   modelFetchCancelAction,
   osc52Copy,
   providerMenuCloseAction,
@@ -765,6 +766,7 @@ interface CommandContextOptions {
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
+  clearSessionKey?: ReplRuntime["clearSessionKey"];
   rememberModel?: ReplRuntime["rememberModel"];
   setProviderDefaultModel?: ReplRuntime["setProviderDefaultModel"];
 }
@@ -809,6 +811,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
     ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
+    ...(options.clearSessionKey ? { clearSessionKey: options.clearSessionKey } : {}),
     ...(options.rememberModel ? { rememberModel: options.rememberModel } : {}),
     ...(options.setProviderDefaultModel
       ? { setProviderDefaultModel: options.setProviderDefaultModel }
@@ -1323,6 +1326,11 @@ test("connects the model field through switchProvider and setup blocks turns", a
   expect(modelFetchCancelAction("esc", true)).toBe("cancel");
   expect(modelFetchCancelAction("esc", false)).toBe("cancel");
   expect(modelFetchCancelAction("down", true)).toBeNull();
+  expect(cancelClosesProviderMenu("picker", 0, "cancel")).toBe(true);
+  expect(cancelClosesProviderMenu("picker", 3, "cancel")).toBe(false);
+  expect(cancelClosesProviderMenu("form", 0, "cancel")).toBe(false);
+  expect(cancelClosesProviderMenu("picker", 3, "close")).toBe(true);
+  expect(cancelClosesProviderMenu("picker", 3, "exit")).toBe(false);
 });
 
 test("connectProviderFromMenu stores the key in memory and switches provider", async () => {
@@ -1366,14 +1374,17 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
   expect(badKeyMenu.error).toBe("invalid API key environment variable name");
   expect(badKeyMenu.error).not.toContain("sk-ant-session");
 
+  const cleared: string[] = [];
   const switchFailed = makeCommandContext({
     setSessionKey: () => {},
+    clearSessionKey: (env) => cleared.push(env),
     switchProvider: async (name) => {
       throw new Error(`no model selected for provider "${name}"; pass --model`);
     },
   });
   const switchMenu = new ProviderMenu();
   expect(await connectProviderFromMenu(switchMenu, switchFailed.ctx, request)).toBe("error");
+  expect(cleared).toEqual(["ANTHROPIC_API_KEY"]);
   expect(switchMenu.error).toBe(
     'provider "anthropic" needs a model: use /provider anthropic <model>',
   );
@@ -1580,10 +1591,31 @@ test("renderTuiFrame keeps model picker count visible for deep selections on sho
       },
     }),
   );
-  expect(pickerFrame.lines[11]).toContain("current: current-model");
-  expect(pickerFrame.lines[11]).toContain("showing 200 of 250 models");
+  expect(pickerFrame.lines[11]).toContain("* current-model");
+  expect(pickerFrame.lines[11]).toContain("200/250");
+  expect(pickerFrame.lines[11]).toContain("S save");
+  expect(pickerFrame.lines[11]).toContain("r refresh");
+  expect(pickerFrame.lines[11]).toContain("esc");
   expect(pickerFrame.lines.join("\n")).toContain("> model-200");
   for (const line of pickerFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
+
+  const longModel = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  longModel.setPickerModels(models, 250, true);
+  const longPanel = longModel.renderPanel(70, plain, [], "opencode-go");
+  const longFrame = renderTuiFrame(
+    frameOptions(new TuiModel(), {
+      width: 70,
+      height: 12,
+      menu: { lines: longPanel.lines, hint: longPanel.hint, focus: longPanel.focus },
+    }),
+  );
+  expect(longFrame.lines[11]).toContain("S save");
+  expect(longFrame.lines[11]).toContain("r refresh");
+  expect(longFrame.lines[11]).toContain("esc");
+  expect(longFrame.lines[11]).toContain("200/250");
 });
 
 test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {

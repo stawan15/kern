@@ -245,11 +245,13 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     applies only to the requested provider, KERN_MODEL stays global); plus Add
     provider form (Name, Protocol,
     Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
-    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
+    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c, `k` opens the
+    key prompt for an available provider to replace its session key), validation
     errors shown in panel and kept visible on short terminals, saves merged
-    entry atomically to providers.json via env-only apiKeyEnv; Esc returns to
-    list from form/key prompt, second Esc closes, Ctrl-C closes immediately;
-    `add` reserved for the add command
+    entry atomically to providers.json via env-only apiKeyEnv; failed connect
+    rolls back a newly entered session key; Esc returns to list from form/key
+    prompt, second Esc closes, Ctrl-C closes immediately; `add` reserved for
+    the add command
   - explicit Fetch models action + model picker: one bounded request (8s
     timeout, 1 MB response cap, ≤200 sorted models with total count, no
     retry), abortable with Esc/Ctrl-C, never automatic, 5-minute in-memory

@@ -254,6 +254,42 @@ test("createCliRuntime remembers models per provider and saves defaults", async 
   }
 });
 
+test("createCliRuntime clears and replaces session keys and secret tracking", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-clear-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--no-session"]),
+      { KERN_CONFIG_DIR: dir },
+      dir,
+      { allowUnconfigured: true },
+    );
+    const secrets: string[] = [];
+    const { runtime, effectiveEnv, sessionKeys } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets,
+      sessionBox: {},
+      env: {},
+    });
+    runtime.setSessionKey!("OPENAI_API_KEY", "sk-first");
+    expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-first");
+    expect(secrets).toEqual(["sk-first"]);
+    runtime.setSessionKey!("OPENAI_API_KEY", "sk-second");
+    expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-second");
+    expect(secrets).toEqual(["sk-second"]);
+    runtime.clearSessionKey!("OPENAI_API_KEY");
+    expect(sessionKeys.get("OPENAI_API_KEY")).toBeUndefined();
+    expect(effectiveEnv().OPENAI_API_KEY).toBeUndefined();
+    expect(secrets).toEqual([]);
+    expect(runtime.listProviders?.().find((choice) => choice.name === "openai")?.available).toBe(
+      false,
+    );
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("createCliRuntime fetches OpenCode Go models with a session key at the documented endpoint", async () => {
   const seen: Array<{ url: string; auth: string | undefined }> = [];
   const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {

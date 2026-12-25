@@ -38,6 +38,7 @@ export interface ReplRuntime {
     options?: { refresh?: boolean },
   ) => Promise<ModelListResult>;
   setSessionKey?: (envName: string, apiKey: string) => void;
+  clearSessionKey?: (envName: string) => void;
   rememberModel?: (providerName: string, model: string) => void;
   setProviderDefaultModel?: (providerName: string, model: string) => void;
 }

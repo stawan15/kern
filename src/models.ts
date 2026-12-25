@@ -155,7 +155,7 @@ function parseModelEntries(payload: unknown): { ids: string[]; metadata: Record<
     entries.set(id, modelMetadataFrom(item));
   }
   const sorted = [...entries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
-  const metadata: Record<string, ModelMetadata> = {};
+  const metadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
   for (const id of sorted) {
     const meta = entries.get(id);
     if (meta) metadata[id] = meta;
@@ -265,10 +265,10 @@ export async function listProviderModels(opts: ListModelsOptions): Promise<Model
     if (parsed.ids.length === 0) throw new Error("provider returned no models");
     const truncated = parsed.ids.length > maxModels;
     const models = parsed.ids.slice(0, maxModels);
-    const metadata: Record<string, ModelMetadata> = {};
+    const metadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
     for (const id of models) {
       const meta = parsed.metadata[id];
-      if (meta) metadata[id] = meta;
+      if (meta && Object.hasOwn(parsed.metadata, id)) metadata[id] = meta;
     }
     return {
       models,
@@ -302,12 +302,12 @@ interface InFlightModelFetch {
 export class ModelCatalog {
   private readonly cache = new Map<string, { result: ModelListResult; expiresAt: number }>();
   private readonly inFlight = new Map<string, InFlightModelFetch>();
-  private readonly contextLimits = new Map<string, number>();
+  private readonly contextLimits = new Map<string, Map<string, number>>();
 
   constructor(private readonly opts: ModelCatalogOptions = {}) {}
 
-  private contextKey(provider: string | undefined, baseUrl: string, model: string): string {
-    return `${provider ?? ""}\n${baseUrl}\n${model}`;
+  private contextKey(provider: string | undefined, baseUrl: string): string {
+    return `${provider ?? ""}\n${baseUrl}`;
   }
 
   /** Returns a previously fetched model context window, if known. */
@@ -318,7 +318,7 @@ export class ModelCatalog {
     } catch {
       // fall back to raw key
     }
-    return this.contextLimits.get(this.contextKey(provider, normalized, model));
+    return this.contextLimits.get(this.contextKey(provider, normalized))?.get(model);
   }
 
   async list(request: {
@@ -363,13 +363,16 @@ export class ModelCatalog {
               const oldest = this.cache.keys().next().value;
               if (oldest !== undefined) this.cache.delete(oldest);
             }
+            const groupKey = this.contextKey(request.provider, baseUrl);
+            const limits = new Map<string, number>();
             for (const [model, meta] of Object.entries(result.metadata ?? {})) {
-              if (meta.contextLimit) {
-                this.contextLimits.set(
-                  this.contextKey(request.provider, baseUrl, model),
-                  meta.contextLimit,
-                );
-              }
+              if (meta.contextLimit) limits.set(model, meta.contextLimit);
+            }
+            this.contextLimits.delete(groupKey);
+            this.contextLimits.set(groupKey, limits);
+            if (this.contextLimits.size > MAX_CACHE_ENTRIES) {
+              const oldest = this.contextLimits.keys().next().value;
+              if (oldest !== undefined) this.contextLimits.delete(oldest);
             }
           }
           return result;

@@ -50,6 +50,10 @@ export function loadPreferences(configDir: string): Preferences {
     throw new ConfigError(`${file} must contain a JSON object`);
   }
   const value = parsed as Record<string, unknown>;
+  const unknown = Object.keys(value).filter((key) => key !== "modelOverrides");
+  if (unknown.length > 0) {
+    throw new ConfigError(`${file}: unknown field(s): ${unknown.join(", ")}`);
+  }
   const modelOverrides: Record<string, string> = Object.create(null) as Record<string, string>;
   if (Object.hasOwn(value, "modelOverrides")) {
     const raw = value.modelOverrides;

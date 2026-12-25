@@ -49,7 +49,8 @@ function isMissingProviderSetupError(error: unknown): boolean {
   if (!(error instanceof ConfigError)) return false;
   return (
     /^no provider configured/.test(error.message) ||
-    /^missing .+ for provider "/.test(error.message)
+    /^missing .+ for provider "/.test(error.message) ||
+    /^no model selected for provider "/.test(error.message)
   );
 }
 

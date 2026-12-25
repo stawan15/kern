@@ -97,6 +97,57 @@ test("doctor checks provider key, bounded model list, permissions and redaction"
   }
 });
 
+test("doctor sanitizes/redacts details and reports truncated lists accurately", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-doctor-sanitize-"));
+  try {
+    const canary = "sk-doctor-canary-secret";
+    await fs.writeFile(
+      path.join(dir, "providers.json"),
+      JSON.stringify({ bad: { baseUrl: "https://x.test/v1", [canary]: true } }),
+    );
+    const badChecks = await collectDoctorChecks({
+      options: parseArgs(["--doctor"]),
+      env: { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: canary },
+      cwd: dir,
+    });
+    const report = formatDoctorReport(badChecks);
+    expect(report).not.toContain(canary);
+    expect(report).toContain("[REDACTED]");
+    expect(report).not.toMatch(/\x1b/);
+    const providersCheck = badChecks.find((check) => check.label === "providers.json");
+    expect(providersCheck?.status).toBe("fail");
+    expect(providersCheck?.detail).not.toContain("\n");
+
+    const formatted = formatDoctorReport([
+      { status: "warn", label: "bad\nlabel", detail: "line1\nline2\x1b[31m" },
+    ]);
+    expect(formatted).toContain("warn bad label: line1 line2");
+    expect(formatted).not.toMatch(/\x1b|\n.*\n.*line2/);
+
+    await fs.writeFile(
+      path.join(dir, "providers.json"),
+      JSON.stringify({ acme: { baseUrl: "http://mock.local/v1", apiKeyEnv: "ACME_KEY", defaultModel: "zzz" } }),
+    );
+    const models = Array.from({ length: 205 }, (_, index) => ({
+      id: `a${String(index).padStart(3, "0")}`,
+      type: "chat",
+    }));
+    const truncated = await collectDoctorChecks({
+      options: parseArgs(["--doctor", "--provider", "acme"]),
+      env: { KERN_CONFIG_DIR: dir, ACME_KEY: "ak" },
+      cwd: dir,
+      fetchImpl: (async () =>
+        new Response(JSON.stringify({ data: models }), { status: 200 })) as unknown as typeof fetch,
+    });
+    const modelCheck = truncated.find((check) => check.label === "model list");
+    expect(modelCheck?.status).toBe("warn");
+    expect(modelCheck?.detail).toContain("list truncated");
+    expect(modelCheck?.detail).toContain("first 200");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("doctor warns when the selected model is not in the fetched list", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-doctor-model-"));
   try {

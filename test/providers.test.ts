@@ -549,6 +549,46 @@ describe("OpenAI-compatible provider", () => {
     );
   });
 
+  test("redacts echoed API keys from HTTP and stream errors", async () => {
+    const secret = "sk-echoed-openai-secret";
+    let mode: "http" | "stream" = "http";
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        if (!new URL(request.url).pathname.endsWith("/chat/completions")) {
+          return new Response("not found", { status: 404 });
+        }
+        if (mode === "http") {
+          return new Response(`{"error":{"message":"bad key ${secret}"}}`, { status: 401 });
+        }
+        return sseBody([JSON.stringify({ error: { message: `stream key ${secret}` } })]);
+      },
+    });
+    servers.push(server);
+    const provider = new OpenAIProvider({
+      baseUrl: `http://127.0.0.1:${server.port}/v1`,
+      apiKey: secret,
+      retry: { maxRetries: 0 },
+    });
+    try {
+      await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+      throw new Error("expected http error");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).toContain("[REDACTED]");
+      expect(message).not.toContain(secret);
+    }
+    mode = "stream";
+    try {
+      await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+      throw new Error("expected stream error");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).toContain("[REDACTED]");
+      expect(message).not.toContain(secret);
+    }
+  });
+
   test("ignores malformed SSE chunks and yields no events", async () => {
     const server = Bun.serve({
       port: 0,
@@ -679,6 +719,46 @@ describe("Anthropic provider", () => {
     servers.push(server);
     const provider = new AnthropicProvider({ baseUrl: `http://127.0.0.1:${server.port}`, apiKey: "ak" });
     await expect(collect(provider.stream(req([{ role: "user", content: "hi" }])))).rejects.toThrow("bad things");
+  });
+
+  test("redacts echoed API keys from HTTP and stream errors", async () => {
+    const secret = "ak-echoed-anthropic-secret";
+    let mode: "http" | "stream" = "http";
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        if (!new URL(request.url).pathname.endsWith("/v1/messages")) {
+          return new Response("not found", { status: 404 });
+        }
+        if (mode === "http") {
+          return new Response(`{"error":{"message":"bad key ${secret}"}}`, { status: 401 });
+        }
+        return sseBody([JSON.stringify({ type: "error", error: { message: `stream key ${secret}` } })]);
+      },
+    });
+    servers.push(server);
+    const provider = new AnthropicProvider({
+      baseUrl: `http://127.0.0.1:${server.port}`,
+      apiKey: secret,
+      retry: { maxRetries: 0 },
+    });
+    try {
+      await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+      throw new Error("expected http error");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).toContain("[REDACTED]");
+      expect(message).not.toContain(secret);
+    }
+    mode = "stream";
+    try {
+      await collect(provider.stream(req([{ role: "user", content: "hi" }])));
+      throw new Error("expected stream error");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      expect(message).toContain("[REDACTED]");
+      expect(message).not.toContain(secret);
+    }
   });
 });
 
@@ -817,6 +897,10 @@ describe("custom providers", () => {
       expect(() => loadCustomProviders(dir)).toThrow("apiKeyEnv must be a valid env variable name");
       await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", sessionHeader: "bad header" } }));
       expect(() => loadCustomProviders(dir)).toThrow("sessionHeader must be a valid HTTP header name");
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", defaultModel: "bad\nmodel" } }));
+      expect(() => loadCustomProviders(dir)).toThrow("control characters");
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", defaultModel: "x".repeat(300) } }));
+      expect(() => loadCustomProviders(dir)).toThrow("too long");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }

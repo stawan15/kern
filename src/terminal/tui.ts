@@ -1383,6 +1383,7 @@ export async function connectProviderFromMenu(
   try {
     await switchTuiProvider(ctx, request.name, request.model);
   } catch (error) {
+    ctx.runtime.clearSessionKey?.(request.apiKeyEnv);
     menu.setError(switchErrorMessage(request.name, error, menu.mode));
     return "error";
   }
@@ -1834,6 +1835,17 @@ export function modelFetchCancelAction(
   return null;
 }
 
+/** Esc closes an initial picker load, but only cancels a refresh of loaded models. */
+export function cancelClosesProviderMenu(
+  mode: string | undefined,
+  modelCount: number,
+  action: "exit" | "close" | "cancel",
+): boolean {
+  if (action === "exit") return false;
+  if (action === "close") return true;
+  return mode === "picker" && modelCount === 0;
+}
+
 export async function runTui(opts: TuiOptions): Promise<number> {
   const stdin = process.stdin;
   const stdout = process.stdout;
@@ -2263,7 +2275,13 @@ export async function runTui(opts: TuiOptions): Promise<number> {
             finish(0);
             return;
           }
-          if (providerMenu?.mode === "picker" || cancel === "close") {
+          if (
+            cancelClosesProviderMenu(
+              providerMenu?.mode,
+              providerMenu?.models.length ?? 0,
+              cancel,
+            )
+          ) {
             providerMenu = undefined;
           } else {
             providerMenu?.cancelModelFetch();

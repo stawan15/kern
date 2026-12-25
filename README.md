@@ -198,9 +198,9 @@ windows. `/usage` shows each window with its reset countdown; the header
 refreshes about once a minute. Polling runs only while the active provider is
 `opencode-go`, starts automatically when you switch to it with `/provider`,
 stops and clears when you switch away, and marks values stale if a later
-refresh fails. This is the only additional network request: it uses the
-configured `opencode-go` key and can be disabled with `--no-usage` or
-`KERN_USAGE=0`.
+refresh fails. This quota lookup is an additional background request: it uses
+the configured `opencode-go` key and can be disabled with `--no-usage` or
+`KERN_USAGE=0` (explicit model-list requests are separate, user-driven calls).
 
 ## CLI
 
@@ -293,7 +293,10 @@ override for whichever provider is chosen. Up/Down moves in the list, Enter
 selects/connects, Esc goes back (or closes from the list), and Ctrl-C closes.
 If Kern starts on an interactive TTY with no provider configured, the menu
 opens locked on the provider (with `openai` preselected unless `--provider`/
-`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Keys
+`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Pressing
+`k` in the provider list opens the key prompt to set/replace an API key for any
+provider with a key env; a failed connect rolls back the newly entered session
+key. Keys
 are shown only as bullets (visible ASCII without spaces), are never written
 to disk or logs, and are added to session/bash redaction. Connecting itself
 makes no API request; if you connect `opencode-go`, the usual opt-out quota

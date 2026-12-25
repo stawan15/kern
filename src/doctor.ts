@@ -9,6 +9,7 @@ import {
   resolveProvider,
 } from "./providers/index.ts";
 import { configDir, redactString, secretsFromEnv } from "./session.ts";
+import { redactSecrets, sanitizeTerminalText } from "./util/format.ts";
 
 export type DoctorStatus = "ok" | "warn" | "fail";
 
@@ -174,7 +175,13 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
         label: "model list",
         detail: `${models.total} chat model(s) fetched${
           models.truncated ? ` (first ${models.models.length} shown)` : ""
-        } · selected model ${listed ? "listed" : "not listed"}`,
+        } · selected model ${
+          listed
+            ? "listed"
+            : models.truncated
+              ? `not in first ${models.models.length} fetched models (list truncated)`
+              : "not listed"
+        }`,
       });
     } catch (error) {
       checks.push({
@@ -218,13 +225,28 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
       : "session redaction self-test failed",
   });
 
-  return checks;
+  const secretValues = [
+    ...secretsFromEnv(env),
+    ...customProviderSecrets(customProviders, env),
+    ...(resolved?.apiKey ? [resolved.apiKey] : []),
+  ];
+  const clean = (value: string) =>
+    redactSecrets(sanitizeTerminalText(value), secretValues)
+      .replace(/[\r\n\t]+/g, " ")
+      .trim();
+  return checks.map((check) => ({
+    status: check.status,
+    label: clean(check.label),
+    detail: clean(check.detail),
+  }));
 }
 
 export function formatDoctorReport(checks: readonly DoctorCheck[]): string {
+  const clean = (value: string) =>
+    sanitizeTerminalText(value).replace(/[\r\n\t]+/g, " ").trim();
   const lines = checks.map((check) => {
     const tag = check.status.padEnd(4, " ");
-    return `${tag} ${check.label}: ${check.detail}`;
+    return `${tag} ${clean(check.label)}: ${clean(check.detail)}`;
   });
   const failures = checks.filter((check) => check.status === "fail").length;
   const warnings = checks.filter((check) => check.status === "warn").length;

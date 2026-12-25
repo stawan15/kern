@@ -78,8 +78,29 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
       }),
     setSessionKey: (envName, apiKey) => {
+      const previous = sessionKeys.get(envName);
       const value = sessionKeys.set(envName, apiKey);
+      if (previous && previous !== value) {
+        const stillUsed = Object.values(effectiveEnv()).some(
+          (entry) => typeof entry === "string" && entry.trim() === previous,
+        );
+        if (!stillUsed) {
+          const index = secrets.indexOf(previous);
+          if (index >= 0) secrets.splice(index, 1);
+        }
+      }
       if (!secrets.includes(value)) secrets.push(value);
+    },
+    clearSessionKey: (envName) => {
+      const removed = sessionKeys.remove(envName);
+      if (!removed) return;
+      const stillUsed = Object.values(effectiveEnv()).some(
+        (entry) => typeof entry === "string" && entry.trim() === removed,
+      );
+      if (!stillUsed) {
+        const index = secrets.indexOf(removed);
+        if (index >= 0) secrets.splice(index, 1);
+      }
     },
     switchProvider: async (name, model) => {
       const providerName = name.trim();

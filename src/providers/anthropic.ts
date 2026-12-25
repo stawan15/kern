@@ -1,5 +1,5 @@
 import type { ChatRequest, Message, Provider, StreamEvent, ToolCall, Usage } from "../types.ts";
-import { truncate } from "../util/format.ts";
+import { redactSecrets, truncate } from "../util/format.ts";
 import { parseSSE } from "../util/sse.ts";
 import { VERSION } from "../version.ts";
 import { ProviderError } from "./errors.ts";
@@ -144,13 +144,17 @@ export class AnthropicProvider implements Provider {
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
       if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
-      throw new ProviderError(error instanceof Error ? `provider request failed: ${error.message}` : "provider request failed");
+      const message = error instanceof Error ? redactSecrets(error.message, [this.apiKey]) : "";
+      throw new ProviderError(message ? `provider request failed: ${message}` : "provider request failed");
     }
     const res = result.response;
     if (!res.ok) {
       const text = await res.text().catch(() => "");
       result.dispose();
-      throw new ProviderError(`provider request failed (${res.status}): ${truncate(text.trim(), 400)}`, res.status);
+      throw new ProviderError(
+        `provider request failed (${res.status}): ${truncate(redactSecrets(text.trim(), [this.apiKey]), 400)}`,
+        res.status,
+      );
     }
     if (!res.body) {
       result.dispose();
@@ -176,7 +180,12 @@ export class AnthropicProvider implements Provider {
         const type = typeof event.type === "string" ? event.type : "";
         if (type === "error") {
           const err = event.error as Record<string, unknown> | undefined;
-          throw new ProviderError(typeof err?.message === "string" ? err.message : "anthropic stream error");
+          throw new ProviderError(
+            redactSecrets(
+              typeof err?.message === "string" ? err.message : "anthropic stream error",
+              [this.apiKey],
+            ),
+          );
         }
         if (type === "message_start") {
           const message = event.message as Record<string, unknown> | undefined;
@@ -233,9 +242,13 @@ export class AnthropicProvider implements Provider {
       }
     } catch (error) {
       if (req.signal?.aborted) throw new ProviderError("request aborted");
-      if (error instanceof ProviderError) throw error;
+      if (error instanceof ProviderError) {
+        const message = redactSecrets(error.message, [this.apiKey]);
+        throw message === error.message ? error : new ProviderError(message, error.status);
+      }
       if (error instanceof RequestTimeoutError) throw new ProviderError(error.message);
-      throw new ProviderError(error instanceof Error ? `provider stream failed: ${error.message}` : "provider stream failed");
+      const message = error instanceof Error ? redactSecrets(error.message, [this.apiKey]) : "";
+      throw new ProviderError(message ? `provider stream failed: ${message}` : "provider stream failed");
     } finally {
       result.dispose();
     }

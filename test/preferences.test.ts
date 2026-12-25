@@ -37,6 +37,15 @@ test("preferences save model overrides atomically without secrets", async () => 
     expect(() => loadPreferences(dir)).toThrow("invalid JSON");
     await fs.writeFile(file, JSON.stringify({ modelOverrides: { openai: 1 } }));
     expect(() => loadPreferences(dir)).toThrow("model must be a string");
+    await fs.writeFile(file, JSON.stringify({ modelOverrides: {}, extra: true }));
+    expect(() => loadPreferences(dir)).toThrow("unknown field");
+    await fs.writeFile(file, '{"modelOverrides":{"__proto__":"m"}}');
+    expect(() => loadPreferences(dir)).toThrow("invalid provider name");
+    await fs.writeFile(file, '{"modelOverrides":{"constructor":"m"}}');
+    const parsed = loadPreferences(dir).modelOverrides;
+    expect(Object.hasOwn(parsed, "constructor")).toBe(true);
+    expect(parsed["constructor"]).toBe("m");
+    expect(Object.getPrototypeOf(parsed)).toBeNull();
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

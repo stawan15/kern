@@ -467,7 +467,7 @@ test("ProviderMenu picker lists active-provider models and returns the chosen mo
   expect(menu.mode).toBe("picker");
   expect(menu.modelLoading).toBe(true);
   expect(menu.hint()).toContain("fetching models");
-  expect(menu.hint()).toContain("current: deepseek-v4.1-flash");
+  expect(menu.hint()).toContain("* deepseek-v4.1-flash");
   const loadingPanel = menu.renderPanel(70, plain, choices, "opencode-go");
   const loadingText = loadingPanel.lines.join("\n");
   expect(loadingText).toContain("Models · opencode-go");
@@ -479,8 +479,8 @@ test("ProviderMenu picker lists active-provider models and returns the chosen mo
   expect(menu.mode).toBe("picker");
   expect(menu.modelLoading).toBe(false);
   expect(menu.modelSelected).toBe(0);
-  expect(menu.hint()).toContain("showing 3 of 32 models");
-  expect(menu.hint()).toContain("current: deepseek-v4.1-flash");
+  expect(menu.hint()).toContain("3/32");
+  expect(menu.hint()).toContain("* deepseek-v4.1-flash");
   const panel = menu.renderPanel(70, plain, choices, "opencode-go");
   const text = panel.lines.join("\n");
   expect(text).toContain("> deepseek-v4.1-flash *");
@@ -539,9 +539,9 @@ test("ProviderMenu picker supports metadata, filtering, refresh and save-default
   expect(text).toContain("filter: (type to filter)");
   expect(text).toContain("DeepSeek V4.1 Flash · 1M ctx · $0.15/$0.6");
   expect(text).toContain("Kimi K3 · 1M ctx · $3/$15");
-  expect(menu.hint()).toContain("S default");
+  expect(menu.hint()).toContain("S save");
   expect(menu.hint()).toContain("r refresh");
-  expect(menu.hint()).toContain("showing 2 of 32 models");
+  expect(menu.hint()).toContain("2/32");
 
   expect(menu.handleKey({ name: "text", text: "S" }, choices, "opencode-go")).toEqual({
     action: "set-model",
@@ -554,7 +554,7 @@ test("ProviderMenu picker supports metadata, filtering, refresh and save-default
 
   expect(menu.handleKey({ name: "text", text: "kimi" }, choices, "opencode-go")).toBeNull();
   expect(menu.modelQuery).toBe("kimi");
-  expect(menu.hint()).toContain("matching 1 of 2 models");
+  expect(menu.hint()).toContain("1/2");
   const filtered = menu.renderPanel(76, plain, choices, "opencode-go").lines.join("\n");
   expect(filtered).toContain("kimi-k3");
   expect(filtered).not.toContain("DeepSeek V4.1 Flash · 1M ctx");
@@ -576,6 +576,45 @@ test("ProviderMenu picker supports metadata, filtering, refresh and save-default
   expect(menu.modelSelected).toBe(0);
   expect(menu.handleKey({ name: "ctrl-u" }, choices, "opencode-go")).toBeNull();
   expect(menu.handleKey({ name: "esc" }, choices, "opencode-go")).toEqual({ action: "close" });
+
+  const withError = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  withError.setPickerModels(["deepseek-v4.1-flash", "kimi-k3"], 2, false, metadata);
+  withError.setModelError("network down");
+  expect(withError.hint()).toContain("esc close · R retry");
+  withError.handleKey({ name: "text", text: "kimi" }, choices, "opencode-go");
+  expect(withError.hint()).toContain("esc clear · R retry");
+});
+
+test("ProviderMenu list k opens the key prompt for available providers", () => {
+  const menu = new ProviderMenu();
+  expect(menu.selectProvider("openai", choices, "old-current")).toBe(true);
+  expect(menu.handleKey({ name: "text", text: "k" }, choices, "old-current")).toBeNull();
+  expect(menu.mode).toBe("key");
+  expect(menu.pendingProvider?.name).toBe("openai");
+  expect(menu.pendingProvider?.available).toBe(false);
+  expect(menu.keyField).toBe(0);
+  const text = menu.renderPanel(60, plain, choices, "old-current").lines.join("\n");
+  expect(text).toContain("Connect provider");
+  expect(text).toContain("(default: gpt)");
+  menu.handleKey({ name: "text", text: "sk-replacement" }, choices, "old-current");
+  expect(menu.handleKey({ name: "enter" }, choices, "old-current")).toEqual({
+    action: "connect",
+    name: "openai",
+    apiKeyEnv: "OPENAI_API_KEY",
+    apiKey: "sk-replacement",
+  });
+
+  const keyless: ProviderChoice[] = [
+    { name: "local", protocol: "openai", defaultModel: "m", available: true, custom: false },
+  ];
+  const keylessMenu = new ProviderMenu();
+  expect(keylessMenu.selectProvider("local", keyless, "openai")).toBe(true);
+  expect(keylessMenu.handleKey({ name: "text", text: "k" }, keyless, "openai")).toBeNull();
+  expect(keylessMenu.mode).toBe("list");
+  expect(keylessMenu.error).toContain("does not use an API key");
 });
 
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
