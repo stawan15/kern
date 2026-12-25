@@ -1,4 +1,4 @@
-import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
+import { normalizeBaseUrl, type CustomProviderDef, type ProviderChoice } from "../providers/index.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
@@ -27,6 +27,8 @@ export interface ProviderMenuPanel {
   lines: string[];
   focus: number;
   hint: string;
+  /** Index of the validation/error row inside `lines`, when present. */
+  errorLine?: number;
 }
 
 const FIELDS = [
@@ -80,7 +82,7 @@ export class ProviderMenu {
   }
 
   setError(message: string): void {
-    this.error = sanitizeTerminalText(message).replace(/\s*\n\s*/g, " ");
+    this.error = sanitizeTerminalText(message).replace(/[\r\n\t]+/g, " ");
   }
 
   hint(): string {
@@ -163,13 +165,15 @@ export class ProviderMenu {
       this.error = "name must start with a letter or number (letters, numbers, . _ -)";
       return null;
     }
-    const baseUrl = this.form.baseUrl.trim();
-    if (!baseUrl) {
-      this.error = "base URL is required";
+    if (name === "add") {
+      this.error = 'provider name "add" is reserved; choose another name';
       return null;
     }
-    if (!/^https?:\/\//i.test(baseUrl)) {
-      this.error = "base URL must start with http:// or https://";
+    let baseUrl: string;
+    try {
+      baseUrl = normalizeBaseUrl(this.form.baseUrl);
+    } catch (error) {
+      this.error = sanitizeTerminalText(error instanceof Error ? error.message : String(error));
       return null;
     }
     const apiKeyEnv = this.form.apiKeyEnv.trim();
@@ -292,6 +296,7 @@ export class ProviderMenu {
       `${border("┌─")} ${style.bold(style.accent(titleText))} ${border(`${"─".repeat(topDashes)}┐`)}`,
     ];
     let focus = 0;
+    let errorLine: number | undefined;
 
     const addRow = (
       plain: string,
@@ -299,7 +304,7 @@ export class ProviderMenu {
       isFocus = false,
     ) => {
       const clean = truncateToWidth(
-        sanitizeTerminalText(plain).replace(/\s*\n\s*/g, " "),
+        sanitizeTerminalText(plain).replace(/[\r\n\t]+/g, " "),
         innerWidth,
       );
       const styled =
@@ -312,6 +317,7 @@ export class ProviderMenu {
               : clean;
       const pad = " ".repeat(Math.max(0, innerWidth - displayWidth(clean)));
       if (isFocus) focus = lines.length;
+      if (kind === "error") errorLine = lines.length;
       lines.push(`${border("│")} ${styled}${pad} ${border("│")}`);
     };
 
@@ -361,6 +367,11 @@ export class ProviderMenu {
     }
 
     lines.push(border(`└${"─".repeat(Math.max(0, panelWidth - 2))}┘`));
-    return { lines, focus, hint: this.hint() };
+    return {
+      lines,
+      focus,
+      hint: this.hint(),
+      ...(errorLine !== undefined ? { errorLine } : {}),
+    };
   }
 }

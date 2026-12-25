@@ -697,7 +697,7 @@ export interface TuiFrameOptions {
   hintArmed: boolean;
   activeTool?: { name: string; target: string };
   retryInfo?: RetryInfo;
-  menu?: { lines: string[]; hint: string; focus?: number };
+  menu?: { lines: string[]; hint: string; focus?: number; errorLine?: number };
 }
 
 export interface TuiFrame {
@@ -894,6 +894,25 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 
 const MAX_INPUT_ROWS = 4;
 
+/** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
+function menuWindowStart(
+  total: number,
+  height: number,
+  focus: number,
+  errorLine?: number,
+): number {
+  const maxStart = Math.max(0, total - height);
+  const clampStart = (value: number) => Math.max(0, Math.min(value, maxStart));
+  if (errorLine === undefined) return clampStart(focus - Math.floor(height / 2));
+  if (height <= 1) return clampStart(errorLine);
+  const low = Math.max(0, Math.max(focus, errorLine) - height + 1);
+  const high = Math.min(Math.min(focus, errorLine), maxStart);
+  if (low <= high) {
+    return clampStart(Math.max(low, Math.min(high, focus - Math.floor(height / 2))));
+  }
+  return clampStart(errorLine - Math.floor(height / 2));
+}
+
 function splitInputLines(chars: string[]): string[][] {
   const lines: string[][] = [[]];
   for (const char of chars) {
@@ -1005,14 +1024,12 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       Math.max(0, menuLines.length - 1),
     );
     let start = 0;
-    if (menuLines.length > transcriptHeight) {
-      start = Math.max(
-        0,
-        Math.min(
-          focus - Math.floor(transcriptHeight / 2),
-          menuLines.length - transcriptHeight,
-        ),
-      );
+    if (transcriptHeight > 0 && menuLines.length > transcriptHeight) {
+      const errorLine =
+        opts.menu.errorLine !== undefined
+          ? Math.min(Math.max(0, opts.menu.errorLine), menuLines.length - 1)
+          : undefined;
+      start = menuWindowStart(menuLines.length, transcriptHeight, focus, errorLine);
     }
     slice = menuLines.slice(start, start + transcriptHeight);
   } else {
@@ -1266,6 +1283,58 @@ function parseOnOff(arg: string): boolean | null {
   return null;
 }
 
+export async function switchTuiProvider(
+  ctx: TuiCommandContext,
+  providerName: string,
+  providerModel?: string,
+): Promise<{ provider: string; model: string }> {
+  const { runtime, agent, info } = ctx;
+  if (!runtime.switchProvider) throw new Error("provider switching is not available");
+  const result = await runtime.switchProvider(providerName, providerModel);
+  runtime.provider = result.provider;
+  runtime.model = result.model;
+  info.model = `${runtime.provider}/${result.model}`;
+  agent.setModel(result.model);
+  ctx.onProviderChanged?.(result.provider);
+  if (result.provider !== "opencode-go") {
+    info.usage = undefined;
+  } else if (ctx.usage?.snapshot) {
+    info.usage = `${formatUsageCompact(ctx.usage.snapshot)}${ctx.usage.error ? " (stale)" : ""}`;
+  } else {
+    info.usage = undefined;
+  }
+  return result;
+}
+
+/**
+ * Handles a provider selection from the interactive menu. Keeps the menu open
+ * with an inline error on failure (for example a custom provider without a
+ * default model), and returns true when the menu may close.
+ */
+export async function switchProviderFromMenu(
+  menu: ProviderMenu,
+  ctx: TuiCommandContext,
+  providerName: string,
+): Promise<boolean> {
+  try {
+    await switchTuiProvider(ctx, providerName);
+    ctx.model.addNotice({
+      title: "Provider",
+      lines: [`switched to ${ctx.info.model}`],
+      footer: "session metadata keeps its original provider/model",
+      tone: "brand",
+    });
+    return true;
+  } catch (error) {
+    const message = errorMessage(error);
+    const friendly = /no model selected/i.test(message)
+      ? `provider "${providerName}" needs a model: use /provider ${providerName} <model>`
+      : message;
+    menu.setError(friendly);
+    return false;
+  }
+}
+
 export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promise<void> {
   const trimmed = text.trim();
   const space = trimmed.search(/\s/);
@@ -1334,19 +1403,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         return;
       }
       try {
-        const result = await runtime.switchProvider(providerName, providerModel);
-        runtime.provider = result.provider;
-        runtime.model = result.model;
-        info.model = `${runtime.provider}/${result.model}`;
-        agent.setModel(result.model);
-        ctx.onProviderChanged?.(result.provider);
-        if (result.provider !== "opencode-go") {
-          info.usage = undefined;
-        } else if (ctx.usage?.snapshot) {
-          info.usage = `${formatUsageCompact(ctx.usage.snapshot)}${ctx.usage.error ? " (stale)" : ""}`;
-        } else {
-          info.usage = undefined;
-        }
+        await switchTuiProvider(ctx, providerName, providerModel);
         model.addNotice({
           title: "Provider",
           lines: [`switched to ${info.model}`],
@@ -1643,6 +1700,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
+  let switchingProvider = false;
   const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
@@ -1739,6 +1797,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
                 lines: menuPanel.lines,
                 hint: menuPanel.hint,
                 focus: menuPanel.focus,
+                ...(menuPanel.errorLine !== undefined ? { errorLine: menuPanel.errorLine } : {}),
               },
             }
           : {}),
@@ -1971,6 +2030,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   function processKeys(keys: TuiKey[]): void {
     for (const key of keys) {
       if (finished) return;
+      if (switchingProvider) continue;
       if (providerMenu) {
         const result = providerMenu.handleKey(
           key,
@@ -1983,17 +2043,18 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           continue;
         }
         if (result?.action === "switch") {
-          providerMenu = undefined;
           const name = result.name;
-          void runTuiCommand(`/provider ${name}`, commandContext())
-            .then(() => {
-              safeRender();
+          const menu = providerMenu;
+          switchingProvider = true;
+          void switchProviderFromMenu(menu, commandContext(), name)
+            .then((switched) => {
+              if (switched && !finished) providerMenu = undefined;
             })
-            .catch((error: unknown) => {
-              if (finished) return;
-              model.addError(errorMessage(error));
-              safeRender();
+            .finally(() => {
+              switchingProvider = false;
+              if (!finished) safeRender();
             });
+          safeRender();
           continue;
         }
         if (result?.action === "save") {

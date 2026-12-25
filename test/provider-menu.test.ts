@@ -146,9 +146,29 @@ test("ProviderMenu form edits fields, toggles selects, validates and saves", asy
   expect(send(invalid, ["enter"])).toBeNull();
   expect(invalid.mode).toBe("list");
 
-  invalid.setError("line1\nline2");
-  expect(invalid.error).toBe("line1 line2");
-  expect(invalid.handleKey({ name: "ctrl-c" }, choices, "old-current")).toEqual({ action: "close" });
+  menu.setError("line1\nline2");
+  expect(menu.error).toBe("line1 line2");
+  expect(menu.handleKey({ name: "ctrl-c" }, choices, "old-current")).toEqual({ action: "close" });
+
+  const reserved = new ProviderMenu("form");
+  reserved.form.name = "add";
+  reserved.form.baseUrl = "https://api.test/v1";
+  reserved.field = 6;
+  expect(send(reserved, ["enter"])).toBeNull();
+  expect(reserved.error).toContain("reserved");
+  for (const [baseUrl, expected] of [
+    ["https://", "valid http:// or https:// URL"],
+    ["https://host with space/v1", "valid http:// or https:// URL"],
+    ["https://user:menu-secret@host/v1", "must not include credentials"],
+  ] as const) {
+    const invalidUrl = new ProviderMenu("form");
+    invalidUrl.form.name = "okname";
+    invalidUrl.form.baseUrl = baseUrl;
+    invalidUrl.field = 6;
+    expect(send(invalidUrl, ["enter"])).toBeNull();
+    expect(invalidUrl.error).toContain(expected);
+    expect(invalidUrl.error).not.toContain("menu-secret");
+  }
 });
 
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
@@ -177,7 +197,26 @@ test("ProviderMenu panel rendering stays within narrow widths and shows errors/f
   expect(text).toContain("Save");
   expect(text).toContain("Cancel");
   expect(text).toContain("base URL is required");
+  expect(panel.errorLine).toBeDefined();
+  expect(panel.lines[panel.errorLine!]).toContain("base URL is required");
   expect(panel.lines[panel.focus]).toContain("Name");
   expect(panel.hint).toContain("tab/up/down");
   for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
+
+  const dirtyChoices: ProviderChoice[] = [
+    {
+      name: "weird",
+      protocol: "openai",
+      defaultModel: "m\t\u001b[31mbad",
+      available: true,
+      custom: true,
+    },
+  ];
+  const dirtyPanel = new ProviderMenu().renderPanel(40, plain, dirtyChoices, "weird");
+  expect(dirtyPanel.lines.join("\n")).not.toContain("\t");
+  expect(dirtyPanel.lines.join("\n")).not.toContain("\x1b");
+  for (const line of dirtyPanel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
+  const dirtyError = new ProviderMenu();
+  dirtyError.setError("bad\tmessage\nnext");
+  expect(dirtyError.error).toBe("bad message next");
 });

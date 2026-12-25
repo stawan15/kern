@@ -14,6 +14,7 @@ import {
   renderTuiFrame,
   runTuiCommand,
   shouldUseTui,
+  switchProviderFromMenu,
   toggleTuiMode,
   TuiInputParser,
   TuiModel,
@@ -22,6 +23,7 @@ import {
   type TuiFrameOptions,
   type TuiItem,
 } from "../src/terminal/tui.ts";
+import { ProviderMenu } from "../src/terminal/provider-menu.ts";
 import type { Effort, Mode } from "../src/types.ts";
 import type { UsageSnapshot } from "../src/usage.ts";
 
@@ -1213,6 +1215,62 @@ test("renderTuiFrame displays provider menu panel, hint and focuses long menu wi
   expect(text).not.toContain("menu-line-1\n");
   expect(text).toContain("menu hint");
   for (const line of scrolled.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
+});
+
+test("switchProviderFromMenu supports provider named add and keeps menu open on failure", async () => {
+  const switched: Array<{ name: string; model?: string }> = [];
+  const h = makeCommandContext({
+    switchProvider: async (name, model) => {
+      switched.push({ name, ...(model !== undefined ? { model } : {}) });
+      if (name === "add") return { provider: "add", model: "add-model" };
+      return { provider: name, model: model ?? "default-model" };
+    },
+  });
+  const menu = new ProviderMenu();
+  expect(await switchProviderFromMenu(menu, h.ctx, "add")).toBe(true);
+  expect(switched).toEqual([{ name: "add" }]);
+  expect(h.runtime.provider).toBe("add");
+  expect(h.info.model).toBe("add/add-model");
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Provider" });
+
+  const failed = makeCommandContext({
+    switchProvider: async (name) => {
+      throw new Error(`no model selected for provider "${name}"; pass --model or use /provider ${name} <model>`);
+    },
+  });
+  const keepOpen = new ProviderMenu();
+  expect(await switchProviderFromMenu(keepOpen, failed.ctx, "local")).toBe(false);
+  expect(keepOpen.mode).toBe("list");
+  expect(keepOpen.error).toBe('provider "local" needs a model: use /provider local <model>');
+  expect(failed.runtime.provider).toBe("openai");
+  expect(failed.model.items.some((item) => item.kind === "error")).toBe(false);
+});
+
+test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {
+  const menu = new ProviderMenu("form");
+  menu.form.name = "acme";
+  menu.form.baseUrl = "https://api.acme.test/v1";
+  menu.field = 6;
+  menu.setError('provider "acme" already exists in providers.json');
+  const panel = menu.renderPanel(70, plain, [], "openai");
+  expect(panel.errorLine).toBeDefined();
+  for (const height of [10, 12, 14]) {
+    const frame = renderTuiFrame(
+      frameOptions(new TuiModel(), {
+        width: 70,
+        height,
+        menu: {
+          lines: panel.lines,
+          hint: panel.hint,
+          focus: panel.focus,
+          errorLine: panel.errorLine,
+        },
+      }),
+    );
+    const text = frame.lines.join("\n");
+    expect(text).toContain("already exists in providers.json");
+    for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
+  }
 });
 
 test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {
