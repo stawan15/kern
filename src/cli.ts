@@ -159,6 +159,26 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         if (!secrets.includes(value)) secrets.push(value);
       }
     },
+    autoCompact: cfg.autoCompact,
+    getContextLimit: (providerName, model) => {
+      try {
+        const target = providerName.trim();
+        const resolved = resolveProviderSwitch({
+          name: target,
+          ...(model ? { model } : {}),
+          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+          env: effectiveEnv(),
+          customProviders: cfg.customProviders,
+        });
+        return modelCatalog.contextLimit(
+          resolved.name,
+          resolved.baseUrl,
+          model.trim() || resolved.model,
+        );
+      } catch {
+        return undefined;
+      }
+    },
     fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
     fetchProviderModels: createProviderModelFetcher(modelCatalog, (providerName) => {
       const target = providerName.trim();

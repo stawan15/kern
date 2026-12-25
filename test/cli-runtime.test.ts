@@ -301,7 +301,7 @@ test("createCliRuntime fetches OpenCode Go models with a session key at the docu
         data: [
           { id: "deepseek-v4.1-flash", type: "chat" },
           { id: "text-embedding-3-small", type: "embedding" },
-          { id: "kimi-k3", type: "chat" },
+          { id: "kimi-k3", type: "chat", limit: { context: 1048576 } },
         ],
       }),
       { status: 200 },
@@ -332,6 +332,8 @@ test("createCliRuntime fetches OpenCode Go models with a session key at the docu
     expect(seen).toEqual([
       { url: "https://opencode.ai/inference/go/v1/models", auth: "Bearer oc-session-key" },
     ]);
+    expect(runtime.getContextLimit!("opencode-go", "kimi-k3")).toBe(1048576);
+    expect(runtime.getContextLimit!("opencode-go", "unknown")).toBeUndefined();
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

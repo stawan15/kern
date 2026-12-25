@@ -10,11 +10,14 @@ export interface SessionMeta {
   provider: string;
   model: string;
   created: string;
+  name?: string;
 }
 
 type SessionLine =
   | ({ type: "meta" } & SessionMeta)
-  | { type: "message"; message: Message };
+  | { type: "message"; message: Message }
+  | { type: "compact"; messages: Message[] }
+  | { type: "rename"; name: string };
 
 export interface LoadedSession {
   meta: SessionMeta;
@@ -99,6 +102,14 @@ export class SessionWriter {
     await fs.appendFile(this.file, line, { encoding: "utf8", mode: 0o600 });
     await fs.chmod(this.file, 0o600).catch(() => {});
   }
+
+  /** Appends a compacted replacement conversation snapshot (append-only log). */
+  async replace(messages: readonly Message[]): Promise<void> {
+    const safe = redactValue([...messages], this.secrets);
+    const line = JSON.stringify({ type: "compact", messages: safe } satisfies SessionLine) + "\n";
+    await fs.appendFile(this.file, line, { encoding: "utf8", mode: 0o600 });
+    await fs.chmod(this.file, 0o600).catch(() => {});
+  }
 }
 
 export interface SessionSummary {
@@ -107,8 +118,31 @@ export interface SessionSummary {
   provider: string;
   model: string;
   created: string;
+  name?: string;
   messages: number;
   updated: number;
+}
+
+const sessionNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function sessionNameGraphemeLength(name: string): number {
+  return Array.from(sessionNameSegmenter.segment(name)).length;
+}
+
+export function cleanSessionName(name: string): string {
+  const clean = name
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!clean) throw new Error("session name must not be empty");
+  if (sessionNameGraphemeLength(clean) > 60) {
+    throw new Error("session name is too long (limit 60 characters)");
+  }
+  return clean;
+}
+
+function isMessageObject(value: unknown): value is Message {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export class SessionStore {
@@ -128,7 +162,7 @@ export class SessionStore {
     return SessionWriter.attach(this.root, id, secrets);
   }
 
-  async list(limit = 20): Promise<SessionSummary[]> {
+  async list(limit = 20, secrets: string[] = []): Promise<SessionSummary[]> {
     let names: string[];
     try {
       names = await fs.readdir(this.dir);
@@ -160,6 +194,7 @@ export class SessionStore {
       }
       let meta: Record<string, unknown> | undefined;
       let messages = 0;
+      let renamed: string | undefined;
       for (const line of text.split("\n")) {
         if (!line.trim()) continue;
         try {
@@ -167,23 +202,61 @@ export class SessionStore {
           if (parsed === null || typeof parsed !== "object") continue;
           const record = parsed as Record<string, unknown>;
           if (record.type === "meta" && !meta) meta = record;
-          else if (record.type === "message") messages++;
+          else if (record.type === "message" && isMessageObject(record.message)) messages++;
+          else if (record.type === "compact" && Array.isArray(record.messages)) {
+            messages = record.messages.filter(isMessageObject).length;
+          } else if (record.type === "rename" && meta && typeof record.name === "string") {
+            const valid = cleanSessionNameSafe(redactString(record.name, secrets));
+            if (valid) renamed = valid;
+          }
         } catch {
           // ignore torn lines
         }
       }
       if (!meta) continue;
+      const rawName =
+        renamed ??
+        (typeof meta.name === "string" && meta.name.trim() ? redactString(meta.name, secrets) : undefined);
+      const name = rawName ? cleanSessionNameSafe(rawName) : undefined;
       summaries.push({
         id: entry.id,
         cwd: typeof meta.cwd === "string" ? meta.cwd : "",
         provider: typeof meta.provider === "string" ? meta.provider : "",
         model: typeof meta.model === "string" ? meta.model : "",
         created: typeof meta.created === "string" ? meta.created : "",
+        ...(name ? { name } : {}),
         messages,
         updated: entry.mtime,
       });
     }
     return summaries;
+  }
+
+  async rename(id: string, name: string, secrets: string[] = []): Promise<string> {
+    if (!validId(id)) throw new Error(`invalid session id: ${id}`);
+    const clean = cleanSessionName(redactString(name, secrets));
+    const file = path.join(this.dir, `${id}.jsonl`);
+    try {
+      await fs.access(file);
+    } catch {
+      throw new Error(`session not found: ${id}`);
+    }
+    const line = JSON.stringify({ type: "rename", name: clean } satisfies SessionLine) + "\n";
+    await fs.appendFile(file, line, { encoding: "utf8", mode: 0o600 });
+    await fs.chmod(file, 0o600).catch(() => {});
+    return clean;
+  }
+
+  async delete(id: string): Promise<void> {
+    if (!validId(id)) throw new Error(`invalid session id: ${id}`);
+    try {
+      await fs.unlink(path.join(this.dir, `${id}.jsonl`));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+        throw new Error(`session not found: ${id}`);
+      }
+      throw error;
+    }
   }
 
   async load(id: string, secrets: string[] = []): Promise<LoadedSession | undefined> {
@@ -228,6 +301,14 @@ export class SessionStore {
   }
 }
 
+function cleanSessionNameSafe(name: string): string | undefined {
+  try {
+    return cleanSessionName(name);
+  } catch {
+    return undefined;
+  }
+}
+
 function parseSession(id: string, text: string, secrets: string[]): LoadedSession | undefined {
   let meta: SessionMeta | undefined;
   const messages: Message[] = [];
@@ -243,15 +324,28 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
     const record = parsed as Record<string, unknown>;
     if (record.type === "meta" && !meta) {
       const restored = redactValue(record, secrets) as Record<string, unknown>;
+      const rawName = typeof restored.name === "string" ? redactString(restored.name, secrets) : undefined;
+      const name = rawName ? cleanSessionNameSafe(rawName) : undefined;
       meta = {
         id,
         cwd: typeof restored.cwd === "string" ? restored.cwd : "",
         provider: typeof restored.provider === "string" ? restored.provider : "",
         model: typeof restored.model === "string" ? restored.model : "",
         created: typeof restored.created === "string" ? restored.created : "",
+        ...(name ? { name } : {}),
       };
     } else if (record.type === "message" && record.message && typeof record.message === "object") {
       messages.push(redactValue(record.message as Message, secrets));
+    } else if (record.type === "compact" && Array.isArray(record.messages)) {
+      messages.length = 0;
+      for (const message of record.messages) {
+        if (isMessageObject(message)) {
+          messages.push(redactValue(message, secrets));
+        }
+      }
+    } else if (record.type === "rename" && meta && typeof record.name === "string") {
+      const name = cleanSessionNameSafe(redactString(record.name, secrets));
+      if (name) meta = { ...meta, name };
     }
   }
   return meta ? { meta, messages } : undefined;

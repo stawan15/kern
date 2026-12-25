@@ -42,6 +42,8 @@ export interface ReplRuntime {
   clearSessionKey?: (envName: string) => void;
   rememberModel?: (providerName: string, model: string) => void;
   setProviderDefaultModel?: (providerName: string, model: string) => void;
+  getContextLimit?: (providerName: string, model: string) => number | undefined;
+  autoCompact?: boolean;
 }
 
 export interface ReplOptions {

@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  cleanSessionName,
   ephemeralProviderSessionId,
   providerSessionId,
   redactString,
@@ -153,6 +154,125 @@ describe("session store", () => {
     const store = new SessionStore(path.join(root, "nothing-here"));
     expect(await store.latest("/x")).toBeUndefined();
     expect(await store.list()).toEqual([]);
+  });
+
+  test("compact snapshots replace loaded messages and update list counts", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "old one" });
+    await writer.append({ role: "assistant", content: "old two" });
+    await writer.replace([
+      { role: "user", content: "summary of earlier conversation" },
+      { role: "assistant", content: "kept answer" },
+    ]);
+    await writer.append({ role: "user", content: "new message" });
+    const loaded = await store.load(writer.id);
+    expect(loaded?.messages).toEqual([
+      { role: "user", content: "summary of earlier conversation" },
+      { role: "assistant", content: "kept answer" },
+      { role: "user", content: "new message" },
+    ]);
+    expect((await store.list(1))[0]?.messages).toBe(3);
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).toContain('"type":"compact"');
+  });
+
+  test("renames and deletes sessions safely and lists names", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "hello" });
+    expect(await store.rename(writer.id, "  My   Session  ")).toBe("My Session");
+    expect((await store.load(writer.id))?.meta.name).toBe("My Session");
+    expect((await store.list())[0]?.name).toBe("My Session");
+    expect(await store.list(1)).toBeDefined();
+    await expect(store.rename("../bad", "x")).rejects.toThrow("invalid session id");
+    await expect(store.rename(writer.id, "   ")).rejects.toThrow("name must not be empty");
+    await expect(store.rename(writer.id, "x".repeat(61))).rejects.toThrow("too long");
+    await expect(store.rename("missing-id", "x")).rejects.toThrow("session not found");
+    await store.delete(writer.id);
+    expect(await store.load(writer.id)).toBeUndefined();
+    expect((await store.list()).length).toBe(0);
+    await expect(store.delete(writer.id)).rejects.toThrow("session not found");
+    await expect(store.delete("../bad")).rejects.toThrow("invalid session id");
+  });
+
+  test("rename redacts secrets in files, load and list, and list ignores malformed messages", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    const secret = "sk-session-name-secret";
+    await store.rename(writer.id, `my key ${secret}`, [secret]);
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw).toContain("[REDACTED]");
+    expect((await store.load(writer.id, [secret]))?.meta.name).toBe("my key [REDACTED]");
+    expect((await store.list(5, [secret]))[0]?.name).toBe("my key [REDACTED]");
+    expect((await store.list(5))[0]?.name).toBe("my key [REDACTED]");
+    await fs.appendFile(
+      writer.file,
+      JSON.stringify({ type: "rename", name: `legacy raw ${secret}` }) + "\n",
+    );
+    expect((await store.load(writer.id, [secret]))?.meta.name).toBe("legacy raw [REDACTED]");
+    expect((await store.list(5, [secret]))[0]?.name).toBe("legacy raw [REDACTED]");
+    expect(await fs.readFile(writer.file, "utf8")).toContain(secret); // legacy line remains raw on disk
+
+    await fs.appendFile(
+      writer.file,
+      JSON.stringify({ type: "message", message: null }) + "\n" +
+        JSON.stringify({ type: "message", message: "bad" }) + "\n" +
+        JSON.stringify({ type: "message", message: { role: "user", content: "good" } }) + "\n",
+    );
+    expect((await store.load(writer.id, [secret]))?.messages).toEqual([
+      { role: "user", content: "good" },
+    ]);
+    expect((await store.list(5, [secret]))[0]?.messages).toBe(1);
+  });
+
+  test("validates rename/compact records consistently in list and load", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "hello" });
+    const file = writer.file;
+    await fs.appendFile(
+      file,
+      JSON.stringify({ type: "rename", name: "x".repeat(100) }) + "\n" +
+        JSON.stringify({ type: "rename", name: "bad\u0007name" }) + "\n" +
+        JSON.stringify({ type: "compact", messages: [{ role: "user", content: "summary" }, null, "bad", 5, []] }) + "\n" +
+        JSON.stringify({ type: "rename", name: "  Good   Name  " }) + "\n",
+    );
+    const loaded = await store.load(writer.id);
+    expect(loaded?.meta.name).toBe("Good Name");
+    expect(loaded?.messages).toEqual([{ role: "user", content: "summary" }]);
+    const listed = await store.list(5);
+    expect(listed[0]?.name).toBe("Good Name");
+    expect(listed[0]?.messages).toBe(1);
+
+    const earlyId = "early-rename";
+    await fs.writeFile(
+      path.join(store.dir, `${earlyId}.jsonl`),
+      [
+        JSON.stringify({ type: "rename", name: "too early" }),
+        JSON.stringify({ type: "meta", id: earlyId, ...meta, created: "2026-01-01T00:00:00.000Z" }),
+        JSON.stringify({ type: "message", message: { role: "user", content: "hi" } }),
+        "",
+      ].join("\n"),
+    );
+    const early = await store.load(earlyId);
+    expect(early?.meta.name).toBeUndefined();
+    const listedEarly = (await store.list(10)).find((entry) => entry.id === earlyId);
+    expect(listedEarly?.name).toBeUndefined();
+    expect(listedEarly?.messages).toBe(1);
+  });
+
+  test("session names count graphemes for Thai and emoji", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    const thai = "น้ำ".repeat(40);
+    const emoji = "😀".repeat(40);
+    expect(cleanSessionName(thai)).toBe(thai);
+    expect(cleanSessionName(emoji)).toBe(emoji);
+    expect(await store.rename(writer.id, emoji)).toBe(emoji);
+    expect(() => cleanSessionName("😀".repeat(61))).toThrow("limit 60");
+    await expect(store.rename(writer.id, "😀".repeat(61))).rejects.toThrow("limit 60");
   });
 
   test("list returns recent sessions newest first with message counts", async () => {

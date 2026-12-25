@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { errorMessage } from "../util/format.ts";
+import { estimateContextTokens as estimateContextTokensFor, hasCompactableHistory } from "../context.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
@@ -155,6 +156,105 @@ export class Agent {
 
   getChanges(): AgentChange[] {
     return [...this.changes.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  estimateContextTokens(): number {
+    return estimateContextTokensFor(this.messages, this.systemPrompt, TOOL_SCHEMAS);
+  }
+
+  loadMessages(messages: readonly Message[]): void {
+    this.messages.length = 0;
+    this.messages.push(...messages);
+    this.changes.clear();
+  }
+
+  canCompact(): boolean {
+    return hasCompactableHistory(this.messages);
+  }
+
+  async compact(
+    signal?: AbortSignal,
+  ): Promise<{ before: number; after: number; summarized: number; kept: number }> {
+    if (signal?.aborted) throw new Error("compact aborted");
+    if (!this.canCompact()) throw new Error("not enough conversation to compact");
+    let keepStart = this.messages.length - 1;
+    for (let index = this.messages.length - 1; index >= 0; index--) {
+      if (this.messages[index]?.role === "user") {
+        keepStart = index;
+        break;
+      }
+    }
+    const oldMessages = this.messages.slice(0, keepStart);
+    const kept = this.messages.slice(keepStart);
+    if (oldMessages.length === 0) throw new Error("not enough conversation to compact");
+    const before = this.estimateContextTokens();
+    const cap = 60_000;
+    const marker = "[earlier transcript truncated]";
+    const lines: string[] = [];
+    let total = 0;
+    let truncated = false;
+    for (let index = oldMessages.length - 1; index >= 0; index--) {
+      const message = oldMessages[index]!;
+      let line: string;
+      if (message.role === "assistant") {
+        const calls = (message.toolCalls ?? [])
+          .map((call) => `${call.name}(${call.arguments})`)
+          .join("; ");
+        line = `assistant: ${message.content}${calls ? ` [tool calls: ${calls}]` : ""}`;
+      } else if (message.role === "tool") {
+        line = `tool ${message.toolName ?? "result"}: ${message.content}`;
+      } else {
+        line = `${message.role}: ${message.content}`;
+      }
+      if (line.length > 4000) line = `${line.slice(0, 4000)}...`;
+      if (total + line.length + 1 > cap - marker.length - 1) {
+        truncated = true;
+        break;
+      }
+      lines.unshift(line);
+      total += line.length + 1;
+    }
+    if (truncated) lines.unshift(marker);
+    const transcript = lines.join("\n");
+    const summarySystem =
+      "You compress conversation history for a coding agent. Produce a concise factual summary that preserves user goals, decisions, file paths, commands, errors, and open tasks. Do not call tools.";
+    const summaryMessages: Message[] = [
+      {
+        role: "user",
+        content: `Summarize this earlier conversation:\n\n${transcript}`,
+      },
+    ];
+    let summary = "";
+    try {
+      for await (const event of this.opts.provider.stream({
+        model: this.model,
+        system: summarySystem,
+        messages: summaryMessages,
+        tools: [],
+        ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+        ...(this.onRetry ? { onRetry: this.onRetry } : {}),
+        ...(signal ? { signal } : {}),
+      })) {
+        if (event.type === "text") summary += event.text;
+      }
+    } catch (error) {
+      if (signal?.aborted) throw new Error("compact aborted");
+      throw error;
+    }
+    if (signal?.aborted) throw new Error("compact aborted");
+    const trimmed = summary.trim();
+    if (!trimmed) throw new Error("compaction returned no summary");
+    const summaryText = `Summary of earlier conversation:\n${trimmed}`;
+    const firstKept = kept[0];
+    const nextMessages: Message[] =
+      firstKept?.role === "user"
+        ? [{ role: "user", content: `${summaryText}\n\n${firstKept.content}` }, ...kept.slice(1)]
+        : [{ role: "user", content: summaryText }, ...kept];
+    const after = estimateContextTokensFor(nextMessages, this.systemPrompt, TOOL_SCHEMAS);
+    if (this.session) await this.session.replace(nextMessages);
+    this.messages.length = 0;
+    this.messages.push(...nextMessages);
+    return { before, after, summarized: oldMessages.length, kept: kept.length };
   }
 
   clear(): void {
