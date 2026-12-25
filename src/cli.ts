@@ -107,6 +107,8 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         runtime.session = created;
       }
       pendingModel = undefined;
+      runtime.provider = resolved.name;
+      runtime.model = resolved.model;
       return { provider: resolved.name, model: resolved.model };
     },
     addProvider: (name, def) => {
@@ -117,14 +119,16 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
     },
     fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
-    fetchProviderModels: createProviderModelFetcher(modelCatalog, (providerName) =>
-      resolveProviderSwitch({
-        name: providerName,
+    fetchProviderModels: createProviderModelFetcher(modelCatalog, (providerName) => {
+      const target = providerName.trim();
+      return resolveProviderSwitch({
+        name: target,
+        ...(target === runtime.provider.trim() && runtime.model ? { model: runtime.model } : {}),
         ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
         env: effectiveEnv(),
         customProviders: cfg.customProviders,
-      }),
-    ),
+      });
+    }),
     ...(sessionBox.session ? { session: sessionBox.session } : {}),
   };
   return { runtime, effectiveEnv, sessionKeys };

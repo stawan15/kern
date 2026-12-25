@@ -1523,6 +1523,31 @@ test("renderTuiFrame keeps model picker count visible for deep selections on sho
   expect(text).toContain("model-200");
   expect(frame.lines[11]).toContain("showing 200 of 250 models");
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
+
+  const picker = new ProviderMenu("picker", {
+    currentModel: "current-model",
+    providerName: "opencode-go",
+  });
+  picker.setPickerModels(models, 250, true);
+  picker.handleKey({ name: "end" }, [], "opencode-go");
+  expect(picker.modelSelected).toBe(199);
+  const pickerPanel = picker.renderPanel(70, plain, [], "opencode-go");
+  const pickerFrame = renderTuiFrame(
+    frameOptions(new TuiModel(), {
+      width: 70,
+      height: 12,
+      menu: {
+        lines: pickerPanel.lines,
+        hint: pickerPanel.hint,
+        focus: pickerPanel.focus,
+        ...(pickerPanel.errorLine !== undefined ? { errorLine: pickerPanel.errorLine } : {}),
+      },
+    }),
+  );
+  expect(pickerFrame.lines[11]).toContain("current: current-model");
+  expect(pickerFrame.lines[11]).toContain("showing 200 of 250 models");
+  expect(pickerFrame.lines.join("\n")).toContain("> model-200");
+  for (const line of pickerFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
 });
 
 test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {

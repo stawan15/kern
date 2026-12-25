@@ -467,6 +467,7 @@ test("ProviderMenu picker lists active-provider models and returns the chosen mo
   expect(menu.mode).toBe("picker");
   expect(menu.modelLoading).toBe(true);
   expect(menu.hint()).toContain("fetching models");
+  expect(menu.hint()).toContain("current: deepseek-v4.1-flash");
   const loadingPanel = menu.renderPanel(70, plain, choices, "opencode-go");
   const loadingText = loadingPanel.lines.join("\n");
   expect(loadingText).toContain("Models · opencode-go");
@@ -479,6 +480,7 @@ test("ProviderMenu picker lists active-provider models and returns the chosen mo
   expect(menu.modelLoading).toBe(false);
   expect(menu.modelSelected).toBe(0);
   expect(menu.hint()).toContain("showing 3 of 32 models");
+  expect(menu.hint()).toContain("current: deepseek-v4.1-flash");
   const panel = menu.renderPanel(70, plain, choices, "opencode-go");
   const text = panel.lines.join("\n");
   expect(text).toContain("> deepseek-v4.1-flash *");

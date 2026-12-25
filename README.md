@@ -314,7 +314,7 @@ returns). Manual model typing still works. To keep listing light on providers:
 no automatic fetching on menu open or provider switch, 8s timeout, 1 MB
 response cap, at most 200 models kept (sorted, with a total count shown),
 single request with no retry loops, cancelable with `Esc`/`Ctrl-C`, and a
-5-minute in-memory cache keyed by a hash of endpoint/protocol/credential.
+5-minute in-memory cache keyed by a hash of provider/protocol/endpoint/credential.
 It redraws on resize/tiling.
 
 In the TUI, `/model` with no argument opens a `Models · <provider>` picker

@@ -187,13 +187,14 @@ export class ProviderMenu {
         : "tab field · enter connect · memory only · esc back";
     }
     if (this.mode === "picker") {
-      if (this.modelLoading) return "fetching models... esc cancel";
-      if (this.error) return "esc close · /model to retry";
+      const current = this.currentModel ? `current: ${this.currentModel} · ` : "";
+      if (this.modelLoading) return `${current}fetching models... esc cancel`;
+      if (this.error) return `${current}esc close · /model to retry`;
       const controls = "up/down move · enter choose · esc close";
       if (this.modelTruncated || this.modelTotal > this.models.length) {
-        return `showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
+        return `${current}showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
       }
-      return `${this.models.length} ${this.models.length === 1 ? "model" : "models"} · ${controls}`;
+      return `${current}${this.models.length} ${this.models.length === 1 ? "model" : "models"} · ${controls}`;
     }
     if (this.mode === "models") {
       const controls = "up/down move · enter choose · esc back";

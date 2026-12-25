@@ -156,10 +156,10 @@ Auto-detect picks the first configured provider key when `--provider` is
 omitted; `KERN_MODEL` or `--model` overrides the default model.
 Only provider API calls leave the machine — plus, for interactive TUI runs with
 `opencode-go`, the optional quota lookup (`GET .../inference/go/v1/usage`,
-disabled with `--no-usage`/`KERN_USAGE=0`), and the explicit user-initiated
-Fetch models request (`GET <baseUrl>/models` or Anthropic `/v1/models`) from
-the Add provider form. No telemetry, update checks or automatic model
-fetching.
+disabled with `--no-usage`/`KERN_USAGE=0`), and explicit user-initiated
+model-list requests (`GET <baseUrl>/models`, Anthropic `/v1/models`, OpenCode Go
+`/inference/go/v1/models`) from the Add provider form or TUI `/model` picker.
+No telemetry, update checks or automatic model fetching.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
