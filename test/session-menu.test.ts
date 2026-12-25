@@ -60,7 +60,7 @@ test("SessionMenu renames with validation and deletes with confirmation", () => 
   expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
   expect(menu.mode).toBe("rename");
   expect(menu.handleKey({ name: "enter" })).toBeNull();
-  expect(menu.error).toBe("session name is required");
+  expect(menu.error).toBe("session name must not be empty");
   menu.handleKey({ name: "text", text: "new\tname\n" });
   expect(menu.renameInput).toBe("new name ");
   expect(menu.handleKey({ name: "backspace" })).toBeNull();
@@ -76,6 +76,21 @@ test("SessionMenu renames with validation and deletes with confirmation", () => 
   expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
   expect(menu.handleKey({ name: "esc" })).toBeNull();
   expect(menu.mode).toBe("list");
+
+  const thai = "น้ำ".repeat(40);
+  expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
+  menu.handleKey({ name: "paste", text: thai });
+  expect(menu.handleKey({ name: "enter" })).toEqual({
+    action: "rename",
+    id: sessions[0]!.id,
+    name: thai,
+  });
+  menu.mode = "rename";
+  menu.renameInput = "😀".repeat(61);
+  expect(menu.handleKey({ name: "enter" })).toBeNull();
+  expect(menu.error).toContain("too long");
+  menu.mode = "list";
+  menu.error = undefined;
 
   expect(menu.handleKey({ name: "text", text: "d" })).toBeNull();
   expect(menu.confirmDeleteId).toBe(sessions[0]!.id);

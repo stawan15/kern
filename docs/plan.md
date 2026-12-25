@@ -297,10 +297,18 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   the current workspace; `--session <id>` resumes a specific one.
 - Persisted messages are the canonical conversation messages (user, assistant
   with tool calls, tool results); on resume, tool results are replayed as
-  context. Rename records update the display name; compact snapshots
+  context. Rename records update the display name (validated/sanitized
+  consistently by list/load; 60-grapheme limit); compact snapshots
   (`type: "compact"`) replace earlier messages on load while keeping the log
-  append-only. TUI `/sessions` overlay resumes/renames/deletes safely (active
-  session cannot be deleted; ids validated).
+  append-only and filtering malformed entries consistently. TUI `/sessions`
+  overlay resumes/renames/deletes safely (active session cannot be deleted;
+  ids validated; resume under `--no-session` loads messages in memory only
+  without attaching a writer or modifying files).
+- Compaction keeps the newest older-turn transcript within a 60k-character cap
+  (marker at the start when older history is dropped), forwards retry
+  callbacks, and normalizes mid-stream aborts to `compact aborted` without
+  mutating messages; auto-compact requires at least two user turns with
+  compactable history.
 
 ## Safety and privacy
 - No telemetry, no update checks, no hidden network calls.

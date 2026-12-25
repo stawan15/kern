@@ -236,6 +236,7 @@ Runtime overrides:
   KERN_BASH_PASS_SECRETS=1 passes provider secrets into bash
   KERN_ALLOW_SENSITIVE=1 allows credential-like paths (same as --allow-sensitive)
   KERN_BASH_SANDBOX=1 runs bash in sandbox-exec/bwrap by default
+  KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 REPL commands: /help, /clear, /exit

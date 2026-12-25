@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  cleanSessionName,
   ephemeralProviderSessionId,
   providerSessionId,
   redactString,
@@ -193,6 +194,54 @@ describe("session store", () => {
     expect((await store.list()).length).toBe(0);
     await expect(store.delete(writer.id)).rejects.toThrow("session not found");
     await expect(store.delete("../bad")).rejects.toThrow("invalid session id");
+  });
+
+  test("validates rename/compact records consistently in list and load", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "hello" });
+    const file = writer.file;
+    await fs.appendFile(
+      file,
+      JSON.stringify({ type: "rename", name: "x".repeat(100) }) + "\n" +
+        JSON.stringify({ type: "rename", name: "bad\u0007name" }) + "\n" +
+        JSON.stringify({ type: "compact", messages: [{ role: "user", content: "summary" }, null, "bad", 5, []] }) + "\n" +
+        JSON.stringify({ type: "rename", name: "  Good   Name  " }) + "\n",
+    );
+    const loaded = await store.load(writer.id);
+    expect(loaded?.meta.name).toBe("Good Name");
+    expect(loaded?.messages).toEqual([{ role: "user", content: "summary" }]);
+    const listed = await store.list(5);
+    expect(listed[0]?.name).toBe("Good Name");
+    expect(listed[0]?.messages).toBe(1);
+
+    const earlyId = "early-rename";
+    await fs.writeFile(
+      path.join(store.dir, `${earlyId}.jsonl`),
+      [
+        JSON.stringify({ type: "rename", name: "too early" }),
+        JSON.stringify({ type: "meta", id: earlyId, ...meta, created: "2026-01-01T00:00:00.000Z" }),
+        JSON.stringify({ type: "message", message: { role: "user", content: "hi" } }),
+        "",
+      ].join("\n"),
+    );
+    const early = await store.load(earlyId);
+    expect(early?.meta.name).toBeUndefined();
+    const listedEarly = (await store.list(10)).find((entry) => entry.id === earlyId);
+    expect(listedEarly?.name).toBeUndefined();
+    expect(listedEarly?.messages).toBe(1);
+  });
+
+  test("session names count graphemes for Thai and emoji", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    const thai = "น้ำ".repeat(40);
+    const emoji = "😀".repeat(40);
+    expect(cleanSessionName(thai)).toBe(thai);
+    expect(cleanSessionName(emoji)).toBe(emoji);
+    expect(await store.rename(writer.id, emoji)).toBe(emoji);
+    expect(() => cleanSessionName("😀".repeat(61))).toThrow("limit 60");
+    await expect(store.rename(writer.id, "😀".repeat(61))).rejects.toThrow("limit 60");
   });
 
   test("list returns recent sessions newest first with message counts", async () => {

@@ -3,6 +3,7 @@ import {
   estimateContextTokens,
   estimateTokens,
   formatContextUsage,
+  hasCompactableHistory,
   shouldAutoCompact,
 } from "../src/context.ts";
 
@@ -29,4 +30,6 @@ test("auto-compact triggers only with a known limit, >4 messages and >=85% usage
   expect(shouldAutoCompact(900, 1000, 4)).toBe(false);
   expect(shouldAutoCompact(900, undefined, 10)).toBe(false);
   expect(shouldAutoCompact(900, 1000, 10, false)).toBe(false);
+  expect(hasCompactableHistory([{ role: "user" }, { role: "assistant" }])).toBe(false);
+  expect(hasCompactableHistory([{ role: "user" }, { role: "assistant" }, { role: "user" }])).toBe(true);
 });

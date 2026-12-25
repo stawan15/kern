@@ -1,6 +1,6 @@
 import { StringDecoder } from "node:string_decoder";
 import type { Agent, AgentChange, AgentEvent } from "../agent/loop.ts";
-import { ephemeralProviderSessionId, providerSessionId, type SessionWriter } from "../session.ts";
+import { ephemeralProviderSessionId, providerSessionId, type LoadedSession, type SessionStore, type SessionWriter } from "../session.ts";
 import {
   errorMessage,
   formatDuration,
@@ -12,7 +12,7 @@ import {
 } from "../util/format.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
-import { formatContextUsage, shouldAutoCompact } from "../context.ts";
+import { formatContextUsage, hasCompactableHistory, shouldAutoCompact } from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
@@ -76,7 +76,6 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/clear", description: "clear conversation and start a new session" },
   { name: "/provider", description: "open provider menu or switch provider/model" },
   { name: "/model", description: "pick or set model id" },
-  { name: "/compact", description: "summarize older messages to free context" },
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
@@ -1265,11 +1264,10 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
       "/model [id]       pick/search models, S default, r refresh",
-      "/compact          summarize older messages to free context",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
-      "/status           mode, session, context and usage summary",
       "/compact          summarize older messages to free context",
+      "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
       "/sessions         resume, rename or delete saved sessions",
       "/copy             copy the last answer (OSC 52)",
@@ -1333,6 +1331,30 @@ function parseOnOff(arg: string): boolean | null {
   if (["on", "true", "1", "yes"].includes(lower)) return true;
   if (["off", "false", "0", "no"].includes(lower)) return false;
   return null;
+}
+
+export async function applySessionResume(opts: {
+  id: string;
+  secrets: string[];
+  noSession: boolean;
+  store: Pick<SessionStore, "load" | "attach">;
+  agent: Pick<Agent, "loadMessages" | "setSession" | "setSessionId">;
+  runtime: Pick<ReplRuntime, "session">;
+}): Promise<LoadedSession> {
+  const loaded = await opts.store.load(opts.id, opts.secrets);
+  if (!loaded) throw new Error(`session not found: ${opts.id}`);
+  opts.agent.loadMessages(loaded.messages);
+  if (opts.noSession) {
+    opts.agent.setSession(undefined);
+    opts.agent.setSessionId(ephemeralProviderSessionId());
+    opts.runtime.session = undefined;
+  } else {
+    const writer = opts.store.attach(opts.id, opts.secrets);
+    opts.agent.setSession(writer);
+    opts.agent.setSessionId(providerSessionId(opts.id));
+    opts.runtime.session = writer;
+  }
+  return loaded;
 }
 
 export async function switchTuiProvider(
@@ -2183,6 +2205,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         opts.agent.setSession(next);
         opts.agent.setSessionId(providerSessionId(next.id));
       } else {
+        opts.agent.setSession(undefined);
+        opts.runtime.session = undefined;
         opts.agent.setSessionId(ephemeralProviderSessionId());
       }
       model.clearConversation();
@@ -2264,6 +2288,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (!opts.runtime.autoCompact || model.busy || sessionMenu || providerMenu) return;
     const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
     if (
+      !hasCompactableHistory(opts.agent.messages) ||
       !shouldAutoCompact(
         opts.agent.estimateContextTokens(),
         limit,
@@ -2346,13 +2371,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   async function resumeSession(id: string): Promise<void> {
     if (model.busy) throw new Error("cannot resume while a turn is running");
-    const loaded = await opts.runtime.store.load(id, opts.runtime.secrets);
-    if (!loaded) throw new Error(`session not found: ${id}`);
-    const writer = opts.runtime.store.attach(id, opts.runtime.secrets);
-    opts.agent.loadMessages(loaded.messages);
-    opts.agent.setSession(writer);
-    opts.agent.setSessionId(providerSessionId(id));
-    opts.runtime.session = writer;
+    const loaded = await applySessionResume({
+      id,
+      secrets: opts.runtime.secrets,
+      noSession: opts.runtime.noSession,
+      store: opts.runtime.store,
+      agent: opts.agent,
+      runtime: opts.runtime,
+    });
     model.loadConversation(loaded.messages);
     sessionMenu = undefined;
     model.addNotice({
@@ -2361,6 +2387,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         `resumed ${id} (${plural(loaded.messages.length, "message")})`,
         ...(loaded.meta.name ? [`name: ${loaded.meta.name}`] : []),
         `conversation loaded; continuing with ${opts.runtime.provider}/${opts.runtime.model}`,
+        ...(opts.runtime.noSession ? ["not saved (--no-session)"] : []),
       ],
       footer: "session metadata keeps its original provider/model",
       tone: "brand",

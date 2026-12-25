@@ -123,11 +123,26 @@ export interface SessionSummary {
   updated: number;
 }
 
+const sessionNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+export function sessionNameGraphemeLength(name: string): number {
+  return Array.from(sessionNameSegmenter.segment(name)).length;
+}
+
 export function cleanSessionName(name: string): string {
-  const clean = name.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
+  const clean = name
+    .replace(/[\x00-\x1f\x7f-\x9f]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
   if (!clean) throw new Error("session name must not be empty");
-  if (clean.length > 60) throw new Error("session name is too long (limit 60)");
+  if (sessionNameGraphemeLength(clean) > 60) {
+    throw new Error("session name is too long (limit 60 characters)");
+  }
   return clean;
+}
+
+function isMessageObject(value: unknown): value is Message {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 export class SessionStore {
@@ -189,9 +204,10 @@ export class SessionStore {
           if (record.type === "meta" && !meta) meta = record;
           else if (record.type === "message") messages++;
           else if (record.type === "compact" && Array.isArray(record.messages)) {
-            messages = record.messages.length;
-          } else if (record.type === "rename" && typeof record.name === "string") {
-            renamed = record.name;
+            messages = record.messages.filter(isMessageObject).length;
+          } else if (record.type === "rename" && meta && typeof record.name === "string") {
+            const valid = cleanSessionNameSafe(record.name);
+            if (valid) renamed = valid;
           }
         } catch {
           // ignore torn lines
@@ -321,8 +337,8 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
     } else if (record.type === "compact" && Array.isArray(record.messages)) {
       messages.length = 0;
       for (const message of record.messages) {
-        if (message && typeof message === "object") {
-          messages.push(redactValue(message as Message, secrets));
+        if (isMessageObject(message)) {
+          messages.push(redactValue(message, secrets));
         }
       }
     } else if (record.type === "rename" && meta && typeof record.name === "string") {

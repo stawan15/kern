@@ -33,6 +33,17 @@ export function formatContextUsage(used: number, limit?: number): string {
   return `${usedText} / ${formatTokenAmount(limit)} (${percent}%)`;
 }
 
+export function hasCompactableHistory(messages: readonly { role: string }[]): boolean {
+  const userIndexes: number[] = [];
+  for (let index = 0; index < messages.length; index++) {
+    if (messages[index]?.role === "user") userIndexes.push(index);
+  }
+  return (
+    userIndexes.length >= 2 &&
+    userIndexes[userIndexes.length - 1]! > 0
+  );
+}
+
 export function shouldAutoCompact(
   used: number,
   limit: number | undefined,

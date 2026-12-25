@@ -100,6 +100,7 @@ Overrides:
 - `KERN_ALLOW_SENSITIVE=1` — allow credential-like files (same as `--allow-sensitive`)
 - `KERN_BASH_SANDBOX=1` — run bash in the opt-in filesystem sandbox (same as
   `--bash-sandbox`)
+- `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
 
 Provider requests use a header timeout and bounded retries for transient
 network/timeout/status failures (HTTP 408/425/429/500/502/503/504) with
@@ -520,6 +521,9 @@ canonical conversation messages (including tool calls and tool results).
 - `/compact` appends a compact snapshot that replaces prior messages on load;
   `/sessions` in the TUI can resume, rename (`r`, stored as a rename record)
   and delete (`d` twice) saved sessions while keeping JSONL append-only.
+  Resuming while `--no-session` is active loads the transcript in memory only
+  and does not reattach or write the session file. Session names allow up to
+  60 graphemes (Thai/emoji-safe).
 
 API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
 the active provider API key, keys entered in the provider menu for this

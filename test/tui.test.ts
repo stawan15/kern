@@ -5,6 +5,7 @@ import type { SessionStore, SessionSummary, SessionWriter } from "../src/session
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
+  applySessionResume,
   applyTurnEvent,
   commandCompletions,
   completeCommand,
@@ -24,6 +25,7 @@ import {
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
+  TUI_COMMANDS,
   TuiInputParser,
   TuiModel,
   type TuiCommandAgent,
@@ -1715,6 +1717,91 @@ test("runTuiCommand shows context usage, compact command and sessions overlay", 
   await runTuiCommand("/sessions", overlay.ctx);
   expect(opened).toBe(1);
   expect(overlay.model.items).toEqual([]);
+});
+
+test("applySessionResume obeys --no-session and attaches persisted sessions otherwise", async () => {
+  const loaded = {
+    meta: {
+      id: "old-id",
+      cwd: "/work",
+      provider: "openai",
+      model: "m",
+      created: "2026-01-01T00:00:00.000Z",
+    },
+    messages: [{ role: "user" as const, content: "old prompt" }],
+  };
+  const make = (noSession: boolean, found: typeof loaded | undefined = loaded) => {
+    const calls: Array<[string, string | undefined]> = [];
+    const runtime: { session?: SessionWriter } = { session: { id: "current" } as unknown as SessionWriter };
+    const agent = {
+      loadMessages: (messages: readonly unknown[]) => {
+        calls.push(["load", String(messages.length)]);
+      },
+      setSession: (session?: SessionWriter) => {
+        calls.push(["setSession", session?.id]);
+      },
+      setSessionId: (id?: string) => {
+        calls.push(["setSessionId", id]);
+      },
+    };
+    const store = {
+      load: async (id: string) => (found && id === found.meta.id ? found : undefined),
+      attach: (id: string) => ({ id } as SessionWriter),
+    };
+    return { calls, runtime, agent, store, noSession };
+  };
+
+  const noSession = make(true);
+  const result = await applySessionResume({
+    id: "old-id",
+    secrets: [],
+    noSession: true,
+    store: noSession.store,
+    agent: noSession.agent,
+    runtime: noSession.runtime,
+  });
+  expect(result.messages).toEqual(loaded.messages);
+  expect(noSession.calls.map(([name]) => name)).toEqual(["load", "setSession", "setSessionId"]);
+  expect(noSession.calls[1]?.[1]).toBeUndefined();
+  expect(noSession.calls[2]?.[1]).toMatch(/^ses_[0-9a-f]{24}$/);
+  expect(noSession.runtime.session).toBeUndefined();
+
+  const persisted = make(false);
+  await applySessionResume({
+    id: "old-id",
+    secrets: [],
+    noSession: false,
+    store: persisted.store,
+    agent: persisted.agent,
+    runtime: persisted.runtime,
+  });
+  expect(persisted.calls).toEqual([
+    ["load", "1"],
+    ["setSession", "old-id"],
+    ["setSessionId", "ses_oldid"],
+  ]);
+  expect(persisted.runtime.session).toMatchObject({ id: "old-id" });
+
+  await expect(
+    applySessionResume({
+      id: "missing",
+      secrets: [],
+      noSession: false,
+      store: make(false, undefined).store,
+      agent: make(false).agent,
+      runtime: {},
+    }),
+  ).rejects.toThrow("session not found");
+});
+
+test("TUI commands are unique and /help lists /compact once", async () => {
+  const names = TUI_COMMANDS.map((command) => command.name);
+  expect(new Set(names).size).toBe(names.length);
+  expect(TUI_COMMANDS.filter((command) => command.name === "/compact")).toHaveLength(1);
+  const h = makeCommandContext();
+  await runTuiCommand("/help", h.ctx);
+  const lines = lastNoticeLines(h.model);
+  expect(lines.filter((line) => line.includes("/compact"))).toHaveLength(1);
 });
 
 test("TuiModel loadConversation rebuilds transcript from resumed messages", () => {

@@ -1,4 +1,7 @@
-import type { SessionSummary } from "../session.ts";
+import {
+  cleanSessionName,
+  type SessionSummary,
+} from "../session.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, graphemes, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
@@ -98,13 +101,11 @@ export class SessionMenu {
       if (key.name === "enter") {
         const session = this.selectedSession();
         if (!session) return null;
-        const name = this.renameInput.replace(/[\x00-\x1f\x7f]/g, " ").replace(/\s+/g, " ").trim();
-        if (!name) {
-          this.error = "session name is required";
-          return null;
-        }
-        if (name.length > MAX_NAME_GRAPHEMES) {
-          this.error = `session name is too long (limit ${MAX_NAME_GRAPHEMES})`;
+        let name: string;
+        try {
+          name = cleanSessionName(this.renameInput);
+        } catch (error) {
+          this.error = error instanceof Error ? error.message : String(error);
           return null;
         }
         this.error = undefined;
