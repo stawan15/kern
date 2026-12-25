@@ -1,4 +1,5 @@
 #!/usr/bin/env bun
+import { runDoctor } from "./doctor.ts";
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
@@ -8,6 +9,7 @@ import {
   createProviderModelFetcher,
   ModelCatalog,
 } from "./models.ts";
+import { saveDefaultModel } from "./preferences.ts";
 import {
   addCustomProvider,
   createProvider,
@@ -52,6 +54,10 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
   const sessionKeys = new SessionKeyStore(opts.env ?? process.env);
   const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
   let pendingModel = cfg.pendingModel;
+  const lastModels = new Map<string, string>();
+  if (!cfg.needsProviderSetup && cfg.provider.name) {
+    lastModels.set(cfg.provider.name, cfg.provider.model);
+  }
 
   let runtime: ReplRuntime;
   runtime = {
@@ -72,8 +78,30 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
       }),
     setSessionKey: (envName, apiKey) => {
+      const previous = sessionKeys.get(envName);
       const value = sessionKeys.set(envName, apiKey);
+      if (previous && previous !== value) {
+        const stillUsed = Object.values(effectiveEnv()).some(
+          (entry) => typeof entry === "string" && entry.trim() === previous,
+        );
+        if (!stillUsed) {
+          const index = secrets.indexOf(previous);
+          if (index >= 0) secrets.splice(index, 1);
+        }
+      }
       if (!secrets.includes(value)) secrets.push(value);
+    },
+    getSessionKey: (envName) => sessionKeys.get(envName),
+    clearSessionKey: (envName) => {
+      const removed = sessionKeys.remove(envName);
+      if (!removed) return;
+      const stillUsed = Object.values(effectiveEnv()).some(
+        (entry) => typeof entry === "string" && entry.trim() === removed,
+      );
+      if (!stillUsed) {
+        const index = secrets.indexOf(removed);
+        if (index >= 0) secrets.splice(index, 1);
+      }
     },
     switchProvider: async (name, model) => {
       const providerName = name.trim();
@@ -81,13 +109,15 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         model === undefined &&
         pendingModel !== undefined &&
         (!cfg.requestedProvider || cfg.requestedProvider === providerName);
-      const chosenModel = model ?? (appliesPending ? pendingModel : undefined);
+      const remembered = lastModels.get(providerName);
+      const chosenModel = model ?? (appliesPending ? pendingModel : remembered);
       const resolved = resolveProviderSwitch({
         name: providerName,
         ...(chosenModel ? { model: chosenModel } : {}),
         ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
         env: effectiveEnv(),
         customProviders: cfg.customProviders,
+        modelOverrides: cfg.modelOverrides,
       });
       const nextProvider = createProvider(resolved);
       if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
@@ -107,9 +137,20 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         runtime.session = created;
       }
       pendingModel = undefined;
+      lastModels.set(resolved.name, resolved.model);
       runtime.provider = resolved.name;
       runtime.model = resolved.model;
       return { provider: resolved.name, model: resolved.model };
+    },
+    rememberModel: (providerName, model) => {
+      const name = providerName.trim();
+      const value = model.trim();
+      if (name && value) lastModels.set(name, value);
+    },
+    setProviderDefaultModel: (providerName, model) => {
+      const saved = saveDefaultModel(cfg.configDir, providerName, model);
+      cfg.modelOverrides[providerName.trim()] = saved;
+      lastModels.set(providerName.trim(), saved);
     },
     addProvider: (name, def) => {
       const saved = addCustomProvider(cfg.configDir, name, def);
@@ -127,6 +168,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
         env: effectiveEnv(),
         customProviders: cfg.customProviders,
+        modelOverrides: cfg.modelOverrides,
       });
     }),
     ...(sessionBox.session ? { session: sessionBox.session } : {}),
@@ -153,6 +195,9 @@ export async function main(argv: string[]): Promise<number> {
   if (options.version) {
     process.stdout.write(`kern ${VERSION}\n`);
     return 0;
+  }
+  if (options.doctor) {
+    return await runDoctor({ options, env: process.env, cwd: process.cwd() });
   }
 
   try {
@@ -243,6 +288,7 @@ export async function main(argv: string[]): Promise<number> {
               ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
               env: effectiveEnv(),
               customProviders: cfg.customProviders,
+              modelOverrides: cfg.modelOverrides,
             });
             return fetchOpenCodeGoUsage({
               apiKey: resolved.apiKey,

@@ -14,6 +14,17 @@ export class SessionKeyStore {
     return { ...this.baseEnv, ...this.keys };
   }
 
+  get(envName: string): string | undefined {
+    return Object.hasOwn(this.keys, envName) ? this.keys[envName] : undefined;
+  }
+
+  remove(envName: string): string | undefined {
+    if (!Object.hasOwn(this.keys, envName)) return undefined;
+    const value = this.keys[envName];
+    delete this.keys[envName];
+    return value;
+  }
+
   set(envName: string, apiKey: string): string {
     if (!isValidEnvVarName(envName)) {
       throw new ConfigError("invalid API key environment variable name");

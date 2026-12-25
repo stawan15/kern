@@ -19,10 +19,21 @@ export interface ModelFetchRequest {
   apiKey?: string;
 }
 
+export interface ModelMetadata {
+  name?: string;
+  contextLimit?: number;
+  outputLimit?: number;
+  /** USD per 1M input tokens. */
+  inputPrice?: number;
+  /** USD per 1M output tokens. */
+  outputPrice?: number;
+}
+
 export interface ModelListResult {
   models: string[];
   total: number;
   truncated: boolean;
+  metadata?: Record<string, ModelMetadata>;
 }
 
 export interface ListModelsOptions {
@@ -93,7 +104,33 @@ const NON_CHAT_MODEL_TYPES = new Set([
   "video",
 ]);
 
-export function parseModelIds(payload: unknown): string[] {
+function modelMetadataFrom(item: Record<string, unknown>): ModelMetadata | undefined {
+  const meta: ModelMetadata = {};
+  if (typeof item.name === "string" && item.name.trim()) {
+    meta.name = truncate(sanitizeTerminalText(item.name).replace(/\s+/g, " ").trim(), 120);
+  }
+  if (isRecord(item.limit)) {
+    if (typeof item.limit.context === "number" && Number.isFinite(item.limit.context) && item.limit.context > 0) {
+      meta.contextLimit = Math.floor(item.limit.context);
+    }
+    if (typeof item.limit.output === "number" && Number.isFinite(item.limit.output) && item.limit.output > 0) {
+      meta.outputLimit = Math.floor(item.limit.output);
+    }
+  }
+  if (isRecord(item.cost) && isRecord(item.cost.text)) {
+    const input = isRecord(item.cost.text.input) ? item.cost.text.input : undefined;
+    const output = item.cost.text.output;
+    if (typeof input?.price === "number" && Number.isFinite(input.price) && input.price >= 0) {
+      meta.inputPrice = input.price;
+    }
+    if (isRecord(output) && typeof output.price === "number" && Number.isFinite(output.price) && output.price >= 0) {
+      meta.outputPrice = output.price;
+    }
+  }
+  return Object.keys(meta).length > 0 ? meta : undefined;
+}
+
+function parseModelEntries(payload: unknown): { ids: string[]; metadata: Record<string, ModelMetadata> } {
   const list = Array.isArray(payload)
     ? payload
     : isRecord(payload) && Array.isArray(payload.data)
@@ -101,11 +138,11 @@ export function parseModelIds(payload: unknown): string[] {
       : isRecord(payload) && Array.isArray(payload.models)
         ? payload.models
         : [];
-  const ids = new Set<string>();
+  const entries = new Map<string, ModelMetadata | undefined>();
   for (const item of list) {
     if (typeof item === "string") {
       const id = cleanModelId(item);
-      if (id) ids.add(id);
+      if (id && !entries.has(id)) entries.set(id, undefined);
       continue;
     }
     if (!isRecord(item)) continue;
@@ -114,9 +151,20 @@ export function parseModelIds(payload: unknown): string[] {
     }
     const rawId = typeof item.id === "string" ? item.id : typeof item.name === "string" ? item.name : "";
     const id = cleanModelId(rawId);
-    if (id) ids.add(id);
+    if (!id || entries.has(id)) continue;
+    entries.set(id, modelMetadataFrom(item));
   }
-  return [...ids].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const sorted = [...entries.keys()].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+  const metadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
+  for (const id of sorted) {
+    const meta = entries.get(id);
+    if (meta) metadata[id] = meta;
+  }
+  return { ids: sorted, metadata };
+}
+
+export function parseModelIds(payload: unknown): string[] {
+  return parseModelEntries(payload).ids;
 }
 
 function modelListErrorMessage(status: number, payload: unknown, apiKey?: string): string {
@@ -213,13 +261,20 @@ export async function listProviderModels(opts: ListModelsOptions): Promise<Model
     }
     if (!response.ok) throw new Error(modelListErrorMessage(response.status, payload, opts.apiKey));
     if (parseFailed) throw new Error("model list response was not valid JSON");
-    const ids = parseModelIds(payload);
-    if (ids.length === 0) throw new Error("provider returned no models");
-    const truncated = ids.length > maxModels;
+    const parsed = parseModelEntries(payload);
+    if (parsed.ids.length === 0) throw new Error("provider returned no models");
+    const truncated = parsed.ids.length > maxModels;
+    const models = parsed.ids.slice(0, maxModels);
+    const metadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
+    for (const id of models) {
+      const meta = parsed.metadata[id];
+      if (meta && Object.hasOwn(parsed.metadata, id)) metadata[id] = meta;
+    }
     return {
-      models: ids.slice(0, maxModels),
-      total: ids.length,
+      models,
+      total: parsed.ids.length,
       truncated,
+      ...(Object.keys(metadata).length > 0 ? { metadata } : {}),
     };
   } catch (error) {
     if (opts.signal?.aborted) throw new Error("model list request aborted");
@@ -247,8 +302,24 @@ interface InFlightModelFetch {
 export class ModelCatalog {
   private readonly cache = new Map<string, { result: ModelListResult; expiresAt: number }>();
   private readonly inFlight = new Map<string, InFlightModelFetch>();
+  private readonly contextLimits = new Map<string, Map<string, number>>();
 
   constructor(private readonly opts: ModelCatalogOptions = {}) {}
+
+  private contextKey(provider: string | undefined, baseUrl: string): string {
+    return `${provider ?? ""}\n${baseUrl}`;
+  }
+
+  /** Returns a previously fetched model context window, if known. */
+  contextLimit(provider: string | undefined, baseUrl: string, model: string): number | undefined {
+    let normalized = baseUrl.trim();
+    try {
+      normalized = normalizeBaseUrl(baseUrl).replace(/\/+$/, "");
+    } catch {
+      // fall back to raw key
+    }
+    return this.contextLimits.get(this.contextKey(provider, normalized))?.get(model);
+  }
 
   async list(request: {
     provider?: string;
@@ -256,6 +327,7 @@ export class ModelCatalog {
     baseUrl: string;
     apiKey?: string;
     signal?: AbortSignal;
+    refresh?: boolean;
   }): Promise<ModelListResult> {
     if (request.signal?.aborted) throw new Error("model list request aborted");
     const baseUrl = normalizeBaseUrl(request.baseUrl).replace(/\/+$/, "");
@@ -265,7 +337,7 @@ export class ModelCatalog {
       .digest("hex");
     const now = this.opts.now?.() ?? Date.now();
     const hit = this.cache.get(key);
-    if (hit && hit.expiresAt > now) return hit.result;
+    if (!request.refresh && hit && hit.expiresAt > now) return hit.result;
     let entry = this.inFlight.get(key);
     if (!entry) {
       const controller = new AbortController();
@@ -290,6 +362,17 @@ export class ModelCatalog {
             if (this.cache.size > MAX_CACHE_ENTRIES) {
               const oldest = this.cache.keys().next().value;
               if (oldest !== undefined) this.cache.delete(oldest);
+            }
+            const groupKey = this.contextKey(request.provider, baseUrl);
+            const limits = new Map<string, number>();
+            for (const [model, meta] of Object.entries(result.metadata ?? {})) {
+              if (meta.contextLimit) limits.set(model, meta.contextLimit);
+            }
+            this.contextLimits.delete(groupKey);
+            this.contextLimits.set(groupKey, limits);
+            if (this.contextLimits.size > MAX_CACHE_ENTRIES) {
+              const oldest = this.contextLimits.keys().next().value;
+              if (oldest !== undefined) this.contextLimits.delete(oldest);
             }
           }
           return result;
@@ -349,8 +432,12 @@ export function createProviderModelFetcher(
   resolveProvider: (
     providerName: string,
   ) => Pick<ResolvedProvider, "name" | "protocol" | "baseUrl" | "apiKey">,
-): (providerName: string, signal?: AbortSignal) => Promise<ModelListResult> {
-  return (providerName, signal) => {
+): (
+  providerName: string,
+  signal?: AbortSignal,
+  options?: { refresh?: boolean },
+) => Promise<ModelListResult> {
+  return (providerName, signal, options) => {
     const resolved = resolveProvider(providerName);
     return catalog.list({
       provider: resolved.name,
@@ -358,6 +445,7 @@ export function createProviderModelFetcher(
       baseUrl: resolved.baseUrl,
       ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
       ...(signal ? { signal } : {}),
+      ...(options?.refresh ? { refresh: true } : {}),
     });
   };
 }

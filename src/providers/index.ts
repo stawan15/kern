@@ -217,6 +217,7 @@ export interface ResolveOptions {
   baseUrl?: string;
   env?: Record<string, string | undefined>;
   customProviders?: Record<string, CustomProviderDef>;
+  modelOverrides?: Record<string, string>;
 }
 
 export interface ResolvedProvider {
@@ -348,7 +349,14 @@ function normalizeCustomProvider(name: string, raw: unknown): CustomProviderDef 
     if (typeof rawDefaultModel !== "string") {
       throw new ConfigError(`providers file: provider "${name}" defaultModel must be a string`);
     }
-    def.defaultModel = rawDefaultModel.trim();
+    const model = rawDefaultModel.trim();
+    if (model.length > 256) {
+      throw new ConfigError(`providers file: provider "${name}" defaultModel is too long (limit 256)`);
+    }
+    if (/[\x00-\x1f\x7f]/.test(model)) {
+      throw new ConfigError(`providers file: provider "${name}" defaultModel contains control characters`);
+    }
+    def.defaultModel = model;
   }
   const rawSessionHeader = own("sessionHeader");
   if (rawSessionHeader !== undefined) {
@@ -558,7 +566,11 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
     apiKey = envValue(env, customKeyEnvName(name))?.trim() ?? "";
   }
 
-  const model = (opts.model ?? env.KERN_MODEL ?? defaultModel).trim();
+  const savedOverride =
+    opts.modelOverrides && Object.hasOwn(opts.modelOverrides, name)
+      ? opts.modelOverrides[name]
+      : undefined;
+  const model = (opts.model ?? env.KERN_MODEL ?? savedOverride ?? defaultModel).trim();
   if (!model) {
     throw new ConfigError(`no model selected for provider "${name}"; pass --model or use /provider ${name} <model>`);
   }
@@ -582,6 +594,7 @@ export function resolveProviderSwitch(opts: {
   baseUrl?: string;
   env?: Record<string, string | undefined>;
   customProviders?: Record<string, CustomProviderDef>;
+  modelOverrides?: Record<string, string>;
 }): ResolvedProvider {
   return resolveProvider({
     provider: opts.name,
@@ -589,6 +602,7 @@ export function resolveProviderSwitch(opts: {
     ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
     ...(opts.env ? { env: opts.env } : {}),
     ...(opts.customProviders ? { customProviders: opts.customProviders } : {}),
+    ...(opts.modelOverrides ? { modelOverrides: opts.modelOverrides } : {}),
   });
 }
 

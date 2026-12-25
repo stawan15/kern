@@ -33,8 +33,13 @@ beforeAll(async () => {
   server = Bun.serve({
     port: 0,
     async fetch(request) {
-      const body = (await request.json()) as Record<string, unknown>;
       const url = new URL(request.url);
+      if (request.method === "GET" && url.pathname.endsWith("/models")) {
+        return new Response(JSON.stringify({ data: [{ id: "mock-model" }] }), {
+          headers: { "content-type": "application/json" },
+        });
+      }
+      const body = (await request.json()) as Record<string, unknown>;
       requests.push({
         path: url.pathname,
         auth: request.headers.get("authorization") ?? "",
@@ -197,11 +202,36 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_CHUNK_TIMEOUT_MS");
     expect(help.stdout).toContain("KERN_BASH_PASS_SECRETS");
     expect(help.stdout).toContain("KERN_BASH_SANDBOX");
+    expect(help.stdout).toContain("--doctor");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);
     expect(version.stdout).toBe("kern 0.1.0\n");
+  });
+
+  test("--doctor reports provider/model-list diagnostics without leaking keys", async () => {
+    const ok = await runCli(
+      ["--doctor", "--provider", "custom", "--base-url", baseUrl, "--model", "mock-model"],
+      {
+        env: {
+          KERN_API_KEY: "doctor-secret-key",
+          KERN_CONFIG_DIR: path.join(tmpRoot, "config-doctor"),
+        },
+      },
+    );
+    expect(ok.code).toBe(0);
+    expect(ok.stdout).toContain("ok   provider:");
+    expect(ok.stdout).toContain("model list:");
+    expect(ok.stdout).toContain("doctor passed");
+    expect(ok.stdout).not.toContain("doctor-secret-key");
+
+    const missing = await runCli(["--doctor"], {
+      env: { KERN_CONFIG_DIR: path.join(tmpRoot, "config-doctor-missing") },
+    });
+    expect(missing.code).toBe(1);
+    expect(missing.stdout).toContain("fail provider:");
+    expect(missing.stdout).toContain("doctor found");
   });
 
   test("reports argument errors with exit code 2", async () => {

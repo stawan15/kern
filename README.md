@@ -198,9 +198,9 @@ windows. `/usage` shows each window with its reset countdown; the header
 refreshes about once a minute. Polling runs only while the active provider is
 `opencode-go`, starts automatically when you switch to it with `/provider`,
 stops and clears when you switch away, and marks values stale if a later
-refresh fails. This is the only additional network request: it uses the
-configured `opencode-go` key and can be disabled with `--no-usage` or
-`KERN_USAGE=0`.
+refresh fails. This quota lookup is an additional background request: it uses
+the configured `opencode-go` key and can be disabled with `--no-usage` or
+`KERN_USAGE=0` (explicit model-list requests are separate, user-driven calls).
 
 ## CLI
 
@@ -226,6 +226,7 @@ kern -p "prompt" [options]
 | `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
 | `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
 | `--max-steps <n>` | maximum model steps per turn |
+| `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
 
@@ -236,8 +237,9 @@ Interactive TUI commands:
   provider, or Add provider) or switch directly; `/provider add` opens the Add
   provider form
 - `/model [id]` — open the interactive model picker for the current provider
-  (fetches its model list on explicit request) or set a model id directly for
-  this run
+  (fetches its model list on explicit request; type to filter, `r` refreshes
+  bypassing cache, `S` saves the selected model as the provider default) or
+  set a model id directly for this run
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages and local usage summary
 - `/usage` — show OpenCode Go quota windows and reset countdowns
@@ -291,7 +293,10 @@ override for whichever provider is chosen. Up/Down moves in the list, Enter
 selects/connects, Esc goes back (or closes from the list), and Ctrl-C closes.
 If Kern starts on an interactive TTY with no provider configured, the menu
 opens locked on the provider (with `openai` preselected unless `--provider`/
-`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Keys
+`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Pressing
+`k` in the provider list opens the key prompt to set/replace an API key for any
+provider with a key env; a failed connect rolls back the newly entered session
+key. Keys
 are shown only as bullets (visible ASCII without spaces), are never written
 to disk or logs, and are added to session/bash redaction. Connecting itself
 makes no API request; if you connect `opencode-go`, the usual opt-out quota
@@ -322,12 +327,33 @@ for the active provider and makes one explicit bounded model-list request
 (OpenAI-compatible `GET <baseUrl>/models`, Anthropic
 `GET <baseUrl>/v1/models?limit=100`, OpenCode Go
 `GET https://opencode.ai/inference/go/v1/models`). Provider-tagged non-chat
-models (embeddings, decisions, etc.) are filtered out, the current model is
-marked and preselected, and `Up`/`Down`/`Home`/`End` + `Enter` switches the
-model for this run (`Esc` cancels/closes). It shares the 8s timeout, 1 MB
-response cap, 200-model cap, no-retry, abort and 5-minute cache limits above;
-errors stay visible in the picker and manual `/model <id>` always works.
-Model lists are never fetched automatically.
+models (embeddings, decisions, etc.) are filtered out; when the provider
+returns metadata, rows show the full model name, context window and
+input/output price per 1M tokens. Type to filter by model id or name
+(`Backspace`/`Ctrl-U` edits, `Esc` clears the filter then closes), and use
+`Up`/`Down`/`Home`/`End`; `Enter` switches the model for this run, `r`
+refreshes the list bypassing the cache, and `S` saves the highlighted model as
+the provider's default. It shares the 8s timeout, 1 MB response cap,
+200-model cap, no-retry, abort and 5-minute cache limits above; errors stay
+visible in the picker and manual `/model <id>` always works. Model lists are
+never fetched automatically.
+
+Selected models are remembered per provider for the rest of the session, so
+switching providers and back keeps your last choice. Pressing `S` in the picker
+also saves a non-secret override in `$KERN_CONFIG_DIR/config.json`:
+
+```json
+{ "modelOverrides": { "opencode-go": "kimi-k3" } }
+```
+
+Resolution order is `--model`, `KERN_MODEL`, saved override, then the
+provider's `defaultModel`. `config.json` stores only model IDs (never keys) and
+is written atomically with mode `0600`.
+
+Run `kern --doctor` to check the provider/key resolution, `providers.json` and
+`config.json`, config permissions, one bounded model-list request, sandbox
+availability (`sandbox-exec`/`bwrap`) and the redaction self-test without
+printing secret values.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
@@ -486,8 +512,9 @@ written (regardless of key length).
 - No telemetry, no update checks, no hidden background network calls. The only
   outbound HTTP requests are chat completion requests to the provider you
   configure, the optional OpenCode Go quota lookup (disable with `--no-usage`
-  or `KERN_USAGE=0`), and an explicit **Fetch models** or `/model` picker
-  model-list request (bounded timeout/size/count, cached, never automatic).
+  or `KERN_USAGE=0`), and explicit **Fetch models** / `/model` picker /
+  `--doctor` model-list requests (bounded timeout/size/count, cached where
+  applicable, never automatic).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by

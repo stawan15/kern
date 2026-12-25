@@ -38,3 +38,18 @@ test("SessionKeyStore rejects whitespace, control characters and non-ASCII keys"
   }
   expect(store.env()).toEqual({});
 });
+
+test("SessionKeyStore gets, replaces and removes keys safely", () => {
+  const base = { OPENAI_API_KEY: "env-key" };
+  const store = new SessionKeyStore(base);
+  expect(store.get("OPENAI_API_KEY")).toBeUndefined();
+  store.set("OPENAI_API_KEY", "first-key");
+  expect(store.get("OPENAI_API_KEY")).toBe("first-key");
+  store.set("OPENAI_API_KEY", "second-key");
+  expect(store.get("OPENAI_API_KEY")).toBe("second-key");
+  expect(store.remove("OPENAI_API_KEY")).toBe("second-key");
+  expect(store.get("OPENAI_API_KEY")).toBeUndefined();
+  expect(store.remove("OPENAI_API_KEY")).toBeUndefined();
+  expect(store.env().OPENAI_API_KEY).toBe("env-key");
+  expect(store.remove("__proto__")).toBeUndefined();
+});

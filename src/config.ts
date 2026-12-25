@@ -8,6 +8,7 @@ import {
   type CustomProviderDef,
   type ResolvedProvider,
 } from "./providers/index.ts";
+import { loadPreferences } from "./preferences.ts";
 import { configDir } from "./session.ts";
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
@@ -20,6 +21,8 @@ export interface RuntimeConfig {
   requestedProvider?: string;
   /** Startup --model override held until the first successful setup connect. */
   pendingModel?: string;
+  /** Saved non-secret model overrides from config.json. */
+  modelOverrides: Record<string, string>;
   customProviders: Record<string, CustomProviderDef>;
   baseUrl?: string;
   mode: Mode;
@@ -46,7 +49,8 @@ function isMissingProviderSetupError(error: unknown): boolean {
   if (!(error instanceof ConfigError)) return false;
   return (
     /^no provider configured/.test(error.message) ||
-    /^missing .+ for provider "/.test(error.message)
+    /^missing .+ for provider "/.test(error.message) ||
+    /^no model selected for provider "/.test(error.message)
   );
 }
 
@@ -86,6 +90,7 @@ export function buildRuntimeConfig(
 
   const resolvedConfigDir = configDir(env);
   const customProviders = loadCustomProviders(resolvedConfigDir);
+  const modelOverrides = loadPreferences(resolvedConfigDir).modelOverrides;
   const requestedProvider = (options.provider ?? env.KERN_PROVIDER ?? "").trim();
   let provider: ResolvedProvider;
   let needsProviderSetup = false;
@@ -96,6 +101,7 @@ export function buildRuntimeConfig(
       ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
       env,
       customProviders,
+      modelOverrides,
     });
   } catch (error) {
     if (!configOptions.allowUnconfigured || !isMissingProviderSetupError(error)) throw error;
@@ -121,6 +127,7 @@ export function buildRuntimeConfig(
     needsProviderSetup,
     ...(requestedProvider ? { requestedProvider } : {}),
     ...(pendingModel ? { pendingModel } : {}),
+    modelOverrides,
     customProviders,
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,

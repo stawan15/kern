@@ -161,6 +161,39 @@ test("buildRuntimeConfig can defer missing provider credentials for interactive 
   expect(envProvider.pendingModel).toBeUndefined();
 });
 
+test("buildRuntimeConfig defers keyed provider/model setup for interactive TUI", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-args-setup-"));
+  try {
+    const custom = buildRuntimeConfig(
+      parseArgs(["--provider", "custom", "--base-url", "http://mock.local/v1"]),
+      { KERN_CONFIG_DIR: dir, KERN_API_KEY: "k" },
+      dir,
+      { allowUnconfigured: true },
+    );
+    expect(custom.needsProviderSetup).toBe(true);
+    expect(custom.requestedProvider).toBe("custom");
+    expect(custom.pendingModel).toBeUndefined();
+
+    await fs.writeFile(
+      path.join(dir, "providers.json"),
+      JSON.stringify({ acme: { baseUrl: "https://acme.test/v1", apiKeyEnv: "ACME_KEY" } }),
+    );
+    const keyed = buildRuntimeConfig(
+      parseArgs(["--provider", "acme"]),
+      { KERN_CONFIG_DIR: dir, ACME_KEY: "ak" },
+      dir,
+      { allowUnconfigured: true },
+    );
+    expect(keyed.needsProviderSetup).toBe(true);
+    expect(keyed.requestedProvider).toBe("acme");
+    expect(() =>
+      buildRuntimeConfig(parseArgs(["--provider", "acme"]), { KERN_CONFIG_DIR: dir, ACME_KEY: "ak" }, dir),
+    ).toThrow("no model selected");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("buildRuntimeConfig validates conflicting session flags", () => {
   expect(() =>
     buildRuntimeConfig(

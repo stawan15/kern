@@ -13,6 +13,7 @@ import {
   fetchModelsFromMenu,
   fetchProviderModelsForMenu,
   formatUsageSummary,
+  cancelClosesProviderMenu,
   modelFetchCancelAction,
   osc52Copy,
   providerMenuCloseAction,
@@ -765,6 +766,10 @@ interface CommandContextOptions {
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
+  getSessionKey?: ReplRuntime["getSessionKey"];
+  clearSessionKey?: ReplRuntime["clearSessionKey"];
+  rememberModel?: ReplRuntime["rememberModel"];
+  setProviderDefaultModel?: ReplRuntime["setProviderDefaultModel"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -807,6 +812,12 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
     ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
+    ...(options.getSessionKey ? { getSessionKey: options.getSessionKey } : {}),
+    ...(options.clearSessionKey ? { clearSessionKey: options.clearSessionKey } : {}),
+    ...(options.rememberModel ? { rememberModel: options.rememberModel } : {}),
+    ...(options.setProviderDefaultModel
+      ? { setProviderDefaultModel: options.setProviderDefaultModel }
+      : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
@@ -986,6 +997,12 @@ test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async 
   expect(setTuiModel(direct.ctx, "m3")).toBe("openai/m3");
   expect(direct.calls.models).toEqual(["m3"]);
   expect(direct.runtime.model).toBe("m3");
+  const remembered: Array<[string, string]> = [];
+  const memory = makeCommandContext({
+    rememberModel: (provider, model) => remembered.push([provider, model]),
+  });
+  expect(setTuiModel(memory.ctx, "m4")).toBe("openai/m4");
+  expect(remembered).toEqual([["openai", "m4"]]);
 
   await runTuiCommand("/model bad model", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("usage: /model [model id]");
@@ -1311,6 +1328,11 @@ test("connects the model field through switchProvider and setup blocks turns", a
   expect(modelFetchCancelAction("esc", true)).toBe("cancel");
   expect(modelFetchCancelAction("esc", false)).toBe("cancel");
   expect(modelFetchCancelAction("down", true)).toBeNull();
+  expect(cancelClosesProviderMenu("picker", 0, "cancel")).toBe(true);
+  expect(cancelClosesProviderMenu("picker", 3, "cancel")).toBe(false);
+  expect(cancelClosesProviderMenu("form", 0, "cancel")).toBe(false);
+  expect(cancelClosesProviderMenu("picker", 3, "close")).toBe(true);
+  expect(cancelClosesProviderMenu("picker", 3, "exit")).toBe(false);
 });
 
 test("connectProviderFromMenu stores the key in memory and switches provider", async () => {
@@ -1354,14 +1376,17 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
   expect(badKeyMenu.error).toBe("invalid API key environment variable name");
   expect(badKeyMenu.error).not.toContain("sk-ant-session");
 
+  const cleared: string[] = [];
   const switchFailed = makeCommandContext({
     setSessionKey: () => {},
+    clearSessionKey: (env) => cleared.push(env),
     switchProvider: async (name) => {
       throw new Error(`no model selected for provider "${name}"; pass --model`);
     },
   });
   const switchMenu = new ProviderMenu();
   expect(await connectProviderFromMenu(switchMenu, switchFailed.ctx, request)).toBe("error");
+  expect(cleared).toEqual(["ANTHROPIC_API_KEY"]);
   expect(switchMenu.error).toBe(
     'provider "anthropic" needs a model: use /provider anthropic <model>',
   );
@@ -1375,6 +1400,35 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
     "unavailable",
   );
   expect(unavailableMenu.error).toBe("connecting providers is not available");
+
+  const replaced = new Map<string, string>([["ANTHROPIC_API_KEY", "sk-ant-old"]]);
+  const calls: Array<[string, string, string?]> = [];
+  const restore = makeCommandContext({
+    getSessionKey: (env) => replaced.get(env),
+    setSessionKey: (env, key) => {
+      calls.push(["set", env, key]);
+      replaced.set(env, key);
+    },
+    clearSessionKey: (env) => {
+      calls.push(["clear", env]);
+      replaced.delete(env);
+    },
+    switchProvider: async () => {
+      throw new Error("switch failed");
+    },
+  });
+  const restoreMenu = new ProviderMenu();
+  expect(
+    await connectProviderFromMenu(restoreMenu, restore.ctx, {
+      ...request,
+      apiKey: "sk-ant-new",
+    }),
+  ).toBe("error");
+  expect(calls).toEqual([
+    ["set", "ANTHROPIC_API_KEY", "sk-ant-new"],
+    ["set", "ANTHROPIC_API_KEY", "sk-ant-old"],
+  ]);
+  expect(replaced.get("ANTHROPIC_API_KEY")).toBe("sk-ant-old");
 });
 
 test("fetchProviderModelsForMenu loads picker models and handles errors and aborts", async () => {
@@ -1447,6 +1501,30 @@ test("fetchProviderModelsForMenu loads picker models and handles errors and abor
   expect(await promise).toBe("aborted");
   expect(abortMenu.modelLoading).toBe(false);
   expect(abortMenu.mode).toBe("picker");
+});
+
+test("fetchProviderModelsForMenu forwards refresh and metadata", async () => {
+  const seen: Array<{ name: string; options?: { refresh?: boolean } }> = [];
+  const h = makeCommandContext({
+    provider: "opencode-go",
+    model: "m1",
+    fetchProviderModels: async (name, _signal, options) => {
+      seen.push({ name, ...(options ? { options } : {}) });
+      return {
+        models: ["m1", "m2"],
+        total: 2,
+        truncated: false,
+        metadata: { m1: { name: "Model One", contextLimit: 128000 } },
+      };
+    },
+  });
+  const menu = new ProviderMenu("picker", { currentModel: "m1", providerName: "opencode-go" });
+  expect(
+    await fetchProviderModelsForMenu(menu, h.ctx, "opencode-go", undefined, { refresh: true }),
+  ).toBe("loaded");
+  expect(seen).toEqual([{ name: "opencode-go", options: { refresh: true } }]);
+  expect(menu.modelMetadata.m1?.name).toBe("Model One");
+  expect(menu.modelMetadata.m1?.contextLimit).toBe(128000);
 });
 
 test("fetchModelsFromMenu loads picker state, handles errors and aborts", async () => {
@@ -1544,10 +1622,31 @@ test("renderTuiFrame keeps model picker count visible for deep selections on sho
       },
     }),
   );
-  expect(pickerFrame.lines[11]).toContain("current: current-model");
-  expect(pickerFrame.lines[11]).toContain("showing 200 of 250 models");
+  expect(pickerFrame.lines[11]).toContain("* current-model");
+  expect(pickerFrame.lines[11]).toContain("200/250");
+  expect(pickerFrame.lines[11]).toContain("S save");
+  expect(pickerFrame.lines[11]).toContain("r refresh");
+  expect(pickerFrame.lines[11]).toContain("esc");
   expect(pickerFrame.lines.join("\n")).toContain("> model-200");
   for (const line of pickerFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
+
+  const longModel = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  longModel.setPickerModels(models, 250, true);
+  const longPanel = longModel.renderPanel(70, plain, [], "opencode-go");
+  const longFrame = renderTuiFrame(
+    frameOptions(new TuiModel(), {
+      width: 70,
+      height: 12,
+      menu: { lines: longPanel.lines, hint: longPanel.hint, focus: longPanel.focus },
+    }),
+  );
+  expect(longFrame.lines[11]).toContain("S save");
+  expect(longFrame.lines[11]).toContain("r refresh");
+  expect(longFrame.lines[11]).toContain("esc");
+  expect(longFrame.lines[11]).toContain("200/250");
 });
 
 test("renderTuiFrame keeps menu validation errors visible on short terminals", () => {
