@@ -59,6 +59,7 @@ src/agent/
   prompt.ts                minimal system prompt + AGENTS.md
   loop.ts                  agent turn loop, tool execution, events, changes
 src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
+src/models.ts              explicit provider model-list fetch, caps, cache
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
   index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
@@ -205,12 +206,17 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
     changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
     `/sandbox`, `/exit`/`/quit`
-  - provider menu overlay: list of available providers + Add provider form;
-    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
-    errors shown in panel and kept visible on short terminals, saves merged
-    entry atomically to providers.json via env-only apiKeyEnv; Esc returns to
-    list from form, second Esc closes, Ctrl-C closes immediately; `add`
-    reserved for the add command
+  - provider menu overlay: list of available providers + Add provider form
+    (Name, Protocol, Base URL, API key env, Default model, Fetch models,
+    Effort, Save, Cancel); keyboard navigation (up/down/tab/shift-tab/enter/
+    esc/ctrl-c), validation errors shown in panel and kept visible on short
+    terminals, saves merged entry atomically to providers.json via env-only
+    apiKeyEnv; Esc returns to list from form, second Esc closes, Ctrl-C closes
+    immediately; `add` reserved for the add command
+  - explicit Fetch models action + model picker: one bounded request (8s
+    timeout, 1 MB response cap, ≤200 sorted models with total count, no
+    retry), abortable with Esc/Ctrl-C, never automatic, 5-minute in-memory
+    ModelCatalog cache keyed by hashed protocol/endpoint/credential
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
@@ -254,6 +260,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   explicit overrides; bash env strips secrets by default; bash sandbox is
   opt-in and can be turned off explicitly when allowed.
 - Session usage stats are local, in-memory and shown only via `/status`.
+- Model-list fetching happens only on explicit Enter in the Add provider form:
+  one request per endpoint with timeout/size/model caps, abort on cancel, no
+  automatic calls, and a short-lived hashed-key cache.
 - OpenCode Go quota is fetched only for interactive TUI runs while the active
   provider is `opencode-go`, using the configured key; compact remaining
   percentages appear in the header, `/usage` shows detail, stale values are
@@ -311,7 +320,8 @@ Role definitions live in `.opencode/agents/`:
 - [x] custom providers.json + `/provider` switching; basic effort mapping
   (`--effort`/`KERN_EFFORT`/`/effort`, OpenAI reasoning_effort, Anthropic
   output_config.effort); OpenCode Go quota compact header line + `/usage`
-  with opt-out; interactive `/provider` menu with add-provider form.
+  with opt-out; interactive `/provider` menu with add-provider form and
+  explicit bounded/cached Fetch models picker.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.

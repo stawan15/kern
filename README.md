@@ -137,6 +137,8 @@ Fields:
 - Provider names starting with a letter or number and using letters, numbers,
   `.`, `_` or `-` are valid; `add` is reserved for `/provider add`.
 - `defaultModel`: optional default model; otherwise pass `--model`/`KERN_MODEL`.
+  The Add provider menu can also fetch and pick from the provider's model list
+  on explicit request.
 - `sessionHeader`: optional header name that receives the stable session id.
 - `effort`: optional; must match `protocol` (`"openai"` or `"anthropic"`) or be
   `"none"` to stop sending effort fields for endpoints that reject them.
@@ -254,12 +256,24 @@ The transcript viewport streams markdown, tool lines and receipts; a
 full-width input box and status footer anchor the bottom. `/provider` opens a
 keyboard provider menu overlay: Up/Down moves, Enter selects (or opens
 `+ Add provider`), Esc closes. The Add provider form has Name, Protocol, Base
-URL, API key env, Default model, Effort, Save and Cancel: Tab/Up/Down or
-Shift+Tab moves fields, typing edits text fields, Enter advances text fields,
-toggles the Protocol/Effort selectors, or activates Save/Cancel. Esc in the
-form returns to the list (a second Esc closes) and Ctrl-C closes immediately;
-saves validate the URL and merge into `providers.json`. The provider name
-`add` is reserved for `/provider add`. It redraws on resize/tiling.
+URL, API key env, Default model, Fetch models, Effort, Save and Cancel:
+Tab/Up/Down or Shift+Tab moves fields, typing edits text fields, Enter advances
+text fields, toggles the Protocol/Effort selectors, starts Fetch models, or
+activates Save/Cancel. Esc in the form returns to the list (a second Esc
+closes) and Ctrl-C closes immediately; saves validate the URL and merge into
+`providers.json`. The provider name `add` is reserved for `/provider add`.
+
+**Fetch models** is explicit (pressing Enter on that field, or Enter on the
+Default model text field to advance to it): Kern sends one request to the
+provider's model-list endpoint (`GET <baseUrl>/models` for OpenAI-compatible,
+`GET <baseUrl>/v1/models?limit=100` for Anthropic) using the configured key
+env, then shows a picker (`Up`/`Down`, `Home`/`End`, `Enter` chooses, `Esc`
+returns). Manual model typing still works. To keep listing light on providers:
+no automatic fetching on menu open or provider switch, 8s timeout, 1 MB
+response cap, at most 200 models kept (sorted, with a total count shown),
+single request with no retry loops, cancelable with `Esc`/`Ctrl-C`, and a
+5-minute in-memory cache keyed by a hash of endpoint/protocol/credential.
+It redraws on resize/tiling.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
@@ -416,8 +430,9 @@ messages are written (regardless of key length).
 
 - No telemetry, no update checks, no hidden background network calls. The only
   outbound HTTP requests are chat completion requests to the provider you
-  configure and, for interactive TUI runs with `opencode-go`, the optional
-  quota lookup (disable with `--no-usage` or `KERN_USAGE=0`).
+  configure, the optional OpenCode Go quota lookup (disable with `--no-usage`
+  or `KERN_USAGE=0`), and an explicit **Fetch models** request from the Add
+  provider menu (bounded timeout/size/count, cached, never automatic).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by
