@@ -1,4 +1,6 @@
 import { expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { parseArgs, ArgsError } from "../src/args.ts";
 import { buildRuntimeConfig } from "../src/config.ts";
@@ -26,13 +28,25 @@ test("parseArgs defaults and flags", () => {
   expect(parseArgs(["--no-bash-sandbox"]).bashSandbox).toBe(false);
   expect(() => parseArgs(["--bash-sandbox=1"])).toThrow(ArgsError);
   expect(() => parseArgs(["--allow-sensitive=1"])).toThrow(ArgsError);
+  expect(parseArgs(["--effort", "high"]).effort).toBe("high");
+  expect(parseArgs(["--effort=medium"]).effort).toBe("medium");
+  expect(parseArgs(["--effort", "off"]).effort).toBe("off");
+  expect(parseArgs(["--effort", "none"]).effort).toBe("off");
+  expect(() => parseArgs(["--effort", "max"])).toThrow(ArgsError);
+  expect(() => parseArgs(["--effort", " "])).toThrow(ArgsError);
+  expect(parseArgs(["--no-usage"]).noUsage).toBe(true);
+  expect(() => parseArgs(["--no-usage=1"])).toThrow(ArgsError);
 });
 
-test("buildRuntimeConfig honors sensitive and bash sandbox env overrides", () => {
-  const base = { OPENAI_API_KEY: "k" };
+test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrides", () => {
+  const base = {
+    OPENAI_API_KEY: "k",
+    KERN_CONFIG_DIR: path.join(os.tmpdir(), "kern-args-config-missing"),
+  };
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_ALLOW_SENSITIVE: "true" }, "/tmp")).toMatchObject({
     allowSensitive: true,
     bashSandbox: false,
+    usage: true,
   });
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_BASH_SANDBOX: "1" }, "/tmp").bashSandbox).toBe(true);
   expect(
@@ -41,6 +55,52 @@ test("buildRuntimeConfig honors sensitive and bash sandbox env overrides", () =>
   expect(
     buildRuntimeConfig(parseArgs(["--bash-sandbox"]), { ...base, KERN_BASH_SANDBOX: "0" }, "/tmp").bashSandbox,
   ).toBe(true);
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_EFFORT: "low" }, "/tmp").effort).toBe("low");
+  expect(
+    buildRuntimeConfig(parseArgs(["--effort", "high"]), { ...base, KERN_EFFORT: "low" }, "/tmp").effort,
+  ).toBe("high");
+  expect(
+    buildRuntimeConfig(parseArgs(["--effort", "off"]), { ...base, KERN_EFFORT: "high" }, "/tmp").effort,
+  ).toBeUndefined();
+  expect(() =>
+    buildRuntimeConfig(parseArgs([]), { ...base, KERN_EFFORT: "turbo" }, "/tmp"),
+  ).toThrow("KERN_EFFORT");
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_USAGE: "0" }, "/tmp").usage).toBe(false);
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_USAGE: "false" }, "/tmp").usage).toBe(false);
+  expect(buildRuntimeConfig(parseArgs(["--no-usage"]), { ...base }, "/tmp").usage).toBe(false);
+});
+
+test("buildRuntimeConfig loads custom providers from providers.json", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-config-custom-"));
+  try {
+    await fs.writeFile(
+      path.join(dir, "providers.json"),
+      JSON.stringify({
+        acme: {
+          protocol: "openai",
+          baseUrl: "https://api.acme.test/v1",
+          apiKeyEnv: "ACME_KEY",
+          defaultModel: "acme-1",
+        },
+      }),
+    );
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--provider", "acme", "--base-url", "https://override.acme.test/v1"]),
+      { ACME_KEY: "ak", KERN_CONFIG_DIR: dir },
+      "/tmp/workspace",
+    );
+    expect(cfg.provider).toMatchObject({
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "https://override.acme.test/v1",
+      apiKey: "ak",
+      model: "acme-1",
+    });
+    expect(cfg.baseUrl).toBe("https://override.acme.test/v1");
+    expect(cfg.customProviders.acme?.apiKeyEnv).toBe("ACME_KEY");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("buildRuntimeConfig resolves provider, cwd and env", () => {
@@ -61,6 +121,10 @@ test("buildRuntimeConfig resolves provider, cwd and env", () => {
 
 test("buildRuntimeConfig validates conflicting session flags", () => {
   expect(() =>
-    buildRuntimeConfig(parseArgs(["--session", "abc", "--no-session"]), { OPENAI_API_KEY: "k" }, "/tmp"),
+    buildRuntimeConfig(
+      parseArgs(["--session", "abc", "--no-session"]),
+      { OPENAI_API_KEY: "k", KERN_CONFIG_DIR: path.join(os.tmpdir(), "kern-args-config-missing") },
+      "/tmp",
+    ),
   ).toThrow();
 });

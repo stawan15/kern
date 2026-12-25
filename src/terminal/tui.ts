@@ -2,7 +2,10 @@ import { StringDecoder } from "node:string_decoder";
 import type { Agent, AgentChange, AgentEvent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionWriter } from "../session.ts";
 import { errorMessage, formatDuration, formatRetryNotice, formatTokens, plural, sanitizeTerminalText } from "../util/format.ts";
-import type { Message, Mode, RetryInfo, Usage } from "../types.ts";
+import { parseEffort } from "../util/effort.ts";
+import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
+import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
+import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
@@ -23,6 +26,9 @@ export interface TuiHeaderInfo {
   model: string;
   mode: string;
   cwd: string;
+  effort?: Effort;
+  /** Preformatted compact provider usage line, e.g. "Go 5h 98% · 7d 62% · 30d 45%". */
+  usage?: string;
 }
 
 export type TuiNoticeTone = "brand" | "warn" | "err";
@@ -56,8 +62,11 @@ export interface TuiCommand {
 export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/help", description: "show commands" },
   { name: "/clear", description: "clear conversation and start a new session" },
+  { name: "/provider", description: "list or switch provider (optional model)" },
   { name: "/model", description: "show or set the model id for this run" },
+  { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
+  { name: "/usage", description: "show OpenCode Go quota windows" },
   { name: "/diff", description: "show files changed in this session" },
   { name: "/sessions", description: "list recent saved sessions" },
   { name: "/copy", description: "copy the last answer (OSC 52)" },
@@ -955,7 +964,10 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       ? `${style.bold(style.brand("kern"))} ${style.muted(truncateToWidth(cleaner(opts.info.version), infoWidth - 5))}`
       : "";
   const taglineLine = infoWidth > 0 ? style.muted(truncateToWidth("terminal coding harness", infoWidth)) : "";
-  const modelLine = infoWidth > 0 ? style.muted(truncateToWidth(cleaner(opts.info.model), infoWidth)) : "";
+  const modelLabel =
+    cleaner(opts.info.model) + (opts.info.effort ? ` · effort ${cleaner(opts.info.effort)}` : "");
+  const modelLine =
+    infoWidth > 0 ? style.muted(truncateToWidth(modelLabel, infoWidth)) : "";
   let modeLine = "";
   if (infoWidth > 0) {
     const mode = truncateToWidth(cleaner(opts.info.mode), infoWidth);
@@ -975,7 +987,10 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     const info = infoLines[i];
     header.push(info ? `${logoLine}  ${info}` : logoLine);
   }
-  header.push("");
+  const usageLine = opts.info.usage
+    ? `${margin}${style.muted(truncateToWidth(cleaner(opts.info.usage), Math.max(0, cols - MARGIN * 2)))}`
+    : "";
+  header.push(usageLine);
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
   // Transcript viewport.
@@ -1059,9 +1074,11 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const modeText = cleaner(opts.info.mode);
   const modeFit = showRight ? truncateToWidth(modeText, rightAllowed) : "";
   const sep = " · ";
+  const modelText =
+    cleaner(opts.info.model) + (opts.info.effort ? ` · effort ${cleaner(opts.info.effort)}` : "");
   const modelAllowed = rightAllowed - displayWidth(modeFit) - displayWidth(sep);
   const modelFit =
-    showRight && modelAllowed > 0 ? truncateToWidth(cleaner(opts.info.model), modelAllowed) : "";
+    showRight && modelAllowed > 0 ? truncateToWidth(modelText, modelAllowed) : "";
   const rightStyled = modelFit
     ? `${style.warn(modeFit)}${style.muted(sep)}${style.muted(modelFit)}`
     : showRight
@@ -1140,12 +1157,18 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   };
 }
 
+export interface TuiUsageSource {
+  fetch: (provider: string, signal?: AbortSignal) => Promise<UsageSnapshot>;
+  intervalMs?: number;
+}
+
 export interface TuiOptions {
   agent: Agent;
   style: Style;
   info: TuiHeaderInfo;
   runtime: ReplRuntime;
   notes?: string[];
+  usage?: TuiUsageSource;
 }
 
 function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
@@ -1153,7 +1176,10 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
     title: "Commands",
     lines: [
       "/help             show this panel",
+      "/provider [name] [model]  list or switch provider",
       "/model [id]       show or set model id for this run",
+      "/effort [level]   low, medium, high or off",
+      "/usage            show OpenCode Go quota windows",
       "/status           mode, session and usage summary",
       "/diff             files changed by write/edit this session",
       "/sessions         list recent saved sessions",
@@ -1178,9 +1204,16 @@ export interface TuiCommandAgent {
   readonly messages: readonly Message[];
   getMode(): Mode;
   setModel(model: string): void;
+  setEffort(effort?: Effort): void;
   getChanges(): AgentChange[];
   setAllowSensitive(allow: boolean): void;
   setBashSandbox(enabled: boolean): void;
+}
+
+export interface TuiUsageContext {
+  readonly snapshot?: UsageSnapshot;
+  readonly error?: string;
+  refresh?: () => Promise<void>;
 }
 
 export interface TuiCommandContext {
@@ -1192,6 +1225,8 @@ export interface TuiCommandContext {
   finish: (code: number) => void;
   clearConversation: () => Promise<void> | void;
   now?: () => number;
+  usage?: TuiUsageContext;
+  onProviderChanged?: (provider: string) => void;
 }
 
 function parseOnOff(arg: string): boolean | null {
@@ -1219,6 +1254,158 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
     case "/clear":
       await ctx.clearConversation();
       return;
+    case "/provider": {
+      if (!arg) {
+        const choices = runtime.listProviders?.();
+        if (!choices) {
+          model.addError("provider switching is not available");
+          return;
+        }
+        const visible = choices.filter((choice) => choice.available || choice.name === runtime.provider);
+        model.addNotice({
+          title: "Providers",
+          lines:
+            visible.length > 0
+              ? visible.map(
+                  (choice) =>
+                    `${choice.name === runtime.provider ? "*" : " "} ${choice.name}  ${choice.defaultModel || "(set model)"}${choice.available ? "" : "  (not configured)"}`,
+                )
+              : ["No configured providers."],
+          footer: "use /provider <name> [model]",
+          tone: "brand",
+        });
+        return;
+      }
+      const parts = arg.split(/\s+/);
+      if (parts.length > 2) {
+        model.addError("usage: /provider <name> [model]");
+        return;
+      }
+      const providerName = parts[0] ?? "";
+      const providerModel = parts[1];
+      if (!providerName) {
+        model.addError("usage: /provider <name> [model]");
+        return;
+      }
+      if (!runtime.switchProvider) {
+        model.addError("provider switching is not available");
+        return;
+      }
+      try {
+        const result = await runtime.switchProvider(providerName, providerModel);
+        runtime.provider = result.provider;
+        runtime.model = result.model;
+        info.model = `${runtime.provider}/${result.model}`;
+        agent.setModel(result.model);
+        ctx.onProviderChanged?.(result.provider);
+        if (result.provider !== "opencode-go") {
+          info.usage = undefined;
+        } else if (ctx.usage?.snapshot) {
+          info.usage = `${formatUsageCompact(ctx.usage.snapshot)}${ctx.usage.error ? " (stale)" : ""}`;
+        } else {
+          info.usage = undefined;
+        }
+        model.addNotice({
+          title: "Provider",
+          lines: [`switched to ${info.model}`],
+          footer: "session metadata keeps its original provider/model",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(errorMessage(error));
+      }
+      return;
+    }
+    case "/effort": {
+      if (!arg) {
+        model.addNotice({
+          title: "Effort",
+          lines: [
+            `current: ${runtime.effort ?? "off (provider default)"}`,
+            "use /effort low|medium|high|off",
+          ],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      if (/\s/.test(arg)) {
+        model.addError("usage: /effort [low|medium|high|off]");
+        return;
+      }
+      const parsed = parseEffort(arg);
+      if (parsed === undefined) {
+        model.addError("usage: /effort [low|medium|high|off]");
+        return;
+      }
+      const effort: Effort | undefined = parsed === "off" ? undefined : parsed;
+      runtime.effort = effort;
+      agent.setEffort(effort);
+      info.effort = effort;
+      model.addNotice({
+        title: "Effort",
+        lines: [
+          effort
+            ? `effort set to ${effort} for this run`
+            : "effort disabled (provider default)",
+        ],
+        footer: effort
+          ? "mapping: OpenAI reasoning_effort · Anthropic output_config.effort"
+          : "esc to dismiss",
+        tone: "brand",
+      });
+      return;
+    }
+    case "/usage": {
+      const usage = ctx.usage;
+      if (runtime.provider !== "opencode-go") {
+        model.addNotice({
+          title: "Usage",
+          lines: ["Provider quota usage is available only for opencode-go."],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      if (!usage) {
+        model.addNotice({
+          title: "Usage",
+          lines: ["Usage fetch is disabled for this run (remove --no-usage or KERN_USAGE=0)."],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      if (!usage.snapshot && usage.refresh) {
+        try {
+          await usage.refresh();
+        } catch (error) {
+          model.addError(`usage: ${errorMessage(error)}`);
+          return;
+        }
+      }
+      const snapshot = usage.snapshot;
+      if (snapshot) {
+        const lines = formatUsageDetail(snapshot, ctx.now?.() ?? Date.now());
+        if (usage.error) lines.push(`last refresh failed: ${usage.error}; showing last known values`);
+        model.addNotice({
+          title: "Usage",
+          lines,
+          footer: `${formatUsageCompact(snapshot)} · remaining OpenCode Go quota`,
+          tone: snapshot.limited || Boolean(usage.error) ? "warn" : "brand",
+        });
+      } else if (usage.error) {
+        model.addError(`usage: ${usage.error}`);
+      } else {
+        model.addNotice({
+          title: "Usage",
+          lines: ["No usage data available."],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+      }
+      return;
+    }
     case "/model": {
       if (!arg) {
         model.addNotice({
@@ -1263,10 +1450,12 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         `cwd: ${runtime.cwd}`,
         `session: ${session}`,
         `messages: ${agent.messages.length}`,
+        `effort: ${runtime.effort ?? "off (provider default)"}`,
         `usage: ${formatUsageSummary(model.stats, ctx.now?.() ?? Date.now())}`,
         `sensitive paths: ${runtime.allowSensitive ? "allowed" : "blocked (use /allow-sensitive)"}`,
         `bash sandbox: ${runtime.bashSandbox ? "on" : "off (use /sandbox on)"}`,
       ];
+      if (info.usage) lines.push(`quota: ${info.usage}`);
       if (model.retryInfo) lines.push(`retry: ${formatRetryNotice(model.retryInfo)}`);
       if (model.activeTool) lines.push(`running: ${model.activeTool.name} ${model.activeTool.target}`.trim());
       model.addNotice({ title: "Status", lines, footer: "esc to dismiss", tone: "brand" });
@@ -1410,6 +1599,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let usagePoller: UsagePoller | undefined;
+  const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
   let restored = false;
@@ -1421,6 +1612,24 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
+  if (opts.usage) {
+    usagePoller = new UsagePoller({
+      fetch: opts.usage.fetch,
+      getProvider: () => opts.runtime.provider,
+      intervalMs: opts.usage.intervalMs,
+      isDone: () => finished,
+      onUpdate: (state) => {
+        usageState.snapshot = state.snapshot;
+        usageState.error = state.error ? sanitizeTerminalText(state.error) : undefined;
+        if (opts.runtime.provider === "opencode-go" && state.snapshot) {
+          opts.info.usage = `${formatUsageCompact(state.snapshot)}${state.error ? " (stale)" : ""}`;
+        } else {
+          opts.info.usage = undefined;
+        }
+        scheduleRender();
+      },
+    });
+  }
 
   function clearRetry(): void {
     if (retryTimer) {
@@ -1534,6 +1743,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
+    usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
     stdout.off("resize", onResize);
@@ -1646,6 +1856,24 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       finish: (code: number) => finish(code),
       clearConversation,
       now: () => Date.now(),
+      ...(opts.usage
+        ? {
+            usage: {
+              get snapshot() {
+                return usageState.snapshot;
+              },
+              get error() {
+                return usageState.error;
+              },
+              refresh: async () => {
+                await usagePoller?.refreshNow();
+              },
+            },
+            onProviderChanged: () => {
+              usagePoller?.sync();
+            },
+          }
+        : {}),
     };
   }
 
@@ -1783,6 +2011,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     stdin.on("end", onEnd);
     stdout.on("resize", onResize);
     safeRender();
+    if (!finished) usagePoller?.start();
     return await exitPromise;
   } finally {
     if (!finished) {

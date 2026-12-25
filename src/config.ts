@@ -1,12 +1,23 @@
 import path from "node:path";
 import type { CliOptions } from "./args.ts";
-import { ConfigError, resolveProvider, type ResolvedProvider } from "./providers/index.ts";
+import {
+  ConfigError,
+  loadCustomProviders,
+  resolveProvider,
+  type CustomProviderDef,
+  type ResolvedProvider,
+} from "./providers/index.ts";
 import { configDir } from "./session.ts";
-import type { Mode } from "./types.ts";
+import type { Effort, Mode } from "./types.ts";
+import { parseEffort } from "./util/effort.ts";
 
 export interface RuntimeConfig {
   provider: ResolvedProvider;
+  customProviders: Record<string, CustomProviderDef>;
+  baseUrl?: string;
   mode: Mode;
+  effort?: Effort;
+  usage: boolean;
   cwd: string;
   configDir: string;
   session?: string;
@@ -40,18 +51,41 @@ export function buildRuntimeConfig(
     maxSteps = parsed;
   }
 
+  const resolvedConfigDir = configDir(env);
+  const customProviders = loadCustomProviders(resolvedConfigDir);
   const provider = resolveProvider({
     ...(options.provider ? { provider: options.provider } : {}),
     ...(options.model ? { model: options.model } : {}),
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     env,
+    customProviders,
   });
+
+  let effort: Effort | undefined;
+  const effortInput = options.effort !== undefined
+    ? (options.effort === "off" ? "" : options.effort)
+    : env.KERN_EFFORT;
+  if (effortInput !== undefined) {
+    const parsed = parseEffort(effortInput);
+    if (parsed === undefined) {
+      throw new ConfigError(`KERN_EFFORT must be low, medium, high or off (got "${effortInput}")`);
+    }
+    if (parsed !== "off") effort = parsed;
+  }
 
   return {
     provider,
+    customProviders,
+    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,
+    ...(effort ? { effort } : {}),
+    usage: !(
+      options.noUsage ||
+      env.KERN_USAGE === "0" ||
+      env.KERN_USAGE?.toLowerCase() === "false"
+    ),
     cwd: path.resolve(cwd),
-    configDir: configDir(env),
+    configDir: resolvedConfigDir,
     ...(options.session ? { session: options.session } : {}),
     continueSession: options.continueSession,
     noSession: options.noSession,

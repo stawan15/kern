@@ -52,12 +52,13 @@ src/version.ts             version constant
 src/providers/
   errors.ts                ProviderError / ConfigError
   http.ts                  header/chunk timeouts, transient retry/backoff, onRetry
-  openai.ts                OpenAI-compatible streaming chat completions
-  anthropic.ts             Anthropic Messages streaming
-  index.ts                 provider presets, key env, auto-detection
+  openai.ts                OpenAI-compatible streaming chat completions (effort)
+  anthropic.ts             Anthropic Messages streaming (effort)
+  index.ts                 provider presets, custom providers.json, key env, auto-detect
 src/agent/
   prompt.ts                minimal system prompt + AGENTS.md
   loop.ts                  agent turn loop, tool execution, events, changes
+src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
   index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
@@ -82,6 +83,7 @@ src/util/
   sse.ts                   SSE line parser
   paths.ts                 workspace boundary checks
   sensitive.ts             credential-like path detection and overrides
+  effort.ts                low/medium/high/off effort parsing
   format.ts                UTF-8-safe truncation, terminal sanitizing, formatting
 assets/
   logo.svg / logo.png      horizontal brand lockup
@@ -110,10 +112,27 @@ Preset profiles (all overridable via `--provider`, `--model`, `--base-url`):
 - **lmstudio** — local `http://localhost:1234/v1` (keyless)
 - **custom** — `--base-url` + `KERN_API_KEY` (OpenAI-compatible)
 
+User-defined providers live in `<config>/providers.json` (or
+`$KERN_CONFIG_DIR/providers.json`) as a JSON object keyed by provider name:
+`protocol` (`openai`/`anthropic`), `baseUrl`, optional `apiKeyEnv` (or derived
+`<NAME>_API_KEY`, else keyless), `defaultModel`, optional `sessionHeader`, and
+optional `effort` (`openai`/`anthropic` must match `protocol`, or `none` to
+disable effort fields). API keys are only read from environment variables;
+all configured custom provider key values are added to the secret redaction
+and bash-stripping set even when another provider is active. `/provider` lists
+configured choices and switches at runtime.
+
+Effort is basic and best-effort: `--effort low|medium|high|off` /
+`KERN_EFFORT` / TUI `/effort`; OpenAI-compatible providers send
+`reasoning_effort`, Anthropic sends `output_config.effort`, and `off` or a
+custom provider `effort: "none"` omits the field. Unsupported models may ignore
+or reject it.
+
 Auto-detect picks the first configured provider key when `--provider` is
 omitted; `KERN_MODEL` or `--model` overrides the default model.
-Only provider API calls leave the machine — no telemetry, update checks or
-background requests.
+Only provider API calls leave the machine — plus, for interactive TUI runs with
+`opencode-go`, the optional quota lookup (`GET .../inference/go/v1/usage`,
+disabled with `--no-usage`/`KERN_USAGE=0`). No telemetry or update checks.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
@@ -156,8 +175,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 ## CLI / TUI
 - Interactive TTY: full-screen alt-screen TUI (`src/terminal/tui.ts`,
   Antigravity CLI-inspired):
-  - header: 5-row block `>_` mark beside brand/version, tagline, model and
-    mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the matching assets)
+  - header: 5-row block `>_` mark beside brand/version, tagline, model (plus
+    effort when set) and mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the
+    matching assets); optional 6th-row compact OpenCode Go quota line such as
+    `Go 5h 2% · 7d 38% · 30d 55%` (remaining percentages), polling while the
+    active provider is opencode-go (~60s refresh) with `/usage` for reset
+    details and stale/error marking
   - welcome notice card with vertical accent bar and `esc to dismiss`, or a
     resumed-session notice; transcript viewport with markdown answers, user
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
@@ -173,8 +196,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
     spinner plus active-tool/retry-wait status while busy; redraws on
     resize/tiling
-  - TUI commands: `/help`, `/model [id]` (this run), `/status`
-    (mode/session/usage summary), `/diff` (tracked write/edit changes),
+  - TUI commands: `/help`, `/provider [name] [model]`, `/model [id]` (this run),
+    `/effort [level]`, `/status` (mode/session/usage summary), `/usage`
+    (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`, `/sandbox`,
     `/exit`/`/quit`
   - retry/rate-limit waits shown in the footer; tool start/result status and
@@ -205,8 +229,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 ## Safety and privacy
 - No telemetry, no update checks, no hidden network calls.
 - API keys come from environment variables (or `KERN_API_KEY` for custom);
-  never written to disk, never logged. Session writer redacts configured key
-  values before writing.
+  never written to disk, never logged. Custom providers store only env var
+  names in `providers.json`. Session writer redacts configured key values
+  before writing.
 - File tools reject paths escaping the workspace; plan mode is read-only.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
@@ -219,6 +244,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   explicit overrides; bash env strips secrets by default; bash sandbox is
   opt-in and can be turned off explicitly when allowed.
 - Session usage stats are local, in-memory and shown only via `/status`.
+- OpenCode Go quota is fetched only for interactive TUI runs while the active
+  provider is `opencode-go`, using the configured key; compact remaining
+  percentages appear in the header, `/usage` shows detail, stale values are
+  marked if a refresh fails, polling stops/clears when switching away, and
+  `--no-usage`/`KERN_USAGE=0` disables the lookup.
 
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
@@ -268,6 +298,10 @@ Role definitions live in `.opencode/agents/`:
   summary; sensitive credential path blocking with explicit allow; opt-in bash
   sandbox (sandbox-exec/bwrap); header vs chunk idle timeout + Retry-After
   observability.
+- [x] custom providers.json + `/provider` switching; basic effort mapping
+  (`--effort`/`KERN_EFFORT`/`/effort`, OpenAI reasoning_effort, Anthropic
+  output_config.effort); OpenCode Go quota compact header line + `/usage`
+  with opt-out.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
@@ -281,7 +315,8 @@ Role definitions live in `.opencode/agents/`:
    `bash`), reports clear errors, and is read-only in `plan` mode.
 3. File tools cannot touch paths outside the workspace; sensitive credential
    files are blocked by default unless explicitly allowed; secrets are never
-   persisted; no network request happens except the chosen provider.
+   persisted; no network request happens except the chosen provider and the
+   opt-out OpenCode Go quota lookup.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.
