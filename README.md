@@ -241,10 +241,14 @@ Interactive TUI commands:
   bypassing cache, `S` saves the selected model as the provider default) or
   set a model id directly for this run
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
-- `/status` — mode, model, session, messages and local usage summary
+- `/status` — mode, model, session, messages, context estimate and local usage
+  summary
+- `/compact` — summarize older conversation turns via the current model and
+  replace them with a compact summary (persisted as a compact snapshot)
 - `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/diff` — files changed by `write`/`edit` in this session
-- `/sessions` — list recent saved sessions
+- `/sessions` — interactive overlay: Up/Down, Enter resumes a saved session,
+  `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
 - `/copy` — copy the last answer via OSC 52
 - `/clear` — clear the conversation and start a new session
 - `/allow-sensitive` — allow credential-like paths for this session
@@ -354,6 +358,19 @@ Run `kern --doctor` to check the provider/key resolution, `providers.json` and
 `config.json`, config permissions, one bounded model-list request, sandbox
 availability (`sandbox-exec`/`bwrap`) and the redaction self-test without
 printing secret values.
+
+### Context management
+
+`/status` includes an estimated context size (`context: ~N tokens / window
+(P%)` when the model's context limit is known from fetched model metadata,
+otherwise `(estimated)`). `/compact` asks the current model to summarize all
+turns before the latest user turn and replaces them with that summary while
+keeping the recent turn; the compacted snapshot is appended to the session so
+resuming stays compact. When a context limit is known and the conversation
+reaches 85% with more than four messages, the TUI auto-compacts after a turn
+and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
+Compaction requests are explicit model calls using the active provider (no
+tools) and failures leave the conversation unchanged.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
@@ -500,6 +517,9 @@ canonical conversation messages (including tool calls and tool results).
 - `--continue`: resume the latest session for the current workspace.
 - `--session <id>`: resume a specific session.
 - `--no-session`: keep the conversation in memory only.
+- `/compact` appends a compact snapshot that replaces prior messages on load;
+  `/sessions` in the TUI can resume, rename (`r`, stored as a rename record)
+  and delete (`d` twice) saved sessions while keeping JSONL append-only.
 
 API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
 the active provider API key, keys entered in the provider menu for this

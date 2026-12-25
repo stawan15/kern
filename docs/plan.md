@@ -60,6 +60,7 @@ src/agent/
   loop.ts                  agent turn loop, tool execution, events, changes
 src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
 src/models.ts              explicit provider model-list fetch, metadata, caps, cache
+src/context.ts             token/context estimate, formatting, auto-compact threshold
 src/preferences.ts         non-secret config.json model overrides (0600 atomic)
 src/doctor.ts              --doctor diagnostics (config, provider, model list, sandbox, redaction)
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
@@ -83,6 +84,7 @@ src/terminal/
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
   tui.ts                   full-screen TUI model, frame renderer, raw input
   provider-menu.ts         provider list + quick key connect + add-provider form + model picker
+  session-menu.ts          session list/resume/rename/delete overlay
   usage-poller.ts          provider-aware OpenCode Go quota polling
   headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
@@ -229,10 +231,14 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
     `/model` (interactive picker for the active provider's fetched model list;
-    `/model <id>` sets directly), `/effort [level]`, `/status` (mode/session/usage
-    summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
-    changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
-    `/sandbox`, `/exit`/`/quit`
+    `/model <id>` sets directly), `/compact` (summarize older turns via the
+    current model, compact snapshot persisted; auto-compacts at 85% of a known
+    context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
+    `/status` (mode/session/context estimate/usage summary), `/usage`
+    (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
+    `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
+    active session protected), `/copy` (OSC 52), `/clear`,
+    `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), with
     default models/status; quick Connect provider screen with masked
@@ -291,7 +297,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   the current workspace; `--session <id>` resumes a specific one.
 - Persisted messages are the canonical conversation messages (user, assistant
   with tool calls, tool results); on resume, tool results are replayed as
-  context.
+  context. Rename records update the display name; compact snapshots
+  (`type: "compact"`) replace earlier messages on load while keeping the log
+  append-only. TUI `/sessions` overlay resumes/renames/deletes safely (active
+  session cannot be deleted; ids validated).
 
 ## Safety and privacy
 - No telemetry, no update checks, no hidden network calls.
@@ -384,7 +393,11 @@ Role definitions live in `.opencode/agents/`:
   non-chat model filtering; model picker metadata (name/context/price),
   type-to-filter, cached refresh, save-default `config.json` overrides and
   per-provider session model memory; `--doctor` diagnostics for config/
-  permissions/provider/model list/sandbox/redaction.
+  permissions/provider/model list/sandbox/redaction; context token estimate
+  in `/status`, `/compact` provider summarization with append-only compact
+  snapshots, auto-compact at 85% when a limit is known (opt-out
+  `KERN_AUTO_COMPACT=0`), and `/sessions` keyboard overlay for
+  resume/rename/delete.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
