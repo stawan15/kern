@@ -394,7 +394,8 @@ canonical conversation messages (including tool calls and tool results).
 - `--no-session`: keep the conversation in memory only.
 
 API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
-plus the active provider API key, are replaced with `[REDACTED]` before
+the active provider API key, and configured custom-provider key env values
+(even when that provider is inactive) are replaced with `[REDACTED]` before
 messages are written (regardless of key length).
 
 ## Privacy and safety
