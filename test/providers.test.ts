@@ -6,6 +6,7 @@ import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthro
 import {
   ConfigError,
   ProviderError,
+  addCustomProvider,
   createProvider,
   customKeyEnvName,
   customProviderSecrets,
@@ -879,6 +880,62 @@ describe("custom providers", () => {
       protocol: "openai",
     });
     expect(byName.local).toMatchObject({ available: true, custom: true });
+  });
+
+  test("addCustomProvider writes, merges and preserves existing definitions", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-providers-add-"));
+    try {
+      const saved = addCustomProvider(dir, "acme", {
+        protocol: "openai",
+        baseUrl: "https://api.acme.test/v1",
+        apiKeyEnv: "ACME_KEY",
+        defaultModel: "acme-1",
+      });
+      expect(saved).toEqual({
+        protocol: "openai",
+        baseUrl: "https://api.acme.test/v1",
+        apiKeyEnv: "ACME_KEY",
+        defaultModel: "acme-1",
+      });
+      const file = path.join(dir, "providers.json");
+      if (process.platform !== "win32") {
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      }
+      expect(loadCustomProviders(dir).acme).toEqual(saved);
+
+      addCustomProvider(dir, "local", {
+        baseUrl: "http://localhost:1234/v1",
+        defaultModel: "local-model",
+        effort: "none",
+      });
+      const merged = loadCustomProviders(dir);
+      expect(Object.keys(merged).sort()).toEqual(["acme", "local"]);
+      expect(merged.local).toMatchObject({
+        protocol: "openai",
+        baseUrl: "http://localhost:1234/v1",
+        defaultModel: "local-model",
+        effort: "none",
+      });
+
+      expect(() =>
+        addCustomProvider(dir, "acme", { baseUrl: "https://other.test", defaultModel: "x" }),
+      ).toThrow("already exists");
+      expect(Object.keys(loadCustomProviders(dir)).sort()).toEqual(["acme", "local"]);
+      expect(() => addCustomProvider(dir, "bad name", { baseUrl: "https://x" })).toThrow(
+        "invalid provider name",
+      );
+      expect(() => addCustomProvider(dir, "openai", { baseUrl: "https://x" })).toThrow(
+        "built-in provider name",
+      );
+      expect(() => addCustomProvider(dir, "newp", { baseUrl: "https://x", apiKey: "nope" })).toThrow(
+        "unknown field",
+      );
+
+      await fs.writeFile(file, "{broken");
+      expect(() => addCustomProvider(dir, "newp", { baseUrl: "https://x" })).toThrow("invalid JSON");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("handles prototype-like provider names safely and collects custom secrets", async () => {

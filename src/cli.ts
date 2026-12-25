@@ -3,7 +3,14 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
-import { createProvider, customProviderSecrets, listProviderChoices, modelLabel, resolveProviderSwitch } from "./providers/index.ts";
+import {
+  addCustomProvider,
+  createProvider,
+  customProviderSecrets,
+  listProviderChoices,
+  modelLabel,
+  resolveProviderSwitch,
+} from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
@@ -133,6 +140,13 @@ export async function main(argv: string[]): Promise<number> {
         agent.setProvider(nextProvider);
         agent.setModel(resolved.model);
         return { provider: resolved.name, model: resolved.model };
+      },
+      addProvider: (name, def) => {
+        const saved = addCustomProvider(cfg.configDir, name, def);
+        cfg.customProviders[name] = saved;
+        for (const value of customProviderSecrets({ [name]: saved }, process.env)) {
+          if (!secrets.includes(value)) secrets.push(value);
+        }
       },
       ...(session ? { session } : {}),
     };

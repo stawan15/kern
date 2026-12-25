@@ -751,6 +751,7 @@ interface CommandContextOptions {
   switchProvider?: ReplRuntime["switchProvider"];
   usage?: TuiCommandContext["usage"];
   onProviderChanged?: TuiCommandContext["onProviderChanged"];
+  openProviderMenu?: TuiCommandContext["openProviderMenu"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -814,6 +815,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     now: () => model.stats.startedAt + 1500,
     ...(options.usage ? { usage: options.usage } : {}),
     ...(options.onProviderChanged ? { onProviderChanged: options.onProviderChanged } : {}),
+    ...(options.openProviderMenu ? { openProviderMenu: options.openProviderMenu } : {}),
   };
   return {
     ctx,
@@ -1165,6 +1167,52 @@ test("runTuiCommand lists and switches /provider", async () => {
   expect(lastErrorMessage(noSwitch.model)).toBe("provider switching is not available");
   await runTuiCommand("/provider openai", noSwitch.ctx);
   expect(lastErrorMessage(noSwitch.model)).toBe("provider switching is not available");
+});
+
+test("runTuiCommand opens the provider menu and supports /provider add", async () => {
+  const opened: Array<boolean | undefined> = [];
+  const h = makeCommandContext({
+    openProviderMenu: (startInForm) => opened.push(startInForm),
+  });
+  await runTuiCommand("/provider", h.ctx);
+  await runTuiCommand("/provider add", h.ctx);
+  expect(opened).toEqual([false, true]);
+
+  const noMenu = makeCommandContext();
+  await runTuiCommand("/provider add", noMenu.ctx);
+  expect(lastErrorMessage(noMenu.model)).toBe("adding providers is not available");
+});
+
+test("renderTuiFrame displays provider menu panel, hint and focuses long menu windows", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const lines = ["┌─ Providers ─┐", "│ > + Add provider │", "└─────────┘"];
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      width: 80,
+      height: 24,
+      menu: { lines, hint: "up/down move · enter select · esc close", focus: 1 },
+    }),
+  );
+  expect(frame.lines[6]).toContain("Providers");
+  expect(frame.lines.join("\n")).toContain("> + Add provider");
+  expect(frame.lines[21]).toContain("provider menu");
+  expect(frame.lines[23]).toContain("up/down move · enter select · esc close");
+  expect(frame.cursorVisible).toBe(false);
+
+  const longLines = Array.from({ length: 30 }, (_, index) => `menu-line-${index + 1}`);
+  const scrolled = renderTuiFrame(
+    frameOptions(model, {
+      width: 60,
+      height: 20,
+      menu: { lines: longLines, hint: "menu hint", focus: 20 },
+    }),
+  );
+  const text = scrolled.lines.join("\n");
+  expect(text).toContain("menu-line-21");
+  expect(text).not.toContain("menu-line-1\n");
+  expect(text).toContain("menu hint");
+  for (const line of scrolled.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
 });
 
 test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {

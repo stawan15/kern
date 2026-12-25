@@ -195,6 +195,72 @@ export function customProvidersPath(configDir: string): string {
   return path.join(configDir, "providers.json");
 }
 
+/** Validates/normalizes one custom provider definition (shared by file loader and menu). */
+function normalizeCustomProvider(name: string, raw: unknown): CustomProviderDef {
+  if (!CUSTOM_NAME.test(name)) {
+    throw new ConfigError(`providers file: invalid provider name "${name}"`);
+  }
+  if (Object.hasOwn(PRESETS, name)) {
+    throw new ConfigError(`providers file: "${name}" is a built-in provider name`);
+  }
+  if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+    throw new ConfigError(`providers file: provider "${name}" must be an object`);
+  }
+  const value = raw as Record<string, unknown>;
+  const unknown = Object.keys(value).filter((key) => !CUSTOM_FIELDS.has(key));
+  if (unknown.length > 0) {
+    const keyHint = unknown.some((key) => /^(?:apiKey|key|token|secret)$/i.test(key))
+      ? " (API keys must come from environment variables via apiKeyEnv)"
+      : "";
+    throw new ConfigError(
+      `providers file: provider "${name}" has unknown field(s): ${unknown.join(", ")}${keyHint}`,
+    );
+  }
+  const protocol = value.protocol === undefined ? "openai" : value.protocol;
+  if (protocol !== "openai" && protocol !== "anthropic") {
+    throw new ConfigError(`providers file: provider "${name}" protocol must be "openai" or "anthropic"`);
+  }
+  if (typeof value.baseUrl !== "string" || value.baseUrl.trim() === "") {
+    throw new ConfigError(`providers file: provider "${name}" needs a non-empty string "baseUrl"`);
+  }
+  const def: CustomProviderDef = {
+    protocol,
+    baseUrl: value.baseUrl.trim(),
+  };
+  if (value.apiKeyEnv !== undefined) {
+    if (
+      typeof value.apiKeyEnv !== "string" ||
+      !ENV_NAME.test(value.apiKeyEnv) ||
+      RESERVED_ENV_NAMES.has(value.apiKeyEnv)
+    ) {
+      throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a valid env variable name`);
+    }
+    def.apiKeyEnv = value.apiKeyEnv;
+  }
+  if (value.defaultModel !== undefined) {
+    if (typeof value.defaultModel !== "string") {
+      throw new ConfigError(`providers file: provider "${name}" defaultModel must be a string`);
+    }
+    def.defaultModel = value.defaultModel.trim();
+  }
+  if (value.sessionHeader !== undefined) {
+    if (typeof value.sessionHeader !== "string" || !HTTP_HEADER_NAME.test(value.sessionHeader)) {
+      throw new ConfigError(`providers file: provider "${name}" sessionHeader must be a valid HTTP header name`);
+    }
+    def.sessionHeader = value.sessionHeader;
+  }
+  if (value.effort !== undefined) {
+    if (value.effort !== "openai" && value.effort !== "anthropic" && value.effort !== "none") {
+      throw new ConfigError(`providers file: provider "${name}" effort must be "openai", "anthropic" or "none"`);
+    }
+    if (value.effort !== "none" && value.effort !== protocol) {
+      throw new ConfigError(`providers file: provider "${name}" effort must match protocol "${protocol}" or be "none"`);
+    }
+    def.effort = value.effort;
+  }
+  return def;
+}
+
 /** Loads optional user-defined provider definitions from providers.json. */
 export function loadCustomProviders(configDir: string): Record<string, CustomProviderDef> {
   const file = customProvidersPath(configDir);
@@ -218,70 +284,35 @@ export function loadCustomProviders(configDir: string): Record<string, CustomPro
   }
   const out: Record<string, CustomProviderDef> = Object.create(null) as Record<string, CustomProviderDef>;
   for (const [name, raw] of Object.entries(parsed as Record<string, unknown>)) {
-    if (!CUSTOM_NAME.test(name)) {
-      throw new ConfigError(`providers file: invalid provider name "${name}"`);
-    }
-    if (Object.hasOwn(PRESETS, name)) {
-      throw new ConfigError(`providers file: "${name}" is a built-in provider name`);
-    }
-    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
-      throw new ConfigError(`providers file: provider "${name}" must be an object`);
-    }
-    const value = raw as Record<string, unknown>;
-    const unknown = Object.keys(value).filter((key) => !CUSTOM_FIELDS.has(key));
-    if (unknown.length > 0) {
-      const keyHint = unknown.some((key) => /^(?:apiKey|key|token|secret)$/i.test(key))
-        ? " (API keys must come from environment variables via apiKeyEnv)"
-        : "";
-      throw new ConfigError(
-        `providers file: provider "${name}" has unknown field(s): ${unknown.join(", ")}${keyHint}`,
-      );
-    }
-    const protocol = value.protocol === undefined ? "openai" : value.protocol;
-    if (protocol !== "openai" && protocol !== "anthropic") {
-      throw new ConfigError(`providers file: provider "${name}" protocol must be "openai" or "anthropic"`);
-    }
-    if (typeof value.baseUrl !== "string" || value.baseUrl.trim() === "") {
-      throw new ConfigError(`providers file: provider "${name}" needs a non-empty string "baseUrl"`);
-    }
-    const def: CustomProviderDef = {
-      protocol,
-      baseUrl: value.baseUrl.trim(),
-    };
-    if (value.apiKeyEnv !== undefined) {
-      if (
-        typeof value.apiKeyEnv !== "string" ||
-        !ENV_NAME.test(value.apiKeyEnv) ||
-        RESERVED_ENV_NAMES.has(value.apiKeyEnv)
-      ) {
-        throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a valid env variable name`);
-      }
-      def.apiKeyEnv = value.apiKeyEnv;
-    }
-    if (value.defaultModel !== undefined) {
-      if (typeof value.defaultModel !== "string") {
-        throw new ConfigError(`providers file: provider "${name}" defaultModel must be a string`);
-      }
-      def.defaultModel = value.defaultModel.trim();
-    }
-    if (value.sessionHeader !== undefined) {
-      if (typeof value.sessionHeader !== "string" || !HTTP_HEADER_NAME.test(value.sessionHeader)) {
-        throw new ConfigError(`providers file: provider "${name}" sessionHeader must be a valid HTTP header name`);
-      }
-      def.sessionHeader = value.sessionHeader;
-    }
-    if (value.effort !== undefined) {
-      if (value.effort !== "openai" && value.effort !== "anthropic" && value.effort !== "none") {
-        throw new ConfigError(`providers file: provider "${name}" effort must be "openai", "anthropic" or "none"`);
-      }
-      if (value.effort !== "none" && value.effort !== protocol) {
-        throw new ConfigError(`providers file: provider "${name}" effort must match protocol "${protocol}" or be "none"`);
-      }
-      def.effort = value.effort;
-    }
-    out[name] = def;
+    out[name] = normalizeCustomProvider(name, raw);
   }
   return out;
+}
+
+/** Adds one custom provider to providers.json, preserving existing entries. */
+export function addCustomProvider(configDir: string, name: string, raw: unknown): CustomProviderDef {
+  const def = normalizeCustomProvider(name, raw);
+  const file = customProvidersPath(configDir);
+  const existing = loadCustomProviders(configDir);
+  if (Object.hasOwn(existing, name)) {
+    throw new ConfigError(`provider "${name}" already exists in ${file}`);
+  }
+  const out: Record<string, CustomProviderDef> = Object.create(null) as Record<string, CustomProviderDef>;
+  for (const [key, value] of Object.entries(existing)) out[key] = value;
+  out[name] = def;
+  try {
+    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
+    fs.writeFileSync(file, JSON.stringify(out, null, 2) + "\n", { encoding: "utf8", mode: 0o600 });
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      // chmod is best-effort on platforms without POSIX permissions
+    }
+  } catch (error) {
+    if (error instanceof ConfigError) throw error;
+    throw new ConfigError(`could not write providers file ${file}: ${(error as Error).message}`);
+  }
+  return def;
 }
 
 export function listProviderChoices(opts: {
