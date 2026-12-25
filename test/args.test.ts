@@ -119,6 +119,31 @@ test("buildRuntimeConfig resolves provider, cwd and env", () => {
   expect(cfg.configDir).toBe("/tmp/kern-cfg");
 });
 
+test("buildRuntimeConfig can defer missing provider credentials for interactive setup", () => {
+  const env = { KERN_CONFIG_DIR: path.join(os.tmpdir(), "kern-args-config-missing") };
+  const cfg = buildRuntimeConfig(parseArgs([]), env, "/tmp", { allowUnconfigured: true });
+  expect(cfg.needsProviderSetup).toBe(true);
+  expect(cfg.provider).toMatchObject({ name: "openai", apiKey: "", model: "not-connected" });
+  expect(
+    buildRuntimeConfig(parseArgs(["--provider", "openai"]), env, "/tmp", {
+      allowUnconfigured: true,
+    }).needsProviderSetup,
+  ).toBe(true);
+  expect(() =>
+    buildRuntimeConfig(parseArgs([]), env, "/tmp"),
+  ).toThrow("no provider configured");
+  expect(() =>
+    buildRuntimeConfig(parseArgs(["--provider", "nope"]), env, "/tmp", {
+      allowUnconfigured: true,
+    }),
+  ).toThrow("unknown provider");
+  expect(
+    buildRuntimeConfig(parseArgs([]), { ...env, OPENAI_API_KEY: "k" }, "/tmp", {
+      allowUnconfigured: true,
+    }).needsProviderSetup,
+  ).toBe(false);
+});
+
 test("buildRuntimeConfig validates conflicting session flags", () => {
   expect(() =>
     buildRuntimeConfig(

@@ -1215,6 +1215,10 @@ export interface TuiOptions {
   runtime: ReplRuntime;
   notes?: string[];
   usage?: TuiUsageSource;
+  /** Start with the provider menu locked open until a provider is connected. */
+  setupRequired?: boolean;
+  /** Optional provider to preselect in setup mode. */
+  setupProvider?: string;
 }
 
 function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
@@ -1222,7 +1226,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
     title: "Commands",
     lines: [
       "/help             show this panel",
-      "/provider [name] [model]  open provider menu or switch",
+      "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
       "/model [id]       show or set model id for this run",
       "/effort [level]   low, medium, high or off",
@@ -1307,6 +1311,13 @@ export async function switchTuiProvider(
   return result;
 }
 
+function switchErrorMessage(providerName: string, error: unknown): string {
+  const message = errorMessage(error);
+  return /no model selected/i.test(message)
+    ? `provider "${providerName}" needs a model: use /provider ${providerName} <model>`
+    : message;
+}
+
 /**
  * Handles a provider selection from the interactive menu. Keeps the menu open
  * with an inline error on failure (for example a custom provider without a
@@ -1327,13 +1338,49 @@ export async function switchProviderFromMenu(
     });
     return true;
   } catch (error) {
-    const message = errorMessage(error);
-    const friendly = /no model selected/i.test(message)
-      ? `provider "${providerName}" needs a model: use /provider ${providerName} <model>`
-      : message;
-    menu.setError(friendly);
+    menu.setError(switchErrorMessage(providerName, error));
     return false;
   }
+}
+
+/**
+ * Connects a provider with an API key entered from the menu. The key is kept
+ * in memory for this session only (via runtime.setSessionKey), then the
+ * provider is switched immediately.
+ */
+export async function connectProviderFromMenu(
+  menu: ProviderMenu,
+  ctx: TuiCommandContext,
+  request: { name: string; apiKeyEnv: string; apiKey: string },
+): Promise<"connected" | "error" | "unavailable"> {
+  if (!ctx.runtime.setSessionKey || !ctx.runtime.switchProvider) {
+    menu.setError("connecting providers is not available");
+    return "unavailable";
+  }
+  try {
+    ctx.runtime.setSessionKey(request.apiKeyEnv, request.apiKey);
+  } catch (error) {
+    menu.setError(errorMessage(error));
+    return "error";
+  }
+  try {
+    await switchTuiProvider(ctx, request.name);
+  } catch (error) {
+    menu.setError(switchErrorMessage(request.name, error));
+    return "error";
+  }
+  menu.keyInput = "";
+  menu.pendingProvider = undefined;
+  ctx.model.addNotice({
+    title: "Provider",
+    lines: [
+      `connected to ${ctx.info.model}`,
+      `API key ${request.apiKeyEnv} kept in memory for this session only`,
+    ],
+    footer: "set the environment variable before starting kern next time",
+    tone: "brand",
+  });
+  return "connected";
 }
 
 export async function fetchModelsFromMenu(
@@ -1734,6 +1781,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
+  let setupRequired = Boolean(opts.setupRequired);
   let switchingProvider = false;
   let fetchingModels = false;
   let modelFetchController: AbortController | undefined;
@@ -1749,6 +1797,18 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
+  if (setupRequired) {
+    const menu = new ProviderMenu("list", { locked: true });
+    providerMenu = menu;
+    const choices = opts.runtime.listProviders?.() ?? [];
+    const preferred = opts.setupProvider || "openai";
+    if (!menu.selectProvider(preferred, choices, opts.runtime.provider)) {
+      const fallback = choices.find(
+        (choice) => !choice.available && choice.apiKeyEnv && !choice.needsBaseUrl,
+      );
+      if (fallback) menu.selectProvider(fallback.name, choices, opts.runtime.provider);
+    }
+  }
   if (opts.usage) {
     usagePoller = new UsagePoller({
       fetch: opts.usage.fetch,
@@ -2088,6 +2148,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           opts.runtime.provider,
         );
         if (result?.action === "close") {
+          if (setupRequired) {
+            finish(0);
+            return;
+          }
           providerMenu = undefined;
           safeRender();
           continue;
@@ -2098,7 +2162,36 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           switchingProvider = true;
           void switchProviderFromMenu(menu, commandContext(), name)
             .then((switched) => {
-              if (switched && !finished) providerMenu = undefined;
+              if (switched && !finished) {
+                setupRequired = false;
+                providerMenu = undefined;
+              }
+            })
+            .finally(() => {
+              switchingProvider = false;
+              if (!finished) safeRender();
+            });
+          safeRender();
+          continue;
+        }
+        if (result?.action === "connect") {
+          const menu = providerMenu;
+          if (!opts.runtime.setSessionKey || !opts.runtime.switchProvider) {
+            menu.setError("connecting providers is not available");
+            safeRender();
+            continue;
+          }
+          switchingProvider = true;
+          void connectProviderFromMenu(menu, commandContext(), {
+            name: result.name,
+            apiKeyEnv: result.apiKeyEnv,
+            apiKey: result.apiKey,
+          })
+            .then((status) => {
+              if (status === "connected" && !finished) {
+                setupRequired = false;
+                providerMenu = undefined;
+              }
             })
             .finally(() => {
               switchingProvider = false;
@@ -2133,13 +2226,23 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           try {
             if (!opts.runtime.addProvider) throw new Error("adding providers is not available");
             opts.runtime.addProvider(result.name, result.def);
-            providerMenu = undefined;
             model.addNotice({
               title: "Providers",
               lines: [`added provider ${result.name}`],
               footer: "saved to providers.json · use /provider <name> [model] to switch",
               tone: "brand",
             });
+            if (setupRequired && providerMenu) {
+              providerMenu.mode = "list";
+              providerMenu.error = undefined;
+              providerMenu.selectProvider(
+                result.name,
+                opts.runtime.listProviders?.() ?? [],
+                opts.runtime.provider,
+              );
+            } else {
+              providerMenu = undefined;
+            }
           } catch (error) {
             providerMenu?.setError(errorMessage(error));
           }

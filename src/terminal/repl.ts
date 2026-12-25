@@ -32,6 +32,7 @@ export interface ReplRuntime {
   switchProvider?: (name: string, model?: string) => Promise<{ provider: string; model: string }>;
   addProvider?: (name: string, def: CustomProviderDef) => void;
   fetchModels?: (request: ModelFetchRequest, signal?: AbortSignal) => Promise<ModelListResult>;
+  setSessionKey?: (envName: string, apiKey: string) => void;
 }
 
 export interface ReplOptions {

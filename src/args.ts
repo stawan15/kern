@@ -205,9 +205,15 @@ Options:
   -h, --help           show this help
   -v, --version        show version
 
-Provider API keys come from environment variables:
+Provider API keys:
+  Use environment variables, or run the interactive TUI, open /provider,
+  select a provider and enter its key (kept in memory for this session only;
+  never written to disk). Interactive TUI starts the provider menu when no
+  provider key is configured.
   OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY,
-  DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY
+  DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY,
+  MOONSHOT_API_KEY, ZAI_API_KEY, MINIMAX_API_KEY, TOGETHER_API_KEY,
+  FIREWORKS_API_KEY, CEREBRAS_API_KEY, PERPLEXITY_API_KEY, DASHSCOPE_API_KEY
   KERN_API_KEY for custom OpenAI-compatible endpoints
   OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) for opencode-go
   ollama and lmstudio are keyless local presets.

@@ -3,6 +3,7 @@ import type { CliOptions } from "./args.ts";
 import {
   ConfigError,
   loadCustomProviders,
+  PRESETS,
   resolveProvider,
   type CustomProviderDef,
   type ResolvedProvider,
@@ -13,6 +14,8 @@ import { parseEffort } from "./util/effort.ts";
 
 export interface RuntimeConfig {
   provider: ResolvedProvider;
+  /** True for an interactive TUI started without a usable provider key. */
+  needsProviderSetup: boolean;
   customProviders: Record<string, CustomProviderDef>;
   baseUrl?: string;
   mode: Mode;
@@ -30,10 +33,36 @@ export interface RuntimeConfig {
   print?: string;
 }
 
+export interface RuntimeConfigOptions {
+  /** Let an interactive TUI start unconfigured and connect from the provider menu. */
+  allowUnconfigured?: boolean;
+}
+
+function isMissingProviderSetupError(error: unknown): boolean {
+  if (!(error instanceof ConfigError)) return false;
+  return (
+    /^no provider configured/.test(error.message) ||
+    /^missing .+ for provider "/.test(error.message)
+  );
+}
+
+function unconfiguredPlaceholder(): ResolvedProvider {
+  const preset = PRESETS.openai!;
+  return {
+    name: preset.id,
+    protocol: preset.protocol,
+    baseUrl: preset.baseUrl,
+    apiKey: "",
+    model: "not-connected",
+    effortFormat: preset.protocol,
+  };
+}
+
 export function buildRuntimeConfig(
   options: CliOptions,
   env: Record<string, string | undefined> = process.env,
   cwd: string = process.cwd(),
+  configOptions: RuntimeConfigOptions = {},
 ): RuntimeConfig {
   if (options.continueSession && options.session) {
     throw new ConfigError("--continue and --session cannot be combined");
@@ -53,13 +82,21 @@ export function buildRuntimeConfig(
 
   const resolvedConfigDir = configDir(env);
   const customProviders = loadCustomProviders(resolvedConfigDir);
-  const provider = resolveProvider({
-    ...(options.provider ? { provider: options.provider } : {}),
-    ...(options.model ? { model: options.model } : {}),
-    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
-    env,
-    customProviders,
-  });
+  let provider: ResolvedProvider;
+  let needsProviderSetup = false;
+  try {
+    provider = resolveProvider({
+      ...(options.provider ? { provider: options.provider } : {}),
+      ...(options.model ? { model: options.model } : {}),
+      ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
+      env,
+      customProviders,
+    });
+  } catch (error) {
+    if (!configOptions.allowUnconfigured || !isMissingProviderSetupError(error)) throw error;
+    provider = unconfiguredPlaceholder();
+    needsProviderSetup = true;
+  }
 
   let effort: Effort | undefined;
   const effortInput = options.effort !== undefined
@@ -75,6 +112,7 @@ export function buildRuntimeConfig(
 
   return {
     provider,
+    needsProviderSetup,
     customProviders,
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,

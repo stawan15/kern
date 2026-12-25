@@ -37,6 +37,11 @@ export interface ProviderChoice {
   defaultModel: string;
   available: boolean;
   custom: boolean;
+  /** Environment variable that holds this provider's key (for session-only key entry). */
+  apiKeyEnv?: string;
+  keyless?: boolean;
+  /** True when the provider needs --base-url/KERN_BASE_URL before it can be used. */
+  needsBaseUrl?: boolean;
 }
 
 export const PRESETS: Record<string, ProviderPreset> = {
@@ -105,6 +110,62 @@ export const PRESETS: Record<string, ProviderPreset> = {
     apiKeyEnv: "GEMINI_API_KEY",
     defaultModel: "gemini-2.5-flash",
   },
+  moonshot: {
+    id: "moonshot",
+    protocol: "openai",
+    baseUrl: "https://api.moonshot.ai/v1",
+    apiKeyEnv: "MOONSHOT_API_KEY",
+    defaultModel: "kimi-k2.5",
+  },
+  zai: {
+    id: "zai",
+    protocol: "openai",
+    baseUrl: "https://api.z.ai/api/paas/v4",
+    apiKeyEnv: "ZAI_API_KEY",
+    defaultModel: "glm-4.6",
+  },
+  minimax: {
+    id: "minimax",
+    protocol: "openai",
+    baseUrl: "https://api.minimax.io/v1",
+    apiKeyEnv: "MINIMAX_API_KEY",
+    defaultModel: "MiniMax-M2",
+  },
+  together: {
+    id: "together",
+    protocol: "openai",
+    baseUrl: "https://api.together.xyz/v1",
+    apiKeyEnv: "TOGETHER_API_KEY",
+    defaultModel: "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+  },
+  fireworks: {
+    id: "fireworks",
+    protocol: "openai",
+    baseUrl: "https://api.fireworks.ai/inference/v1",
+    apiKeyEnv: "FIREWORKS_API_KEY",
+    defaultModel: "accounts/fireworks/models/llama-v3p3-70b-instruct",
+  },
+  cerebras: {
+    id: "cerebras",
+    protocol: "openai",
+    baseUrl: "https://api.cerebras.ai/v1",
+    apiKeyEnv: "CEREBRAS_API_KEY",
+    defaultModel: "llama-3.3-70b",
+  },
+  perplexity: {
+    id: "perplexity",
+    protocol: "openai",
+    baseUrl: "https://api.perplexity.ai",
+    apiKeyEnv: "PERPLEXITY_API_KEY",
+    defaultModel: "sonar",
+  },
+  dashscope: {
+    id: "dashscope",
+    protocol: "openai",
+    baseUrl: "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",
+    apiKeyEnv: "DASHSCOPE_API_KEY",
+    defaultModel: "qwen3-coder-plus",
+  },
   ollama: {
     id: "ollama",
     protocol: "openai",
@@ -140,6 +201,14 @@ const AUTO_ORDER = [
   "mistral",
   "gemini",
   "opencode-go",
+  "moonshot",
+  "zai",
+  "minimax",
+  "together",
+  "fireworks",
+  "cerebras",
+  "perplexity",
+  "dashscope",
 ];
 
 export interface ResolveOptions {
@@ -163,6 +232,11 @@ export interface ResolvedProvider {
 const CUSTOM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
 const RESERVED_ENV_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+
+/** Valid, non-prototype-polluting environment variable name. */
+export function isValidEnvVarName(name: string): boolean {
+  return ENV_NAME.test(name) && !RESERVED_ENV_NAMES.has(name);
+}
 const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const CUSTOM_FIELDS = new Set([
   "protocol",
@@ -264,11 +338,7 @@ function normalizeCustomProvider(name: string, raw: unknown): CustomProviderDef 
   };
   const rawApiKeyEnv = own("apiKeyEnv");
   if (rawApiKeyEnv !== undefined) {
-    if (
-      typeof rawApiKeyEnv !== "string" ||
-      !ENV_NAME.test(rawApiKeyEnv) ||
-      RESERVED_ENV_NAMES.has(rawApiKeyEnv)
-    ) {
+    if (typeof rawApiKeyEnv !== "string" || !isValidEnvVarName(rawApiKeyEnv)) {
       throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a valid env variable name`);
     }
     def.apiKeyEnv = rawApiKeyEnv;
@@ -380,26 +450,29 @@ export function listProviderChoices(opts: {
   const baseUrlAvailable = Boolean((opts.baseUrl ?? env.KERN_BASE_URL)?.trim());
   const choices: ProviderChoice[] = [];
   for (const preset of Object.values(PRESETS)) {
-    const baseReady = !preset.requiresBaseUrl || baseUrlAvailable;
+    const needsBaseUrl = Boolean(preset.requiresBaseUrl) && !baseUrlAvailable;
     choices.push({
       name: preset.id,
       protocol: preset.protocol,
       defaultModel: preset.defaultModel,
-      available: baseReady && (Boolean(preset.keyless) || configuredKey(preset, env).length > 0),
+      available: !needsBaseUrl && (Boolean(preset.keyless) || configuredKey(preset, env).length > 0),
       custom: false,
+      ...(preset.apiKeyEnv ? { apiKeyEnv: preset.apiKeyEnv } : {}),
+      keyless: Boolean(preset.keyless),
+      ...(needsBaseUrl ? { needsBaseUrl: true } : {}),
     });
   }
   for (const name of Object.keys(customProviders).sort((a, b) => a.localeCompare(b))) {
     const def = customProviders[name]!;
-    const available = def.apiKeyEnv
-      ? (envValue(env, def.apiKeyEnv)?.trim().length ?? 0) > 0
-      : true;
+    const available = def.apiKeyEnv ? (envValue(env, def.apiKeyEnv)?.trim().length ?? 0) > 0 : true;
     choices.push({
       name,
       protocol: def.protocol ?? "openai",
       defaultModel: def.defaultModel ?? "",
       available,
       custom: true,
+      apiKeyEnv: def.apiKeyEnv ?? customKeyEnvName(name),
+      keyless: !def.apiKeyEnv,
     });
   }
   return choices;
