@@ -1167,6 +1167,29 @@ test("runTuiCommand lists and switches /provider", async () => {
   expect(lastErrorMessage(noSwitch.model)).toBe("provider switching is not available");
 });
 
+test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {
+  const snapshot: UsageSnapshot = {
+    fetchedAt: 1000,
+    limited: false,
+    windows: [
+      { key: "rolling", label: "5h", usedPercent: 98, remainingPercent: 2, status: "ok" },
+      { key: "weekly", label: "7d", usedPercent: 62, remainingPercent: 38, status: "ok" },
+      { key: "monthly", label: "30d", usedPercent: 45, remainingPercent: 55, status: "ok" },
+    ],
+  };
+  const h = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek",
+    usage: { snapshot, error: "refresh failed" },
+    switchProvider: async (name, model) => ({ provider: name, model: model ?? "deepseek" }),
+  });
+  h.ctx.info.usage = "Go 5h 2% · 7d 38% · 30d 55% (stale)";
+  await runTuiCommand("/provider opencode-go deepseek-next", h.ctx);
+  expect(h.runtime.provider).toBe("opencode-go");
+  expect(h.runtime.model).toBe("deepseek-next");
+  expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
+});
+
 test("runTuiCommand shows /usage detail, refresh, errors and availability", async () => {
   const snapshot: UsageSnapshot = {
     fetchedAt: 1000,

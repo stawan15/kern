@@ -1297,8 +1297,14 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         runtime.model = result.model;
         info.model = `${runtime.provider}/${result.model}`;
         agent.setModel(result.model);
-        info.usage = undefined;
         ctx.onProviderChanged?.(result.provider);
+        if (result.provider !== "opencode-go") {
+          info.usage = undefined;
+        } else if (ctx.usage?.snapshot) {
+          info.usage = `${formatUsageCompact(ctx.usage.snapshot)}${ctx.usage.error ? " (stale)" : ""}`;
+        } else {
+          info.usage = undefined;
+        }
         model.addNotice({
           title: "Provider",
           lines: [`switched to ${info.model}`],
@@ -2005,7 +2011,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     stdin.on("end", onEnd);
     stdout.on("resize", onResize);
     safeRender();
-    usagePoller?.start();
+    if (!finished) usagePoller?.start();
     return await exitPromise;
   } finally {
     if (!finished) {

@@ -123,4 +123,80 @@ describe("UsagePoller", () => {
     await sleep(5);
     expect(updates).toEqual([]);
   });
+
+  test("sync on the same active provider re-emits current state without refetching", async () => {
+    let calls = 0;
+    const updates: UsagePollerState[] = [];
+    const poller = new UsagePoller({
+      fetch: async () => {
+        calls++;
+        return snapshot(70);
+      },
+      getProvider: () => "opencode-go",
+      intervalMs: 1000,
+      onUpdate: (state) => updates.push(state),
+    });
+    poller.start();
+    await sleep(5);
+    expect(calls).toBe(1);
+    const before = updates.length;
+    poller.sync();
+    expect(calls).toBe(1);
+    expect(updates.length).toBe(before + 1);
+    expect(updates.at(-1)?.snapshot?.windows[0]?.remainingPercent).toBe(70);
+    poller.dispose();
+  });
+
+  test("serializes overlapping refresh requests", async () => {
+    const resolvers: Array<(value: UsageSnapshot) => void> = [];
+    const poller = new UsagePoller({
+      fetch: () =>
+        new Promise<UsageSnapshot>((resolve) => {
+          resolvers.push(resolve);
+        }),
+      getProvider: () => "opencode-go",
+      intervalMs: 1000,
+      onUpdate: () => {},
+    });
+    poller.start();
+    await sleep(2);
+    expect(resolvers).toHaveLength(1);
+    const second = poller.refreshNow();
+    const third = poller.refreshNow();
+    expect(resolvers).toHaveLength(1);
+    resolvers[0]?.(snapshot(40));
+    await Promise.all([second, third]);
+    await sleep(2);
+    expect(poller.state.snapshot?.windows[0]?.remainingPercent).toBe(40);
+
+    const fourth = poller.refreshNow();
+    await sleep(2);
+    expect(resolvers).toHaveLength(2);
+    resolvers[1]?.(snapshot(60));
+    await fourth;
+    expect(poller.state.snapshot?.windows[0]?.remainingPercent).toBe(60);
+    poller.dispose();
+  });
+
+  test("does not start fetches after dispose", async () => {
+    let calls = 0;
+    const poller = new UsagePoller({
+      fetch: async () => {
+        calls++;
+        return snapshot(25);
+      },
+      getProvider: () => "opencode-go",
+      intervalMs: 1000,
+      onUpdate: () => {},
+    });
+    poller.start();
+    await sleep(5);
+    poller.dispose();
+    const before = calls;
+    await poller.refreshNow();
+    poller.sync();
+    poller.start();
+    await sleep(5);
+    expect(calls).toBe(before);
+  });
 });
