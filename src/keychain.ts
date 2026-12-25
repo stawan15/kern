@@ -41,6 +41,16 @@ function validateAccount(account: string): string {
   return account;
 }
 
+function validateService(service: string): string {
+  if (!/^[A-Za-z0-9._-]+$/.test(service)) throw new ConfigError("invalid keychain service name");
+  return service;
+}
+
+function powershellArgs(script: string): string[] {
+  const encoded = Buffer.from(script, "utf16le").toString("base64");
+  return ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
+}
+
 function windowsScript(mode: "get" | "set"): string {
   const type = `Add-Type -TypeDefinition @'
 using System;
@@ -116,7 +126,10 @@ export class SystemKeychain implements KeychainBackend {
       const value = result.stdout.replace(/\r?\n$/, "");
       return value.length > 0 ? value : undefined;
     }
-    if (result.status === 1 || result.status === 44) return undefined;
+    const notFound =
+      (this.platform === "darwin" && result.status === 44) ||
+      (this.platform === "linux" && result.status === 1);
+    if (notFound) return undefined;
     throw new ConfigError(`could not read API key from ${label}`);
   }
 
@@ -129,12 +142,13 @@ export class SystemKeychain implements KeychainBackend {
 
   get(account: string): string | undefined {
     const name = validateAccount(account);
+    const service = validateService(this.service);
     if (this.platform === "darwin") {
       return this.readResult(
         this.run("security", [
           "find-generic-password",
           "-s",
-          this.service,
+          service,
           "-a",
           name,
           "-w",
@@ -144,17 +158,13 @@ export class SystemKeychain implements KeychainBackend {
     }
     if (this.platform === "linux") {
       return this.readResult(
-        this.run("secret-tool", ["lookup", "service", this.service, "account", name]),
+        this.run("secret-tool", ["lookup", "service", service, "account", name]),
         "libsecret",
       );
     }
     if (this.platform === "win32") {
       return this.readResult(
-        this.run(
-          "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-Command", windowsScript("get")],
-          `${name}\n`,
-        ),
+        this.run("powershell.exe", powershellArgs(windowsScript("get")), `${name}\n`),
         "Windows Credential Manager",
       );
     }
@@ -163,19 +173,16 @@ export class SystemKeychain implements KeychainBackend {
 
   set(account: string, secret: string): void {
     const name = validateAccount(account);
+    const service = validateService(this.service);
     if (!secret) throw new ConfigError("API key is required");
     if (this.platform === "darwin") {
+      const hex = Buffer.from(secret, "utf8").toString("hex");
       this.saveResult(
-        this.run("security", [
-          "add-generic-password",
-          "-U",
-          "-s",
-          this.service,
-          "-a",
-          name,
-          "-w",
-          secret,
-        ]),
+        this.run(
+          "security",
+          ["-i"],
+          `add-generic-password -U -s ${service} -a ${name} -X ${hex}\n`,
+        ),
         "macOS keychain",
       );
       return;
@@ -184,7 +191,7 @@ export class SystemKeychain implements KeychainBackend {
       this.saveResult(
         this.run(
           "secret-tool",
-          ["store", "--label", `kern ${name}`, "service", this.service, "account", name],
+          ["store", "--label", `kern ${name}`, "service", service, "account", name],
           secret,
         ),
         "libsecret",
@@ -193,11 +200,7 @@ export class SystemKeychain implements KeychainBackend {
     }
     if (this.platform === "win32") {
       this.saveResult(
-        this.run(
-          "powershell.exe",
-          ["-NoProfile", "-NonInteractive", "-Command", windowsScript("set")],
-          `${name}\n${secret}`,
-        ),
+        this.run("powershell.exe", powershellArgs(windowsScript("set")), `${name}\n${secret}`),
         "Windows Credential Manager",
       );
       return;

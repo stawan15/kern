@@ -774,6 +774,7 @@ interface CommandContextOptions {
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
+  persistSessionKey?: ReplRuntime["persistSessionKey"];
   getSessionKey?: ReplRuntime["getSessionKey"];
   clearSessionKey?: ReplRuntime["clearSessionKey"];
   rememberModel?: ReplRuntime["rememberModel"];
@@ -822,6 +823,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
     ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
+    ...(options.persistSessionKey ? { persistSessionKey: options.persistSessionKey } : {}),
     ...(options.getSessionKey ? { getSessionKey: options.getSessionKey } : {}),
     ...(options.clearSessionKey ? { clearSessionKey: options.clearSessionKey } : {}),
     ...(options.rememberModel ? { rememberModel: options.rememberModel } : {}),
@@ -1443,6 +1445,109 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
     ["set", "ANTHROPIC_API_KEY", "sk-ant-old"],
   ]);
   expect(replaced.get("ANTHROPIC_API_KEY")).toBe("sk-ant-old");
+});
+
+test("connectProviderFromMenu persists to keychain only after the switch succeeds", async () => {
+  const order: string[] = [];
+  let failSwitch = true;
+  const h = makeCommandContext({
+    setSessionKey: (env, key) => order.push(`set:${env}:${key}`),
+    clearSessionKey: (env) => order.push(`clear:${env}`),
+    persistSessionKey: (env) => order.push(`persist:${env}`),
+    switchProvider: async (name) => {
+      order.push(`switch:${name}`);
+      if (failSwitch) throw new Error("switch failed");
+      return { provider: name, model: "claude-sonnet-4-5" };
+    },
+  });
+  const menu = new ProviderMenu();
+  const request = { name: "anthropic", apiKeyEnv: "ANTHROPIC_API_KEY", apiKey: "sk-new" };
+  expect(await connectProviderFromMenu(menu, h.ctx, request)).toBe("error");
+  expect(order).toEqual([
+    "set:ANTHROPIC_API_KEY:sk-new",
+    "switch:anthropic",
+    "clear:ANTHROPIC_API_KEY",
+  ]);
+  expect(menu.error).toBe("switch failed");
+
+  order.length = 0;
+  failSwitch = false;
+  expect(await connectProviderFromMenu(menu, h.ctx, request)).toBe("connected");
+  expect(order).toEqual([
+    "set:ANTHROPIC_API_KEY:sk-new",
+    "switch:anthropic",
+    "persist:ANTHROPIC_API_KEY",
+  ]);
+  expect(lastNoticeLines(h.model).join("\n")).toContain("saved to OS keychain");
+
+  const keys = new Map<string, string>([["ANTHROPIC_API_KEY", "sk-old"]]);
+  const calls: string[] = [];
+  const replacement = makeCommandContext({
+    getSessionKey: (env) => keys.get(env),
+    setSessionKey: (env, key) => {
+      calls.push(`set:${key}`);
+      keys.set(env, key);
+    },
+    clearSessionKey: (env) => {
+      calls.push("clear");
+      keys.delete(env);
+    },
+    persistSessionKey: (env) => calls.push(`persist:${keys.get(env)}`),
+    switchProvider: async () => {
+      throw new Error("replacement failed");
+    },
+  });
+  expect(
+    await connectProviderFromMenu(new ProviderMenu(), replacement.ctx, {
+      ...request,
+      apiKey: "sk-new",
+    }),
+  ).toBe("error");
+  expect(calls).toEqual(["set:sk-new", "set:sk-old"]);
+  expect(keys.get("ANTHROPIC_API_KEY")).toBe("sk-old");
+
+  const restoreFailure = makeCommandContext({
+    getSessionKey: () => "sk-old",
+    setSessionKey: (_env, key) => {
+      if (key === "sk-old") throw new Error("restore failed");
+    },
+    persistSessionKey: () => {
+      throw new Error("must not persist");
+    },
+    switchProvider: async () => {
+      throw new Error("switch failed");
+    },
+  });
+  const failureMenu = new ProviderMenu();
+  expect(
+    await connectProviderFromMenu(failureMenu, restoreFailure.ctx, {
+      ...request,
+      apiKey: "sk-new",
+    }),
+  ).toBe("error");
+  expect(failureMenu.error).toBe("switch failed");
+
+  const persistFailed = makeCommandContext({
+    setSessionKey: () => {},
+    persistSessionKey: () => {
+      throw new Error("keychain locked");
+    },
+    switchProvider: async (name) => ({ provider: name, model: "claude-sonnet-4-5" }),
+  });
+  expect(
+    await connectProviderFromMenu(new ProviderMenu(), persistFailed.ctx, request),
+  ).toBe("connected");
+  const persistNotice = persistFailed.model.items.find((item) => item.kind === "notice");
+  expect(persistNotice?.kind === "notice" ? persistNotice.lines.join("\n") : "").toContain(
+    "kept in memory for this session only",
+  );
+  expect(
+    persistFailed.model.items.some(
+      (item) =>
+        item.kind === "error" &&
+        item.message.includes("was not saved to OS keychain: keychain locked"),
+    ),
+  ).toBe(true);
 });
 
 test("fetchProviderModelsForMenu loads picker models and handles errors and aborts", async () => {

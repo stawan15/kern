@@ -83,13 +83,6 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
     setSessionKey: (envName, apiKey) => {
       const previous = sessionKeys.get(envName);
       const value = sessionKeys.set(envName, apiKey);
-      try {
-        opts.keychainSave?.(envName, value);
-      } catch (error) {
-        if (previous !== undefined) sessionKeys.set(envName, previous);
-        else sessionKeys.remove(envName);
-        throw error;
-      }
       if (previous && previous !== value) {
         const stillUsed = Object.values(effectiveEnv()).some(
           (entry) => typeof entry === "string" && entry.trim() === previous,
@@ -101,6 +94,14 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
       if (!secrets.includes(value)) secrets.push(value);
     },
+    ...(opts.keychainSave
+      ? {
+          persistSessionKey: (envName: string) => {
+            const value = sessionKeys.get(envName);
+            if (value !== undefined) opts.keychainSave!(envName, value);
+          },
+        }
+      : {}),
     getSessionKey: (envName) => sessionKeys.get(envName),
     clearSessionKey: (envName) => {
       const removed = sessionKeys.remove(envName);

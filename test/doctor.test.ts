@@ -169,3 +169,85 @@ test("doctor warns when the selected model is not in the fetched list", async ()
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("doctor keychain opt-in loads provider keys for resolution and redaction", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-doctor-keychain-"));
+  try {
+    const secret = "sk-keychain-doctor-secret";
+    let seenAuth = "";
+    const fetchImpl = (async (_input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      seenAuth = ((init?.headers ?? {}) as Record<string, string>).Authorization ?? "";
+      return new Response(JSON.stringify({ data: [{ id: "m1", type: "chat" }] }), { status: 200 });
+    }) as unknown as typeof fetch;
+    const keychain = {
+      get: (account: string) => (account === "OPENAI_API_KEY" ? secret : undefined),
+      set: () => {},
+    };
+    const checks = await collectDoctorChecks({
+      options: parseArgs(["--doctor", "--provider", "openai", "--keychain"]),
+      env: { KERN_CONFIG_DIR: dir },
+      cwd: dir,
+      fetchImpl,
+      keychain,
+    });
+    const byLabel = Object.fromEntries(checks.map((check) => [check.label, check]));
+    expect(seenAuth).toBe(`Bearer ${secret}`);
+    expect(byLabel.provider?.status).toBe("ok");
+    expect(byLabel.provider?.detail).toContain("API key loaded");
+    expect(byLabel.provider?.detail).not.toContain(secret);
+    expect(byLabel.keychain?.status).toBe("ok");
+    expect(byLabel.keychain?.detail).toContain("loaded 1 key");
+    expect(byLabel.redaction?.status).toBe("ok");
+    expect(byLabel.redaction?.detail).toContain("tracked");
+    const report = formatDoctorReport(checks);
+    expect(report).not.toContain(secret);
+
+    const envEnabled = await collectDoctorChecks({
+      options: parseArgs(["--doctor", "--provider", "openai"]),
+      env: { KERN_CONFIG_DIR: dir, KERN_KEYCHAIN: "1" },
+      cwd: dir,
+      fetchImpl,
+      keychain,
+    });
+    expect(envEnabled.find((check) => check.label === "provider")?.status).toBe("ok");
+    expect(envEnabled.find((check) => check.label === "keychain")?.detail).toContain("loaded 1 key");
+
+    let called = false;
+    const untouched = await collectDoctorChecks({
+      options: parseArgs(["--doctor", "--provider", "openai", "--no-keychain"]),
+      env: { KERN_CONFIG_DIR: dir, KERN_KEYCHAIN: "1", OPENAI_API_KEY: secret },
+      cwd: dir,
+      fetchImpl,
+      keychain: {
+        get: () => {
+          called = true;
+          throw new Error("must not be called");
+        },
+        set: () => {},
+      },
+    });
+    expect(called).toBe(false);
+    expect(untouched.find((check) => check.label === "keychain")?.detail).toContain("disabled");
+    expect(untouched.find((check) => check.label === "provider")?.status).toBe("ok");
+
+    const failed = await collectDoctorChecks({
+      options: parseArgs(["--doctor", "--provider", "openai", "--keychain"]),
+      env: { KERN_CONFIG_DIR: dir },
+      cwd: dir,
+      fetchImpl: (async () => {
+        throw new Error("must not fetch without a key");
+      }) as unknown as typeof fetch,
+      keychain: {
+        get: () => {
+          throw new Error("keychain locked");
+        },
+        set: () => {},
+      },
+    });
+    expect(failed.find((check) => check.label === "keychain")?.status).toBe("fail");
+    expect(failed.find((check) => check.label === "keychain")?.detail).toContain("lookup failed");
+    expect(failed.find((check) => check.label === "provider")?.status).toBe("fail");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

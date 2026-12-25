@@ -1455,13 +1455,27 @@ export async function connectProviderFromMenu(
   try {
     await switchTuiProvider(ctx, request.name, request.model);
   } catch (error) {
-    if (previousKey !== undefined) {
-      ctx.runtime.setSessionKey?.(request.apiKeyEnv, previousKey);
-    } else {
-      ctx.runtime.clearSessionKey?.(request.apiKeyEnv);
+    try {
+      if (previousKey !== undefined) {
+        ctx.runtime.setSessionKey?.(request.apiKeyEnv, previousKey);
+      } else {
+        ctx.runtime.clearSessionKey?.(request.apiKeyEnv);
+      }
+    } catch {
+      // Keep the original provider switch error; the key exists in memory only.
     }
     menu.setError(switchErrorMessage(request.name, error, menu.mode));
     return "error";
+  }
+  let keychainSaved = false;
+  let persistError: string | undefined;
+  if (ctx.runtime.persistSessionKey) {
+    try {
+      ctx.runtime.persistSessionKey(request.apiKeyEnv);
+      keychainSaved = true;
+    } catch (error) {
+      persistError = errorMessage(error);
+    }
   }
   menu.keyInput = "";
   menu.pendingProvider = undefined;
@@ -1469,11 +1483,18 @@ export async function connectProviderFromMenu(
     title: "Provider",
     lines: [
       `connected to ${ctx.info.model}`,
-      `API key ${request.apiKeyEnv} kept in memory for this session only`,
+      keychainSaved
+        ? `API key ${request.apiKeyEnv} saved to OS keychain`
+        : `API key ${request.apiKeyEnv} kept in memory for this session only`,
     ],
-    footer: "set the environment variable before starting kern next time",
+    footer: keychainSaved
+      ? "env vars still take precedence; use --no-keychain to disable OS keychain"
+      : "set the environment variable before starting kern next time",
     tone: "brand",
   });
+  if (persistError) {
+    ctx.model.addError(`connected, but API key was not saved to OS keychain: ${persistError}`);
+  }
   return "connected";
 }
 
@@ -2014,6 +2035,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let finished = false;
   let restored = false;
   let clearing = false;
+  let undoing = false;
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
   const exitPromise = new Promise<number>((resolve) => {
@@ -2453,6 +2475,21 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     safeRender();
   }
 
+  async function undoConversation(count?: number): Promise<{ restored: string[]; remaining: number }> {
+    if (undoing) throw new Error("undo already in progress");
+    if (clearing || model.busy) throw new Error("cannot undo while a turn or operation is running");
+    undoing = true;
+    model.busy = true;
+    safeRender();
+    try {
+      return await opts.agent.undo(count);
+    } finally {
+      undoing = false;
+      model.busy = false;
+      if (!finished) safeRender();
+    }
+  }
+
   function commandContext(): TuiCommandContext {
     return {
       agent: opts.agent,
@@ -2466,7 +2503,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       openProviderMenu: showProviderMenu,
       openModelMenu: showModelMenu,
       openSessionMenu: showSessionMenu,
-      undo: (count) => opts.agent.undo(count),
+      undo: undoConversation,
       compactConversation,
       ...(opts.usage
         ? {
@@ -2553,7 +2590,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         }
         continue;
       }
-      if (switchingProvider || sessionBusy) continue;
+      if (switchingProvider || sessionBusy || undoing) continue;
       if (sessionMenu) {
         const result = sessionMenu.handleKey(key);
         if (result?.action === "close") {
@@ -2654,6 +2691,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
                 providerMenu = undefined;
               }
             })
+            .catch((error: unknown) => {
+              if (providerMenu === menu) menu.setError(errorMessage(error));
+            })
             .finally(() => {
               switchingProvider = false;
               if (!finished) safeRender();
@@ -2680,6 +2720,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
                 setupRequired = false;
                 providerMenu = undefined;
               }
+            })
+            .catch((error: unknown) => {
+              if (providerMenu === menu) menu.setError(errorMessage(error));
             })
             .finally(() => {
               switchingProvider = false;

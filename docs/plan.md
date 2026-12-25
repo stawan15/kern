@@ -326,9 +326,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   `providers.json`. Session writer redacts configured key values before
   writing.
 - Undo checkpoints stay in memory for the current session only (no disk
-  copies), cap snapshots at 2MB, respect sensitive-path blocking, and are
-  cleared on `/clear`/resume/load.
-- File tools reject paths escaping the workspace; plan mode is read-only.
+  copies), cap snapshots at 2MB, keep exact bytes and modes, respect
+  sensitive-path blocking, are rejected in plan mode, prevalidate selected
+  entries before mutating, guard concurrent undo/clear races, and are cleared on
+  `/clear`/resume/load.
+- File tools reject paths escaping the workspace; plan mode is read-only,
+  including `/undo`.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
   values by default; `KERN_BASH_PASS_SECRETS=1` is an explicit opt-in.
@@ -418,7 +421,10 @@ Role definitions live in `.opencode/agents/`:
   resume/rename/delete, in-memory write/edit checkpoints with `/undo [n]`,
   and opt-in OS keychain fallback/save (`--keychain`/`KERN_KEYCHAIN=1`,
   macOS security / Linux secret-tool / Windows PowerShell Credential Manager,
-  env precedence, `--no-keychain`).
+  env precedence, `--no-keychain`). Doctor with keychain enabled loads missing
+  keys for provider resolution/model-list auth/redaction and reports lookup
+  failures; macOS secrets travel via `security -i` stdin and provider-menu key
+  persistence happens only after the provider switch succeeds.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.

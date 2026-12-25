@@ -9,6 +9,9 @@ import { buildRuntimeConfig } from "../src/config.ts";
 import { ModelCatalog } from "../src/models.ts";
 import { PRESETS } from "../src/providers/index.ts";
 import { SessionStore, type SessionWriter } from "../src/session.ts";
+import { ProviderMenu } from "../src/terminal/provider-menu.ts";
+import type { TuiCommandContext, TuiHeaderInfo, TuiModel } from "../src/terminal/tui.ts";
+import { connectProviderFromMenu } from "../src/terminal/tui.ts";
 
 type RuntimeAgent = Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId">;
 
@@ -290,7 +293,7 @@ test("createCliRuntime clears and replaces session keys and secret tracking", as
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
-test("createCliRuntime saves keys to keychain callback and rolls back on failure", async () => {
+test("createCliRuntime defers keychain saves to persistSessionKey", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-keychain-"));
   try {
     const cfg = buildRuntimeConfig(
@@ -311,9 +314,14 @@ test("createCliRuntime saves keys to keychain callback and rolls back on failure
       keychainSave: (name, secret) => saved.push([name, secret]),
     });
     runtime.setSessionKey!("OPENAI_API_KEY", "sk-keychain");
-    expect(saved).toEqual([["OPENAI_API_KEY", "sk-keychain"]]);
+    expect(saved).toEqual([]);
     expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-keychain");
     expect(secrets).toEqual(["sk-keychain"]);
+    runtime.persistSessionKey!("OPENAI_API_KEY");
+    expect(saved).toEqual([["OPENAI_API_KEY", "sk-keychain"]]);
+    sessionKeys.set("OPENAI_API_KEY", "sk-newer");
+    runtime.persistSessionKey!("OPENAI_API_KEY");
+    expect(saved.at(-1)).toEqual(["OPENAI_API_KEY", "sk-newer"]);
 
     const failing = createCliRuntime({
       cfg,
@@ -326,10 +334,99 @@ test("createCliRuntime saves keys to keychain callback and rolls back on failure
         throw new Error("could not save API key to OS keychain");
       },
     });
-    expect(() => failing.runtime.setSessionKey!("OPENAI_API_KEY", "sk-fail")).toThrow(
+    failing.runtime.setSessionKey!("OPENAI_API_KEY", "sk-fail");
+    expect(failing.sessionKeys.get("OPENAI_API_KEY")).toBe("sk-fail");
+    expect(() => failing.runtime.persistSessionKey!("OPENAI_API_KEY")).toThrow(
       "could not save API key to OS keychain",
     );
-    expect(failing.sessionKeys.get("OPENAI_API_KEY")).toBeUndefined();
+    expect(failing.sessionKeys.get("OPENAI_API_KEY")).toBe("sk-fail");
+
+    const noKeychain = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+    });
+    expect(noKeychain.runtime.persistSessionKey).toBeUndefined();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("provider Connect persists to the keychain only after a successful switch", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-connect-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--no-session"]),
+      { KERN_CONFIG_DIR: dir },
+      dir,
+      { allowUnconfigured: true },
+    );
+    const { agent } = fakeAgent();
+    const saved = new Map<string, string>();
+    const handle = createCliRuntime({
+      cfg,
+      agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+      keychainSave: (name, secret) => saved.set(name, secret),
+    });
+    const notices: string[] = [];
+    const errors: string[] = [];
+    const model = {
+      addNotice: (notice: { lines?: string[] }) => notices.push((notice.lines ?? []).join("\n")),
+      addError: (message: string) => errors.push(message),
+    } as unknown as TuiModel;
+    const info = { version: "", model: "none", mode: "auto", cwd: dir } as unknown as TuiHeaderInfo;
+    const ctx = {
+      agent,
+      info,
+      runtime: handle.runtime,
+      model,
+      write: () => {},
+      finish: () => {},
+      clearConversation: () => {},
+    } as unknown as TuiCommandContext;
+    const menu = new ProviderMenu();
+
+    expect(
+      await connectProviderFromMenu(menu, ctx, {
+        name: "missing-provider",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        apiKey: "sk-new",
+        model: "m",
+      }),
+    ).toBe("error");
+    expect(saved.size).toBe(0);
+    expect(handle.sessionKeys.get("ANTHROPIC_API_KEY")).toBeUndefined();
+
+    expect(
+      await connectProviderFromMenu(menu, ctx, {
+        name: "anthropic",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        apiKey: "sk-new",
+        model: "claude-test",
+      }),
+    ).toBe("connected");
+    expect(saved.get("ANTHROPIC_API_KEY")).toBe("sk-new");
+    expect(handle.sessionKeys.get("ANTHROPIC_API_KEY")).toBe("sk-new");
+    expect(notices.at(-1)).toContain("saved to OS keychain");
+
+    expect(
+      await connectProviderFromMenu(menu, ctx, {
+        name: "missing-provider",
+        apiKeyEnv: "ANTHROPIC_API_KEY",
+        apiKey: "sk-fail",
+        model: "m",
+      }),
+    ).toBe("error");
+    expect(saved.get("ANTHROPIC_API_KEY")).toBe("sk-new");
+    expect(handle.sessionKeys.get("ANTHROPIC_API_KEY")).toBe("sk-new");
+    expect(errors).toEqual([]);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
