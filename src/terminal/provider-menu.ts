@@ -17,7 +17,7 @@ export interface ProviderMenuKey {
 
 export type ProviderMenuAction =
   | { action: "close" }
-  | { action: "switch"; name: string }
+  | { action: "switch"; name: string; model?: string }
   | { action: "save"; name: string; def: CustomProviderDef }
   | { action: "fetch-models"; request: ModelFetchRequest }
   | { action: "connect"; name: string; apiKeyEnv: string; apiKey: string; model?: string }
@@ -162,7 +162,9 @@ export class ProviderMenu {
         : "up/down move · enter select · esc close";
     }
     if (this.mode === "key") {
-      return "tab field · enter connect · memory only · esc back";
+      return this.pendingProvider?.available
+        ? "type model · enter connect · esc back"
+        : "tab field · enter connect · memory only · esc back";
     }
     if (this.mode === "models") {
       const controls = "up/down move · enter choose · esc back";
@@ -340,7 +342,16 @@ export class ProviderMenu {
   }
 
   private trySelectProvider(choice: ProviderChoice): ProviderMenuAction {
-    if (choice.available) return { action: "switch", name: choice.name };
+    if (choice.available) {
+      if (choice.defaultModel.trim()) return { action: "switch", name: choice.name };
+      this.pendingProvider = { ...choice };
+      this.keyInput = "";
+      this.keyModel = "";
+      this.keyField = 1;
+      this.mode = "key";
+      this.error = undefined;
+      return null;
+    }
     if (choice.needsBaseUrl) {
       this.error = `provider "${choice.name}" needs --base-url or KERN_BASE_URL`;
       return null;
@@ -409,8 +420,10 @@ export class ProviderMenu {
         return null;
       }
       if (key.name === "tab" || key.name === "up" || key.name === "down" || key.name === "shift-tab") {
-        this.keyField = this.keyField === 0 ? 1 : 0;
-        this.error = undefined;
+        if (!this.pendingProvider?.available) {
+          this.keyField = this.keyField === 0 ? 1 : 0;
+          this.error = undefined;
+        }
         return null;
       }
       if (key.name === "text" || key.name === "paste") {
@@ -430,17 +443,22 @@ export class ProviderMenu {
         return null;
       }
       if (key.name === "enter") {
+        const pending = this.pendingProvider;
+        if (!pending) return null;
+        const model = this.keyModel.trim();
+        if (pending.available) {
+          this.error = undefined;
+          return { action: "switch", name: pending.name, ...(model ? { model } : {}) };
+        }
         const apiKey = this.keyInput.trim();
         if (!apiKey) {
           this.error = "API key is required";
           return null;
         }
-        const pending = this.pendingProvider;
-        if (!pending?.apiKeyEnv) {
+        if (!pending.apiKeyEnv) {
           this.error = "provider is not ready for API key setup";
           return null;
         }
-        const model = this.keyModel.trim();
         this.error = undefined;
         return {
           action: "connect",
@@ -638,19 +656,26 @@ export class ProviderMenu {
       };
       fieldRow("Provider", pending?.name ?? "");
       fieldRow("Key env", pending?.apiKeyEnv ?? "", true);
-      const masked = this.keyInput ? "••••••••" : "(enter API key)";
+      const needsKey = !pending?.available;
+      const masked = needsKey
+        ? this.keyInput
+          ? "••••••••"
+          : "(enter API key)"
+        : "(not required)";
       addRow(
-        `${this.keyField === 0 ? ">" : " "} ${"API key".padEnd(12, " ")} ${masked}`,
-        this.keyField === 0 ? "selected" : "normal",
-        this.keyField === 0,
+        `${this.keyField === 0 && needsKey ? ">" : " "} ${"API key".padEnd(12, " ")} ${masked}`,
+        needsKey ? (this.keyField === 0 ? "selected" : "normal") : "muted",
+        needsKey && this.keyField === 0,
       );
-      const modelValue = this.keyModel || pending?.defaultModel || "(optional)";
+      const modelValue =
+        this.keyModel ||
+        (pending?.defaultModel ? `(default: ${pending.defaultModel})` : "(optional)");
       addRow(
         `${this.keyField === 1 ? ">" : " "} ${"Model".padEnd(12, " ")} ${modelValue}`,
         this.keyField === 1 ? "selected" : "normal",
         this.keyField === 1,
       );
-      addRow("  key stays in memory for this session only", "muted");
+      if (needsKey) addRow("  key stays in memory for this session only", "muted");
       if (this.error) addRow(this.error, "error");
     } else if (this.mode === "models") {
       if (this.modelTruncated || this.modelTotal > this.models.length) {

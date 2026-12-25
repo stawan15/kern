@@ -1253,6 +1253,16 @@ test("switchProviderFromMenu supports provider named add and keeps menu open on 
   expect(keepOpen.error).toBe('provider "local" needs a model: use /provider local <model>');
   expect(failed.runtime.provider).toBe("openai");
   expect(failed.model.items.some((item) => item.kind === "error")).toBe(false);
+
+  const keyKeep = new ProviderMenu();
+  keyKeep.mode = "key";
+  expect(await switchProviderFromMenu(keyKeep, failed.ctx, "local")).toBe(false);
+  expect(keyKeep.error).toBe(
+    'provider "local" needs a model: enter it in the Model field and press Enter',
+  );
+  switched.length = 0;
+  expect(await switchProviderFromMenu(menu, h.ctx, "add", "explicit-model")).toBe(true);
+  expect(switched).toEqual([{ name: "add", model: "explicit-model" }]);
 });
 
 test("connects the model field through switchProvider and setup blocks turns", async () => {

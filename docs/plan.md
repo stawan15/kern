@@ -233,11 +233,13 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     providers (`custom` appears only when a base URL is configured), with
     default models/status; quick Connect provider screen with masked
     session-only API key and editable Model field (Tab/Up/Down toggles;
-    supports custom providers without a default model); connect itself makes
+    supports custom providers without a default model, including already-keyed
+    ones); connect itself makes
     no API request (switching to opencode-go still starts normal opt-out
     quota polling); locked setup menu on first interactive TUI run without a
-    provider key (uses trimmed --provider/KERN_PROVIDER and honors --model for
-    the requested provider only); plus Add provider form (Name, Protocol,
+    provider key (uses trimmed --provider/KERN_PROVIDER; startup --model
+    applies only to the requested provider, KERN_MODEL stays global); plus Add
+    provider form (Name, Protocol,
     Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
     keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
     errors shown in panel and kept visible on short terminals, saves merged

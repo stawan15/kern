@@ -1311,11 +1311,12 @@ export async function switchTuiProvider(
   return result;
 }
 
-function switchErrorMessage(providerName: string, error: unknown): string {
+function switchErrorMessage(providerName: string, error: unknown, mode?: string): string {
   const message = errorMessage(error);
-  return /no model selected/i.test(message)
-    ? `provider "${providerName}" needs a model: use /provider ${providerName} <model>`
-    : message;
+  if (!/no model selected/i.test(message)) return message;
+  return mode === "key"
+    ? `provider "${providerName}" needs a model: enter it in the Model field and press Enter`
+    : `provider "${providerName}" needs a model: use /provider ${providerName} <model>`;
 }
 
 /**
@@ -1327,9 +1328,10 @@ export async function switchProviderFromMenu(
   menu: ProviderMenu,
   ctx: TuiCommandContext,
   providerName: string,
+  providerModel?: string,
 ): Promise<boolean> {
   try {
-    await switchTuiProvider(ctx, providerName);
+    await switchTuiProvider(ctx, providerName, providerModel);
     ctx.model.addNotice({
       title: "Provider",
       lines: [`switched to ${ctx.info.model}`],
@@ -1338,7 +1340,7 @@ export async function switchProviderFromMenu(
     });
     return true;
   } catch (error) {
-    menu.setError(switchErrorMessage(providerName, error));
+    menu.setError(switchErrorMessage(providerName, error, menu.mode));
     return false;
   }
 }
@@ -1366,7 +1368,7 @@ export async function connectProviderFromMenu(
   try {
     await switchTuiProvider(ctx, request.name, request.model);
   } catch (error) {
-    menu.setError(switchErrorMessage(request.name, error));
+    menu.setError(switchErrorMessage(request.name, error, menu.mode));
     return "error";
   }
   menu.keyInput = "";
@@ -2209,7 +2211,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const name = result.name;
           const menu = providerMenu;
           switchingProvider = true;
-          void switchProviderFromMenu(menu, commandContext(), name)
+          void switchProviderFromMenu(menu, commandContext(), name, result.model)
             .then((switched) => {
               if (switched && !finished) {
                 setupRequired = false;

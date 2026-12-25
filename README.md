@@ -281,8 +281,10 @@ unconfigured ones show `(enter API key)` and open a **Connect provider**
 screen where typing or pasting the key (masked) and pressing Enter stores it
 in memory for this session and switches immediately. Tab/Up/Down toggles
 between the API key and editable Model field, so a custom provider without a
-default model can be connected in the same step; explicit `--model`/`KERN_MODEL`
-is honored when its provider is selected. Up/Down moves in the list, Enter
+default model can be connected in the same step (an already-keyed provider
+without a default model opens the same Model field prompt). Explicit `--model`
+is honored when its provider is selected; `KERN_MODEL` remains a global
+override for whichever provider is chosen. Up/Down moves in the list, Enter
 selects/connects, Esc goes back (or closes from the list), and Ctrl-C closes.
 If Kern starts on an interactive TTY with no provider configured, the menu
 opens locked on the provider (with `openai` preselected unless `--provider`/

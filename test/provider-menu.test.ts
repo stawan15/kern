@@ -105,6 +105,7 @@ test("ProviderMenu prompts for a session-only API key and connects on Enter", ()
   expect(text).toContain("anthropic");
   expect(text).toContain("ANTHROPIC_API_KEY");
   expect(text).toContain("API key");
+  expect(text).toContain("(default: claude)");
   expect(text).toContain("memory for this session only");
   expect(panel.lines[panel.focus]).toContain("API key");
   for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
@@ -161,7 +162,7 @@ test("ProviderMenu prompts for a session-only API key and connects on Enter", ()
   expect(noBase.error).toContain("not configured");
 });
 
-test("ProviderMenu Connect screen supports a model override and bounds key input", () => {
+test("ProviderMenu accepts a model override and bounds key input", () => {
   const customChoices: ProviderChoice[] = [
     {
       name: "acme",
@@ -217,6 +218,44 @@ test("ProviderMenu Connect screen supports a model override and bounds key input
   expect(menu.keyInput).toBe("");
   expect(menu.keyModel).toBe("");
   expect(menu.keyField).toBe(0);
+
+  const availableNoModel: ProviderChoice[] = [
+    {
+      name: "keyed",
+      protocol: "openai",
+      defaultModel: "",
+      available: true,
+      custom: true,
+      apiKeyEnv: "KEYED_API_KEY",
+    },
+  ];
+  const modelOnly = new ProviderMenu();
+  expect(modelOnly.selectProvider("keyed", availableNoModel, "openai")).toBe(true);
+  expect(modelOnly.handleKey({ name: "enter" }, availableNoModel, "openai")).toBeNull();
+  expect(modelOnly.mode).toBe("key");
+  expect(modelOnly.keyField).toBe(1);
+  expect(modelOnly.hint()).toContain("type model");
+  expect(modelOnly.hint()).not.toContain("memory only");
+  const modelOnlyPanel = modelOnly.renderPanel(60, plain, availableNoModel, "openai");
+  const modelOnlyText = modelOnlyPanel.lines.join("\n");
+  expect(modelOnlyText).toContain("(not required)");
+  expect(modelOnlyText).toContain("(optional)");
+  expect(modelOnlyPanel.lines[modelOnlyPanel.focus]).toContain("Model");
+  expect(modelOnly.handleKey({ name: "tab" }, availableNoModel, "openai")).toBeNull();
+  expect(modelOnly.keyField).toBe(1);
+  modelOnly.handleKey({ name: "text", text: "typed-model" }, availableNoModel, "openai");
+  expect(modelOnly.handleKey({ name: "enter" }, availableNoModel, "openai")).toEqual({
+    action: "switch",
+    name: "keyed",
+    model: "typed-model",
+  });
+  const modelOnlyDefault = new ProviderMenu();
+  expect(modelOnlyDefault.selectProvider("keyed", availableNoModel, "openai")).toBe(true);
+  expect(modelOnlyDefault.handleKey({ name: "enter" }, availableNoModel, "openai")).toBeNull();
+  expect(modelOnlyDefault.handleKey({ name: "enter" }, availableNoModel, "openai")).toEqual({
+    action: "switch",
+    name: "keyed",
+  });
 });
 
 test("ProviderMenu form edits fields, toggles selects, validates and saves", async () => {
