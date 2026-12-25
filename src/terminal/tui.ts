@@ -1351,7 +1351,7 @@ export async function switchProviderFromMenu(
 export async function connectProviderFromMenu(
   menu: ProviderMenu,
   ctx: TuiCommandContext,
-  request: { name: string; apiKeyEnv: string; apiKey: string },
+  request: { name: string; apiKeyEnv: string; apiKey: string; model?: string },
 ): Promise<"connected" | "error" | "unavailable"> {
   if (!ctx.runtime.setSessionKey || !ctx.runtime.switchProvider) {
     menu.setError("connecting providers is not available");
@@ -1364,7 +1364,7 @@ export async function connectProviderFromMenu(
     return "error";
   }
   try {
-    await switchTuiProvider(ctx, request.name);
+    await switchTuiProvider(ctx, request.name, request.model);
   } catch (error) {
     menu.setError(switchErrorMessage(request.name, error));
     return "error";
@@ -1761,6 +1761,26 @@ export function shouldUseTui(
   return true;
 }
 
+/** True while interactive first-run provider setup is still incomplete. */
+export function setupBlocksTurn(setupRequired: boolean, provider: string): boolean {
+  return setupRequired || provider.trim().length === 0;
+}
+
+/** Locked first-run setup exits on close; ordinary menus just close. */
+export function providerMenuCloseAction(setupRequired: boolean): "exit" | "close" {
+  return setupRequired ? "exit" : "close";
+}
+
+/** Ctrl-C exits locked setup, Esc cancels an in-flight model fetch. */
+export function modelFetchCancelAction(
+  keyName: string,
+  setupRequired: boolean,
+): "exit" | "close" | "cancel" | null {
+  if (keyName === "ctrl-c") return setupRequired ? "exit" : "close";
+  if (keyName === "esc") return "cancel";
+  return null;
+}
+
 export async function runTui(opts: TuiOptions): Promise<number> {
   const stdin = process.stdin;
   const stdout = process.stdout;
@@ -1798,16 +1818,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   opts.info.mode = opts.agent.getMode();
   if (setupRequired) {
-    const menu = new ProviderMenu("list", { locked: true });
-    providerMenu = menu;
-    const choices = opts.runtime.listProviders?.() ?? [];
-    const preferred = opts.setupProvider || "openai";
-    if (!menu.selectProvider(preferred, choices, opts.runtime.provider)) {
-      const fallback = choices.find(
-        (choice) => !choice.available && choice.apiKeyEnv && !choice.needsBaseUrl,
-      );
-      if (fallback) menu.selectProvider(fallback.name, choices, opts.runtime.provider);
-    }
+    providerMenu = createSetupMenu();
   }
   if (opts.usage) {
     usagePoller = new UsagePoller({
@@ -2033,6 +2044,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   async function runTurn(text: string): Promise<void> {
+    if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
+      if (setupRequired && !providerMenu) {
+        providerMenu = createSetupMenu();
+        model.scrollOffset = 0;
+      }
+      safeRender();
+      return;
+    }
     model.welcome = false;
     model.pushItem({ kind: "user", text });
     model.busy = true;
@@ -2064,8 +2083,21 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }
   }
 
+  function createSetupMenu(): ProviderMenu {
+    const menu = new ProviderMenu("list", { locked: true });
+    const choices = opts.runtime.listProviders?.() ?? [];
+    const preferred = (opts.setupProvider ?? "openai").trim() || "openai";
+    if (!menu.selectProvider(preferred, choices, opts.runtime.provider)) {
+      const fallback = choices.find(
+        (choice) => !choice.available && choice.apiKeyEnv && !choice.needsBaseUrl,
+      );
+      if (fallback) menu.selectProvider(fallback.name, choices, opts.runtime.provider);
+    }
+    return menu;
+  }
+
   function showProviderMenu(startInForm = false): void {
-    providerMenu = new ProviderMenu(startInForm ? "form" : "list");
+    providerMenu = new ProviderMenu(startInForm ? "form" : "list", { locked: setupRequired });
     model.scrollOffset = 0;
     safeRender();
   }
@@ -2115,6 +2147,18 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         });
       return;
     }
+    if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
+      if (setupRequired) {
+        if (!providerMenu) {
+          providerMenu = createSetupMenu();
+          model.scrollOffset = 0;
+        }
+      } else {
+        model.addError("no provider connected · use /provider to choose one");
+      }
+      safeRender();
+      return;
+    }
     void runTurn(text).catch((error: unknown) => {
       model.busy = false;
       controller = undefined;
@@ -2130,11 +2174,16 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     for (const key of keys) {
       if (finished) return;
       if (fetchingModels) {
-        if (key.name === "esc" || key.name === "ctrl-c") {
+        const cancel = modelFetchCancelAction(key.name, setupRequired);
+        if (cancel) {
           modelFetchController?.abort();
           modelFetchController = undefined;
           fetchingModels = false;
-          if (key.name === "ctrl-c") providerMenu = undefined;
+          if (cancel === "exit") {
+            finish(0);
+            return;
+          }
+          if (cancel === "close") providerMenu = undefined;
           else providerMenu?.cancelModelFetch();
           safeRender();
         }
@@ -2148,7 +2197,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           opts.runtime.provider,
         );
         if (result?.action === "close") {
-          if (setupRequired) {
+          if (providerMenuCloseAction(setupRequired) === "exit") {
             finish(0);
             return;
           }
@@ -2186,6 +2235,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
             name: result.name,
             apiKeyEnv: result.apiKeyEnv,
             apiKey: result.apiKey,
+            ...(result.model ? { model: result.model } : {}),
           })
             .then((status) => {
               if (status === "connected" && !finished) {

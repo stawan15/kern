@@ -20,7 +20,7 @@ export type ProviderMenuAction =
   | { action: "switch"; name: string }
   | { action: "save"; name: string; def: CustomProviderDef }
   | { action: "fetch-models"; request: ModelFetchRequest }
-  | { action: "connect"; name: string; apiKeyEnv: string; apiKey: string }
+  | { action: "connect"; name: string; apiKeyEnv: string; apiKey: string; model?: string }
   | null;
 
 export interface ProviderMenuForm {
@@ -101,6 +101,8 @@ export class ProviderMenu {
   error?: string;
   pendingProvider?: ProviderChoice;
   keyInput = "";
+  keyModel = "";
+  keyField: 0 | 1 = 0;
   modelLoading = false;
   models: string[] = [];
   modelTotal = 0;
@@ -119,8 +121,9 @@ export class ProviderMenu {
 
   /** Moves the list cursor to a provider by name, if present. */
   selectProvider(name: string, choices: ProviderChoice[], currentProvider: string): boolean {
+    const target = name.trim();
     const items = this.listItems(choices, currentProvider);
-    const index = items.findIndex((item) => item.kind === "provider" && item.choice.name === name);
+    const index = items.findIndex((item) => item.kind === "provider" && item.choice.name === target);
     if (index < 0) return false;
     this.selected = index;
     return true;
@@ -159,7 +162,7 @@ export class ProviderMenu {
         : "up/down move · enter select · esc close";
     }
     if (this.mode === "key") {
-      return "type/paste key · enter connect · memory only · esc back";
+      return "tab field · enter connect · memory only · esc back";
     }
     if (this.mode === "models") {
       const controls = "up/down move · enter choose · esc back";
@@ -240,7 +243,7 @@ export class ProviderMenu {
   }
 
   private appendKeyText(text: string): void {
-    const clean = text.replace(/[^\x21-\x7e]/g, "");
+    const clean = sanitizeTerminalText(text).replace(/[^\x21-\x7e]/g, "");
     if (!clean) return;
     this.keyInput = graphemes(this.keyInput + clean).slice(0, MAX_KEY_GRAPHEMES).join("");
     this.error = undefined;
@@ -250,6 +253,20 @@ export class ProviderMenu {
     const parts = graphemes(this.keyInput);
     parts.pop();
     this.keyInput = parts.join("");
+    this.error = undefined;
+  }
+
+  private appendKeyModelText(text: string): void {
+    const clean = sanitizeTerminalText(text.replace(/[\r\n\t]+/g, " "));
+    if (!clean) return;
+    this.keyModel = graphemes(this.keyModel + clean).slice(0, MAX_FIELD_GRAPHEMES).join("");
+    this.error = undefined;
+  }
+
+  private deleteLastKeyModelGrapheme(): void {
+    const parts = graphemes(this.keyModel);
+    parts.pop();
+    this.keyModel = parts.join("");
     this.error = undefined;
   }
 
@@ -334,6 +351,8 @@ export class ProviderMenu {
     }
     this.pendingProvider = { ...choice };
     this.keyInput = "";
+    this.keyModel = "";
+    this.keyField = 0;
     this.mode = "key";
     this.error = undefined;
     return null;
@@ -384,19 +403,29 @@ export class ProviderMenu {
         this.mode = "list";
         this.pendingProvider = undefined;
         this.keyInput = "";
+        this.keyModel = "";
+        this.keyField = 0;
+        this.error = undefined;
+        return null;
+      }
+      if (key.name === "tab" || key.name === "up" || key.name === "down" || key.name === "shift-tab") {
+        this.keyField = this.keyField === 0 ? 1 : 0;
         this.error = undefined;
         return null;
       }
       if (key.name === "text" || key.name === "paste") {
-        this.appendKeyText(key.text ?? "");
+        if (this.keyField === 0) this.appendKeyText(key.text ?? "");
+        else this.appendKeyModelText(key.text ?? "");
         return null;
       }
       if (key.name === "backspace") {
-        this.deleteLastKeyGrapheme();
+        if (this.keyField === 0) this.deleteLastKeyGrapheme();
+        else this.deleteLastKeyModelGrapheme();
         return null;
       }
       if (key.name === "ctrl-u") {
-        this.keyInput = "";
+        if (this.keyField === 0) this.keyInput = "";
+        else this.keyModel = "";
         this.error = undefined;
         return null;
       }
@@ -411,12 +440,14 @@ export class ProviderMenu {
           this.error = "provider is not ready for API key setup";
           return null;
         }
+        const model = this.keyModel.trim();
         this.error = undefined;
         return {
           action: "connect",
           name: pending.name,
           apiKeyEnv: pending.apiKeyEnv,
           apiKey,
+          ...(model ? { model } : {}),
         };
       }
       return null;
@@ -606,10 +637,19 @@ export class ProviderMenu {
         addRow(`  ${label.padEnd(12, " ")} ${value}`, muted ? "muted" : "normal");
       };
       fieldRow("Provider", pending?.name ?? "");
-      fieldRow("Model", pending?.defaultModel || "(set model later)", true);
       fieldRow("Key env", pending?.apiKeyEnv ?? "", true);
       const masked = this.keyInput ? "••••••••" : "(enter API key)";
-      addRow(`> ${"API key".padEnd(12, " ")} ${masked}`, "selected", true);
+      addRow(
+        `${this.keyField === 0 ? ">" : " "} ${"API key".padEnd(12, " ")} ${masked}`,
+        this.keyField === 0 ? "selected" : "normal",
+        this.keyField === 0,
+      );
+      const modelValue = this.keyModel || pending?.defaultModel || "(optional)";
+      addRow(
+        `${this.keyField === 1 ? ">" : " "} ${"Model".padEnd(12, " ")} ${modelValue}`,
+        this.keyField === 1 ? "selected" : "normal",
+        this.keyField === 1,
+      );
       addRow("  key stays in memory for this session only", "muted");
       if (this.error) addRow(this.error, "error");
     } else if (this.mode === "models") {

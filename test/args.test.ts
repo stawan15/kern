@@ -142,6 +142,23 @@ test("buildRuntimeConfig can defer missing provider credentials for interactive 
       allowUnconfigured: true,
     }).needsProviderSetup,
   ).toBe(false);
+
+  const flagged = buildRuntimeConfig(
+    parseArgs(["--provider", " anthropic ", "--model", " claude-x "]),
+    env,
+    "/tmp",
+    { allowUnconfigured: true },
+  );
+  expect(flagged.requestedProvider).toBe("anthropic");
+  expect(flagged.pendingModel).toBe("claude-x");
+  const envProvider = buildRuntimeConfig(
+    parseArgs([]),
+    { ...env, KERN_PROVIDER: " anthropic " },
+    "/tmp",
+    { allowUnconfigured: true },
+  );
+  expect(envProvider.requestedProvider).toBe("anthropic");
+  expect(envProvider.pendingModel).toBeUndefined();
 });
 
 test("buildRuntimeConfig validates conflicting session flags", () => {

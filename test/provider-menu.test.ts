@@ -80,7 +80,7 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(send(menu, ["esc"])).toBeNull();
   expect(menu.mode).toBe("list");
 
-  expect(menu.selectProvider("openai", choices, "old-current")).toBe(true);
+  expect(menu.selectProvider(" openai ", choices, "old-current")).toBe(true);
   expect(menu.selected).toBe(1);
   expect(menu.selectProvider("missing", choices, "old-current")).toBe(false);
 
@@ -159,6 +159,64 @@ test("ProviderMenu prompts for a session-only API key and connects on Enter", ()
   expect(noBase.handleKey({ name: "enter" }, needsBase, "custom")).toBeNull();
   expect(noBase.mode).toBe("list");
   expect(noBase.error).toContain("not configured");
+});
+
+test("ProviderMenu Connect screen supports a model override and bounds key input", () => {
+  const customChoices: ProviderChoice[] = [
+    {
+      name: "acme",
+      protocol: "openai",
+      defaultModel: "",
+      available: false,
+      custom: true,
+      apiKeyEnv: "ACME_KEY",
+    },
+  ];
+  const menu = new ProviderMenu();
+  expect(menu.selectProvider("acme", customChoices, "openai")).toBe(true);
+  expect(menu.handleKey({ name: "enter" }, customChoices, "openai")).toBeNull();
+  expect(menu.mode).toBe("key");
+  expect(menu.keyField).toBe(0);
+  const initialPanel = menu.renderPanel(60, plain, customChoices, "openai");
+  expect(initialPanel.lines.join("\n")).toContain("(optional)");
+  expect(initialPanel.lines[initialPanel.focus]).toContain("API key");
+
+  expect(menu.handleKey({ name: "text", text: "sk-acme-secret" }, customChoices, "openai")).toBeNull();
+  expect(menu.handleKey({ name: "tab" }, customChoices, "openai")).toBeNull();
+  expect(menu.keyField).toBe(1);
+  const modelPanel = menu.renderPanel(60, plain, customChoices, "openai");
+  expect(modelPanel.lines[modelPanel.focus]).toContain("Model");
+  menu.handleKey({ name: "text", text: "acme-model " }, customChoices, "openai");
+  expect(menu.keyModel).toBe("acme-model ");
+  expect(menu.handleKey({ name: "backspace" }, customChoices, "openai")).toBeNull();
+  expect(menu.keyModel).toBe("acme-model");
+  const action = menu.handleKey({ name: "enter" }, customChoices, "openai");
+  expect(action).toEqual({
+    action: "connect",
+    name: "acme",
+    apiKeyEnv: "ACME_KEY",
+    apiKey: "sk-acme-secret",
+    model: "acme-model",
+  });
+  expect(menu.handleKey({ name: "ctrl-u" }, customChoices, "openai")).toBeNull();
+  expect(menu.keyModel).toBe("");
+  expect(menu.handleKey({ name: "up" }, customChoices, "openai")).toBeNull();
+  expect(menu.keyField).toBe(0);
+  expect(menu.handleKey({ name: "ctrl-u" }, customChoices, "openai")).toBeNull();
+  expect(menu.keyInput).toBe("");
+
+  menu.handleKey(
+    { name: "paste", text: `\x1b[31m ${"k".repeat(600)}\n` },
+    customChoices,
+    "openai",
+  );
+  expect(menu.keyInput.length).toBe(512);
+  expect(menu.keyInput).toBe("k".repeat(512));
+  menu.handleKey({ name: "esc" }, customChoices, "openai");
+  expect(menu.mode).toBe("list");
+  expect(menu.keyInput).toBe("");
+  expect(menu.keyModel).toBe("");
+  expect(menu.keyField).toBe(0);
 });
 
 test("ProviderMenu form edits fields, toggles selects, validates and saves", async () => {

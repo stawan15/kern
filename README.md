@@ -274,17 +274,23 @@ model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
 a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
 The transcript viewport streams markdown, tool lines and receipts; a
 full-width input box and status footer anchor the bottom. `/provider` opens a
-keyboard provider menu overlay listing every built-in preset and custom
-provider: configured providers switch with Enter; unconfigured ones show
-`(enter API key)` and open a **Connect provider** screen where typing or
-pasting the key (masked) and pressing Enter stores it in memory for this
-session and switches immediately. Up/Down moves, Enter selects/connects, Esc
-goes back (or closes from the list), and Ctrl-C closes. If Kern starts on an
-interactive TTY with no provider configured, the menu opens locked on the
-provider (with `openai` preselected unless `--provider` was given); Esc does
-not dismiss it and Ctrl-C quits. Keys are shown only as bullets, are never
-written to disk or logs, and are added to session/bash redaction. The list
-also has `+ Add provider` for the form with Name, Protocol, Base
+keyboard provider menu overlay listing built-in provider presets and custom
+providers (`custom` appears only when `--base-url`/`KERN_BASE_URL` is set;
+otherwise use `+ Add provider`): configured providers switch with Enter;
+unconfigured ones show `(enter API key)` and open a **Connect provider**
+screen where typing or pasting the key (masked) and pressing Enter stores it
+in memory for this session and switches immediately. Tab/Up/Down toggles
+between the API key and editable Model field, so a custom provider without a
+default model can be connected in the same step; explicit `--model`/`KERN_MODEL`
+is honored when its provider is selected. Up/Down moves in the list, Enter
+selects/connects, Esc goes back (or closes from the list), and Ctrl-C closes.
+If Kern starts on an interactive TTY with no provider configured, the menu
+opens locked on the provider (with `openai` preselected unless `--provider`/
+`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Keys
+are shown only as bullets (visible ASCII without spaces), are never written
+to disk or logs, and are added to session/bash redaction. Connecting itself
+makes no API request; if you connect `opencode-go`, the usual opt-out quota
+lookup starts. The list also has `+ Add provider` for the form with Name, Protocol, Base
 URL, API key env, Default model, Fetch models, Effort, Save and Cancel:
 Tab/Up/Down or Shift+Tab moves fields, typing edits text fields, Enter advances
 text fields, toggles the Protocol/Effort selectors, starts Fetch models, or

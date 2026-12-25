@@ -12,9 +12,12 @@ import {
   createTuiRenderCache,
   fetchModelsFromMenu,
   formatUsageSummary,
+  modelFetchCancelAction,
   osc52Copy,
+  providerMenuCloseAction,
   renderTuiFrame,
   runTuiCommand,
+  setupBlocksTurn,
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
@@ -1250,6 +1253,39 @@ test("switchProviderFromMenu supports provider named add and keeps menu open on 
   expect(keepOpen.error).toBe('provider "local" needs a model: use /provider local <model>');
   expect(failed.runtime.provider).toBe("openai");
   expect(failed.model.items.some((item) => item.kind === "error")).toBe(false);
+});
+
+test("connects the model field through switchProvider and setup blocks turns", async () => {
+  const switched: Array<{ name: string; model?: string }> = [];
+  const h = makeCommandContext({
+    setSessionKey: () => {},
+    switchProvider: async (name, model) => {
+      switched.push({ name, ...(model ? { model } : {}) });
+      return { provider: name, model: model ?? "claude-sonnet-4-5" };
+    },
+  });
+  const menu = new ProviderMenu();
+  expect(
+    await connectProviderFromMenu(menu, h.ctx, {
+      name: "anthropic",
+      apiKeyEnv: "ANTHROPIC_API_KEY",
+      apiKey: "sk-ant-session",
+      model: "claude-custom",
+    }),
+  ).toBe("connected");
+  expect(switched).toEqual([{ name: "anthropic", model: "claude-custom" }]);
+  expect(h.runtime.model).toBe("claude-custom");
+  expect(setupBlocksTurn(true, "")).toBe(true);
+  expect(setupBlocksTurn(false, "")).toBe(true);
+  expect(setupBlocksTurn(false, "   ")).toBe(true);
+  expect(setupBlocksTurn(false, "openai")).toBe(false);
+  expect(providerMenuCloseAction(true)).toBe("exit");
+  expect(providerMenuCloseAction(false)).toBe("close");
+  expect(modelFetchCancelAction("ctrl-c", true)).toBe("exit");
+  expect(modelFetchCancelAction("ctrl-c", false)).toBe("close");
+  expect(modelFetchCancelAction("esc", true)).toBe("cancel");
+  expect(modelFetchCancelAction("esc", false)).toBe("cancel");
+  expect(modelFetchCancelAction("down", true)).toBeNull();
 });
 
 test("connectProviderFromMenu stores the key in memory and switches provider", async () => {

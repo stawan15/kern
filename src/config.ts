@@ -16,6 +16,10 @@ export interface RuntimeConfig {
   provider: ResolvedProvider;
   /** True for an interactive TUI started without a usable provider key. */
   needsProviderSetup: boolean;
+  /** Provider explicitly requested via --provider or KERN_PROVIDER (trimmed). */
+  requestedProvider?: string;
+  /** Startup --model override held until the first successful setup connect. */
+  pendingModel?: string;
   customProviders: Record<string, CustomProviderDef>;
   baseUrl?: string;
   mode: Mode;
@@ -82,6 +86,7 @@ export function buildRuntimeConfig(
 
   const resolvedConfigDir = configDir(env);
   const customProviders = loadCustomProviders(resolvedConfigDir);
+  const requestedProvider = (options.provider ?? env.KERN_PROVIDER ?? "").trim();
   let provider: ResolvedProvider;
   let needsProviderSetup = false;
   try {
@@ -110,9 +115,12 @@ export function buildRuntimeConfig(
     if (parsed !== "off") effort = parsed;
   }
 
+  const pendingModel = needsProviderSetup ? options.model?.trim() : undefined;
   return {
     provider,
     needsProviderSetup,
+    ...(requestedProvider ? { requestedProvider } : {}),
+    ...(pendingModel ? { pendingModel } : {}),
     customProviders,
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,

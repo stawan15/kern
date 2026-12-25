@@ -2,7 +2,7 @@
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
-import { buildRuntimeConfig } from "./config.ts";
+import { buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import {
   createModelFetcher,
   ModelCatalog,
@@ -27,6 +27,99 @@ import type { Message } from "./types.ts";
 import { fetchOpenCodeGoUsage } from "./usage.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
+
+export interface CliRuntimeFactoryOptions {
+  cfg: RuntimeConfig;
+  agent: Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId">;
+  store: SessionStore;
+  secrets: string[];
+  sessionBox: { session?: SessionWriter };
+  env?: Record<string, string | undefined>;
+  modelCatalog?: ModelCatalog;
+}
+
+export interface CliRuntimeHandle {
+  runtime: ReplRuntime;
+  effectiveEnv: () => Record<string, string | undefined>;
+  sessionKeys: SessionKeyStore;
+}
+
+/** Builds the TUI/REPL runtime and session-key wiring independently of main(). */
+export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHandle {
+  const { cfg, agent, store, secrets, sessionBox } = opts;
+  const modelCatalog = opts.modelCatalog ?? new ModelCatalog();
+  const sessionKeys = new SessionKeyStore(opts.env ?? process.env);
+  const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
+  let pendingModel = cfg.pendingModel;
+
+  let runtime: ReplRuntime;
+  runtime = {
+    cwd: cfg.cwd,
+    provider: cfg.needsProviderSetup ? "" : cfg.provider.name,
+    model: cfg.needsProviderSetup ? "" : cfg.provider.model,
+    ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+    store,
+    secrets,
+    noSession: cfg.noSession,
+    allowSensitive: cfg.allowSensitive,
+    bashSandbox: cfg.bashSandbox,
+    ...(cfg.effort ? { effort: cfg.effort } : {}),
+    listProviders: () =>
+      listProviderChoices({
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+        ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+      }),
+    setSessionKey: (envName, apiKey) => {
+      const value = sessionKeys.set(envName, apiKey);
+      if (!secrets.includes(value)) secrets.push(value);
+    },
+    switchProvider: async (name, model) => {
+      const providerName = name.trim();
+      const appliesPending =
+        model === undefined &&
+        pendingModel !== undefined &&
+        (!cfg.requestedProvider || cfg.requestedProvider === providerName);
+      const chosenModel = model ?? (appliesPending ? pendingModel : undefined);
+      const resolved = resolveProviderSwitch({
+        name: providerName,
+        ...(chosenModel ? { model: chosenModel } : {}),
+        ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+      });
+      const nextProvider = createProvider(resolved);
+      if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
+      let created: SessionWriter | undefined;
+      if (!sessionBox.session && !cfg.noSession) {
+        created = await store.create(
+          { cwd: cfg.cwd, provider: resolved.name, model: resolved.model },
+          secrets,
+        );
+      }
+      agent.setProvider(nextProvider);
+      agent.setModel(resolved.model);
+      if (created) {
+        sessionBox.session = created;
+        agent.setSession(created);
+        agent.setSessionId(providerSessionId(created.id));
+        runtime.session = created;
+      }
+      pendingModel = undefined;
+      return { provider: resolved.name, model: resolved.model };
+    },
+    addProvider: (name, def) => {
+      const saved = addCustomProvider(cfg.configDir, name, def);
+      cfg.customProviders[name] = saved;
+      for (const value of customProviderSecrets({ [name]: saved }, effectiveEnv())) {
+        if (!secrets.includes(value)) secrets.push(value);
+      }
+    },
+    fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
+    ...(sessionBox.session ? { session: sessionBox.session } : {}),
+  };
+  return { runtime, effectiveEnv, sessionKeys };
+}
 
 export async function main(argv: string[]): Promise<number> {
   let options;
@@ -119,72 +212,15 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
 
-    const modelCatalog = new ModelCatalog();
-    const sessionKeys = new SessionKeyStore(process.env);
-    const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
-    let pendingModel = cfg.needsProviderSetup ? options.model : undefined;
-
-    let runtime: ReplRuntime;
-    runtime = {
-      cwd: cfg.cwd,
-      provider: cfg.needsProviderSetup ? "" : cfg.provider.name,
-      model: cfg.needsProviderSetup ? "" : cfg.provider.model,
-      ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+    const sessionBox: { session?: SessionWriter } = session ? { session } : {};
+    const { runtime, effectiveEnv } = createCliRuntime({
+      cfg,
+      agent,
       store,
       secrets,
-      noSession: cfg.noSession,
-      allowSensitive: cfg.allowSensitive,
-      bashSandbox: cfg.bashSandbox,
-      ...(cfg.effort ? { effort: cfg.effort } : {}),
-      listProviders: () =>
-        listProviderChoices({
-          env: effectiveEnv(),
-          customProviders: cfg.customProviders,
-          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-        }),
-      setSessionKey: (envName, apiKey) => {
-        const value = sessionKeys.set(envName, apiKey);
-        if (!secrets.includes(value)) secrets.push(value);
-      },
-      switchProvider: async (name, model) => {
-        const chosenModel = model ?? pendingModel;
-        pendingModel = undefined;
-        const resolved = resolveProviderSwitch({
-          name,
-          ...(chosenModel ? { model: chosenModel } : {}),
-          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-          env: effectiveEnv(),
-          customProviders: cfg.customProviders,
-        });
-        const nextProvider = createProvider(resolved);
-        if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
-        let created: SessionWriter | undefined;
-        if (!session && !cfg.noSession) {
-          created = await store.create(
-            { cwd: cfg.cwd, provider: resolved.name, model: resolved.model },
-            secrets,
-          );
-        }
-        agent.setProvider(nextProvider);
-        agent.setModel(resolved.model);
-        if (created) {
-          session = created;
-          agent.setSession(created);
-          agent.setSessionId(providerSessionId(created.id));
-          runtime.session = created;
-        }
-        return { provider: resolved.name, model: resolved.model };
-      },
-      addProvider: (name, def) => {
-        const saved = addCustomProvider(cfg.configDir, name, def);
-        cfg.customProviders[name] = saved;
-        for (const value of customProviderSecrets({ [name]: saved }, effectiveEnv())) {
-          if (!secrets.includes(value)) secrets.push(value);
-        }
-      },
-      fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
-      ...(session ? { session } : {}),
-    };
+      sessionBox,
+      env: process.env,
+    });
 
     const usageSource = cfg.usage
       ? {
@@ -221,7 +257,7 @@ export async function main(argv: string[]): Promise<number> {
         ...(cfg.needsProviderSetup
           ? {
               setupRequired: true,
-              ...(options.provider ? { setupProvider: options.provider } : {}),
+              ...(cfg.requestedProvider ? { setupProvider: cfg.requestedProvider } : {}),
             }
           : {}),
       });

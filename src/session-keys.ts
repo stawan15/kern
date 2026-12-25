@@ -20,6 +20,9 @@ export class SessionKeyStore {
     }
     const value = apiKey.trim();
     if (!value) throw new ConfigError("API key is required");
+    if (!/^[\x21-\x7e]+$/.test(value)) {
+      throw new ConfigError("API key must contain visible ASCII characters without spaces");
+    }
     this.keys[envName] = value;
     return value;
   }

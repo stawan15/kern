@@ -23,3 +23,18 @@ test("SessionKeyStore rejects invalid env names and empty keys", () => {
   expect(() => store.set("OK_KEY", "   ")).toThrow("API key is required");
   expect(store.env()).toEqual({});
 });
+
+test("SessionKeyStore rejects whitespace, control characters and non-ASCII keys", () => {
+  const store = new SessionKeyStore({});
+  for (const bad of [
+    "has space",
+    "line\nbreak",
+    "tab\tkey",
+    "control\x1b[31m",
+    "delete\x7fkey",
+    "ключ",
+  ]) {
+    expect(() => store.set("OK_KEY", bad)).toThrow("API key must contain visible ASCII characters without spaces");
+  }
+  expect(store.env()).toEqual({});
+});

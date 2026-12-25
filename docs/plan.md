@@ -229,10 +229,15 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
     changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
     `/sandbox`, `/exit`/`/quit`
-  - provider menu overlay: list of all built-in presets and custom providers
-    with default models/status, quick Connect provider key prompt (masked,
-    session-only, no network call), locked setup menu on first interactive
-    TUI run without a provider key, plus Add provider form (Name, Protocol,
+  - provider menu overlay: list of built-in provider presets and custom
+    providers (`custom` appears only when a base URL is configured), with
+    default models/status; quick Connect provider screen with masked
+    session-only API key and editable Model field (Tab/Up/Down toggles;
+    supports custom providers without a default model); connect itself makes
+    no API request (switching to opencode-go still starts normal opt-out
+    quota polling); locked setup menu on first interactive TUI run without a
+    provider key (uses trimmed --provider/KERN_PROVIDER and honors --model for
+    the requested provider only); plus Add provider form (Name, Protocol,
     Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
     keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
     errors shown in panel and kept visible on short terminals, saves merged
@@ -272,9 +277,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 - No telemetry, no update checks, no hidden network calls.
 - API keys come from environment variables or session-only input in the TUI
   provider menu; never written to disk, never logged. Session-entered keys are
-  masked in the UI and added to the session redaction/bash-stripping secret
-  set. Custom providers store only env var names in `providers.json`. Session
-  writer redacts configured key values before writing.
+  masked in the UI, restricted to visible ASCII without whitespace, added to
+  the session redaction/bash-stripping secret set, and redacted from provider
+  error details. Custom providers store only env var names in
+  `providers.json`. Session writer redacts configured key values before
+  writing.
 - File tools reject paths escaping the workspace; plan mode is read-only.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
