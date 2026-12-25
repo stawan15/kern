@@ -60,6 +60,7 @@ src/agent/
   loop.ts                  agent turn loop, tool execution, events, changes
 src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
 src/models.ts              explicit provider model-list fetch, caps, cache
+src/session-keys.ts        in-memory session-only provider keys from TUI menu
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
   index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
@@ -79,7 +80,7 @@ src/terminal/
   transcript.ts            line-based clean markdown/answer renderer
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
   tui.ts                   full-screen TUI model, frame renderer, raw input
-  provider-menu.ts         provider list + add-provider form + model picker
+  provider-menu.ts         provider list + quick key connect + add-provider form + model picker
   usage-poller.ts          provider-aware OpenCode Go quota polling
   headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
@@ -111,20 +112,39 @@ Preset profiles (all overridable via `--provider`, `--model`, `--base-url`):
 - **xai** — `XAI_API_KEY`
 - **mistral** — `MISTRAL_API_KEY`
 - **gemini** — `GEMINI_API_KEY` via Google's OpenAI-compatible endpoint
+- **moonshot** — `MOONSHOT_API_KEY`, `https://api.moonshot.ai/v1`
+- **zai** — `ZAI_API_KEY`, `https://api.z.ai/api/paas/v4`
+- **minimax** — `MINIMAX_API_KEY`, `https://api.minimax.io/v1`
+- **together** — `TOGETHER_API_KEY`, `https://api.together.xyz/v1`
+- **fireworks** — `FIREWORKS_API_KEY`, `https://api.fireworks.ai/inference/v1`
+- **cerebras** — `CEREBRAS_API_KEY`, `https://api.cerebras.ai/v1`
+- **perplexity** — `PERPLEXITY_API_KEY`, `https://api.perplexity.ai`
+- **dashscope** — `DASHSCOPE_API_KEY`, `https://dashscope-intl.aliyuncs.com/compatible-mode/v1`
 - **ollama** — local `http://localhost:11434/v1` (keyless)
 - **lmstudio** — local `http://localhost:1234/v1` (keyless)
 - **custom** — `--base-url` + `KERN_API_KEY` (OpenAI-compatible)
+
+The TUI `/provider` menu lists all presets plus custom providers. Selecting a
+provider with an env key (or keyless) switches immediately; selecting an
+unconfigured one opens a masked **Connect provider** key prompt and stores the
+entered key in memory for the current session only (`src/session-keys.ts`),
+then switches. On an interactive TTY started without a usable provider/key,
+the TUI opens this menu locked (Ctrl-C quits) so the user can select a provider,
+enter an API key, and start immediately. Keys entered there are never written
+to disk or logs, are masked, and join the redaction/bash-stripping secret set.
 
 User-defined providers live in `<config>/providers.json` (or
 `$KERN_CONFIG_DIR/providers.json`) as a JSON object keyed by provider name:
 `protocol` (`openai`/`anthropic`), `baseUrl`, optional `apiKeyEnv` (or derived
 `<NAME>_API_KEY`, else keyless), `defaultModel`, optional `sessionHeader`, and
 optional `effort` (`openai`/`anthropic` must match `protocol`, or `none` to
-disable effort fields). API keys are only read from environment variables;
-all configured custom provider key values are added to the secret redaction
-and bash-stripping set even when another provider is active. `/provider` opens
-a TUI menu to switch providers or add one via a form that validates and writes
-`providers.json` (`/provider add` opens the form directly).
+disable effort fields). API keys come from environment variables or
+session-only menu entry (never stored in config/sessions); all configured
+custom provider key values and session-entered keys are added to the secret
+redaction and bash-stripping set even when another provider is active.
+`/provider` opens a TUI menu to connect/switch providers or add one via a form
+that validates and writes `providers.json` (`/provider add` opens the form
+directly).
 
 Effort is basic and best-effort: `--effort low|medium|high|off` /
 `KERN_EFFORT` / TUI `/effort`; OpenAI-compatible providers send
@@ -209,13 +229,23 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
     changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
     `/sandbox`, `/exit`/`/quit`
-  - provider menu overlay: list of available providers + Add provider form
-    (Name, Protocol, Base URL, API key env, Default model, Fetch models,
-    Effort, Save, Cancel); keyboard navigation (up/down/tab/shift-tab/enter/
-    esc/ctrl-c), validation errors shown in panel and kept visible on short
-    terminals, saves merged entry atomically to providers.json via env-only
-    apiKeyEnv; Esc returns to list from form, second Esc closes, Ctrl-C closes
-    immediately; `add` reserved for the add command
+  - provider menu overlay: list of built-in provider presets and custom
+    providers (`custom` appears only when a base URL is configured), with
+    default models/status; quick Connect provider screen with masked
+    session-only API key and editable Model field (Tab/Up/Down toggles;
+    supports custom providers without a default model, including already-keyed
+    ones); connect itself makes
+    no API request (switching to opencode-go still starts normal opt-out
+    quota polling); locked setup menu on first interactive TUI run without a
+    provider key (uses trimmed --provider/KERN_PROVIDER; startup --model
+    applies only to the requested provider, KERN_MODEL stays global); plus Add
+    provider form (Name, Protocol,
+    Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
+    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
+    errors shown in panel and kept visible on short terminals, saves merged
+    entry atomically to providers.json via env-only apiKeyEnv; Esc returns to
+    list from form/key prompt, second Esc closes, Ctrl-C closes immediately;
+    `add` reserved for the add command
   - explicit Fetch models action + model picker: one bounded request (8s
     timeout, 1 MB response cap, ≤200 sorted models with total count, no
     retry), abortable with Esc/Ctrl-C, never automatic, 5-minute in-memory
@@ -247,10 +277,13 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 
 ## Safety and privacy
 - No telemetry, no update checks, no hidden network calls.
-- API keys come from environment variables (or `KERN_API_KEY` for custom);
-  never written to disk, never logged. Custom providers store only env var
-  names in `providers.json`. Session writer redacts configured key values
-  before writing.
+- API keys come from environment variables or session-only input in the TUI
+  provider menu; never written to disk, never logged. Session-entered keys are
+  masked in the UI, restricted to visible ASCII without whitespace, added to
+  the session redaction/bash-stripping secret set, and redacted from provider
+  error details. Custom providers store only env var names in
+  `providers.json`. Session writer redacts configured key values before
+  writing.
 - File tools reject paths escaping the workspace; plan mode is read-only.
 - Shell tool output and file reads are capped to avoid flooding context.
 - Bash child env strips provider credential variables and configured secret
@@ -324,7 +357,9 @@ Role definitions live in `.opencode/agents/`:
   (`--effort`/`KERN_EFFORT`/`/effort`, OpenAI reasoning_effort, Anthropic
   output_config.effort); OpenCode Go quota compact header line + `/usage`
   with opt-out; interactive `/provider` menu with add-provider form and
-  explicit bounded/cached Fetch models picker.
+  explicit bounded/cached Fetch models picker; broad built-in provider
+  presets with quick select + session-only API key connect and first-run
+  locked provider setup menu.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
@@ -333,7 +368,8 @@ Role definitions live in `.opencode/agents/`:
 ## Acceptance criteria
 1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a
    configured or mock OpenAI-compatible/Anthropic provider, with streaming in
-   the interactive REPL.
+   the interactive REPL; or start interactive `kern` with no key, select a
+   built-in provider in the locked provider menu, enter an API key, and chat.
 2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
    `bash`), reports clear errors, and is read-only in `plan` mode.
 3. File tools cannot touch paths outside the workspace; sensitive credential

@@ -396,6 +396,30 @@ describe("provider model listing", () => {
       }),
     ).rejects.toThrow("built-in provider name");
     expect(calls).toBe(beforeMissing);
+    await fetcher({
+      name: "openai",
+      protocol: "openai",
+      baseUrl: "http://mock/v1",
+      apiKey: "  preset-key  ",
+    });
+    expect(seenAuth.at(-1)).toBe("Bearer preset-key");
+    let dynamicEnv: Record<string, string | undefined> = { ACME_KEY: "first-key" };
+    const dynamicFetcher = createModelFetcher(new ModelCatalog({ fetchImpl }), () => dynamicEnv);
+    await dynamicFetcher({
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "http://dynamic/v1",
+      apiKeyEnv: "ACME_KEY",
+    });
+    expect(seenAuth.at(-1)).toBe("Bearer first-key");
+    dynamicEnv = { ACME_KEY: "second-key" };
+    await dynamicFetcher({
+      name: "acme",
+      protocol: "openai",
+      baseUrl: "http://dynamic/v1",
+      apiKeyEnv: "ACME_KEY",
+    });
+    expect(seenAuth.at(-1)).toBe("Bearer second-key");
     const keyless = createModelFetcher(new ModelCatalog({ fetchImpl }), { LOCAL_API_KEY: "   " });
     await keyless({ name: "local", protocol: "openai", baseUrl: "http://local/v1" });
     expect(seenAuth.at(-1)).toBeUndefined();

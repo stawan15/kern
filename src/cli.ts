@@ -2,7 +2,7 @@
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
-import { buildRuntimeConfig } from "./config.ts";
+import { buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import {
   createModelFetcher,
   ModelCatalog,
@@ -16,6 +16,7 @@ import {
   resolveProviderSwitch,
 } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
+import { SessionKeyStore } from "./session-keys.ts";
 import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl, type ReplRuntime } from "./terminal/repl.ts";
@@ -26,6 +27,99 @@ import type { Message } from "./types.ts";
 import { fetchOpenCodeGoUsage } from "./usage.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
+
+export interface CliRuntimeFactoryOptions {
+  cfg: RuntimeConfig;
+  agent: Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId">;
+  store: SessionStore;
+  secrets: string[];
+  sessionBox: { session?: SessionWriter };
+  env?: Record<string, string | undefined>;
+  modelCatalog?: ModelCatalog;
+}
+
+export interface CliRuntimeHandle {
+  runtime: ReplRuntime;
+  effectiveEnv: () => Record<string, string | undefined>;
+  sessionKeys: SessionKeyStore;
+}
+
+/** Builds the TUI/REPL runtime and session-key wiring independently of main(). */
+export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHandle {
+  const { cfg, agent, store, secrets, sessionBox } = opts;
+  const modelCatalog = opts.modelCatalog ?? new ModelCatalog();
+  const sessionKeys = new SessionKeyStore(opts.env ?? process.env);
+  const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
+  let pendingModel = cfg.pendingModel;
+
+  let runtime: ReplRuntime;
+  runtime = {
+    cwd: cfg.cwd,
+    provider: cfg.needsProviderSetup ? "" : cfg.provider.name,
+    model: cfg.needsProviderSetup ? "" : cfg.provider.model,
+    ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+    store,
+    secrets,
+    noSession: cfg.noSession,
+    allowSensitive: cfg.allowSensitive,
+    bashSandbox: cfg.bashSandbox,
+    ...(cfg.effort ? { effort: cfg.effort } : {}),
+    listProviders: () =>
+      listProviderChoices({
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+        ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+      }),
+    setSessionKey: (envName, apiKey) => {
+      const value = sessionKeys.set(envName, apiKey);
+      if (!secrets.includes(value)) secrets.push(value);
+    },
+    switchProvider: async (name, model) => {
+      const providerName = name.trim();
+      const appliesPending =
+        model === undefined &&
+        pendingModel !== undefined &&
+        (!cfg.requestedProvider || cfg.requestedProvider === providerName);
+      const chosenModel = model ?? (appliesPending ? pendingModel : undefined);
+      const resolved = resolveProviderSwitch({
+        name: providerName,
+        ...(chosenModel ? { model: chosenModel } : {}),
+        ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+      });
+      const nextProvider = createProvider(resolved);
+      if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
+      let created: SessionWriter | undefined;
+      if (!sessionBox.session && !cfg.noSession) {
+        created = await store.create(
+          { cwd: cfg.cwd, provider: resolved.name, model: resolved.model },
+          secrets,
+        );
+      }
+      agent.setProvider(nextProvider);
+      agent.setModel(resolved.model);
+      if (created) {
+        sessionBox.session = created;
+        agent.setSession(created);
+        agent.setSessionId(providerSessionId(created.id));
+        runtime.session = created;
+      }
+      pendingModel = undefined;
+      return { provider: resolved.name, model: resolved.model };
+    },
+    addProvider: (name, def) => {
+      const saved = addCustomProvider(cfg.configDir, name, def);
+      cfg.customProviders[name] = saved;
+      for (const value of customProviderSecrets({ [name]: saved }, effectiveEnv())) {
+        if (!secrets.includes(value)) secrets.push(value);
+      }
+    },
+    fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
+    ...(sessionBox.session ? { session: sessionBox.session } : {}),
+  };
+  return { runtime, effectiveEnv, sessionKeys };
+}
 
 export async function main(argv: string[]): Promise<number> {
   let options;
@@ -49,7 +143,11 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   try {
-    const cfg = buildRuntimeConfig(options);
+    const wantsTui =
+      options.print === undefined && !options.noTui && shouldUseTui(process.env, process.stdin, process.stdout);
+    const cfg = buildRuntimeConfig(options, process.env, process.cwd(), {
+      allowUnconfigured: wantsTui,
+    });
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
     const provider = createProvider(cfg.provider);
     const store = new SessionStore(cfg.configDir);
@@ -77,7 +175,7 @@ export async function main(argv: string[]): Promise<number> {
       messages = loaded.messages;
       session = store.attach(cfg.session, secrets);
       resumeNote = `resumed ${cfg.session} (${loaded.messages.length} messages)`;
-    } else if (!cfg.noSession) {
+    } else if (!cfg.noSession && !cfg.needsProviderSetup) {
       session = await store.create(
         { cwd: cfg.cwd, provider: cfg.provider.name, model: cfg.provider.model },
         secrets,
@@ -114,49 +212,15 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
 
-    const modelCatalog = new ModelCatalog();
-
-    const runtime: ReplRuntime = {
-      cwd: cfg.cwd,
-      provider: cfg.provider.name,
-      model: cfg.provider.model,
-      ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+    const sessionBox: { session?: SessionWriter } = session ? { session } : {};
+    const { runtime, effectiveEnv } = createCliRuntime({
+      cfg,
+      agent,
       store,
       secrets,
-      noSession: cfg.noSession,
-      allowSensitive: cfg.allowSensitive,
-      bashSandbox: cfg.bashSandbox,
-      ...(cfg.effort ? { effort: cfg.effort } : {}),
-      listProviders: () =>
-        listProviderChoices({
-          env: process.env,
-          customProviders: cfg.customProviders,
-          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-        }),
-      switchProvider: async (name, model) => {
-        const resolved = resolveProviderSwitch({
-          name,
-          ...(model ? { model } : {}),
-          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-          env: process.env,
-          customProviders: cfg.customProviders,
-        });
-        const nextProvider = createProvider(resolved);
-        if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
-        agent.setProvider(nextProvider);
-        agent.setModel(resolved.model);
-        return { provider: resolved.name, model: resolved.model };
-      },
-      addProvider: (name, def) => {
-        const saved = addCustomProvider(cfg.configDir, name, def);
-        cfg.customProviders[name] = saved;
-        for (const value of customProviderSecrets({ [name]: saved }, process.env)) {
-          if (!secrets.includes(value)) secrets.push(value);
-        }
-      },
-      fetchModels: createModelFetcher(modelCatalog, process.env),
-      ...(session ? { session } : {}),
-    };
+      sessionBox,
+      env: process.env,
+    });
 
     const usageSource = cfg.usage
       ? {
@@ -164,7 +228,7 @@ export async function main(argv: string[]): Promise<number> {
             const resolved = resolveProviderSwitch({
               name: requestedProvider,
               ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
-              env: process.env,
+              env: effectiveEnv(),
               customProviders: cfg.customProviders,
             });
             return fetchOpenCodeGoUsage({
@@ -182,7 +246,7 @@ export async function main(argv: string[]): Promise<number> {
         style: stdoutStyle,
         info: {
           version: VERSION,
-          model: modelLabel(cfg.provider),
+          model: cfg.needsProviderSetup ? "not connected" : modelLabel(cfg.provider),
           mode: cfg.mode,
           cwd: cfg.cwd,
           ...(cfg.effort ? { effort: cfg.effort } : {}),
@@ -190,6 +254,12 @@ export async function main(argv: string[]): Promise<number> {
         runtime,
         ...(usageSource ? { usage: usageSource } : {}),
         ...(resumeNote ? { notes: [resumeNote] } : {}),
+        ...(cfg.needsProviderSetup
+          ? {
+              setupRequired: true,
+              ...(cfg.requestedProvider ? { setupProvider: cfg.requestedProvider } : {}),
+            }
+          : {}),
       });
     }
 

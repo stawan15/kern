@@ -126,10 +126,24 @@ describe("fetchOpenCodeGoUsage", () => {
       (async () => new Response(body, { status })) as unknown as typeof fetch;
     await expect(
       fetchOpenCodeGoUsage({
-        apiKey: "k",
+        apiKey: "usage-key-123",
         fetchImpl: respond(401, JSON.stringify({ error: { message: "bad key\x1b[31m" } })),
       }),
     ).rejects.toThrow("OpenCode Go rejected the API key (401): bad key");
+    const echoed = "go-secret-key-echo";
+    try {
+      await fetchOpenCodeGoUsage({
+        apiKey: echoed,
+        fetchImpl: respond(
+          401,
+          JSON.stringify({ error: { message: `Incorrect API key provided: ${echoed}` } }),
+        ),
+      });
+      throw new Error("expected failure");
+    } catch (error) {
+      expect(String(error)).toContain("[REDACTED]");
+      expect(String(error)).not.toContain(echoed);
+    }
     await expect(
       fetchOpenCodeGoUsage({
         apiKey: "k",

@@ -8,12 +8,16 @@ import {
   applyTurnEvent,
   commandCompletions,
   completeCommand,
+  connectProviderFromMenu,
   createTuiRenderCache,
   fetchModelsFromMenu,
   formatUsageSummary,
+  modelFetchCancelAction,
   osc52Copy,
+  providerMenuCloseAction,
   renderTuiFrame,
   runTuiCommand,
+  setupBlocksTurn,
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
@@ -756,6 +760,7 @@ interface CommandContextOptions {
   onProviderChanged?: TuiCommandContext["onProviderChanged"];
   openProviderMenu?: TuiCommandContext["openProviderMenu"];
   fetchModels?: ReplRuntime["fetchModels"];
+  setSessionKey?: ReplRuntime["setSessionKey"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -796,6 +801,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.listProviders ? { listProviders: options.listProviders } : {}),
     ...(options.switchProvider ? { switchProvider: options.switchProvider } : {}),
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
+    ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
@@ -1247,6 +1253,113 @@ test("switchProviderFromMenu supports provider named add and keeps menu open on 
   expect(keepOpen.error).toBe('provider "local" needs a model: use /provider local <model>');
   expect(failed.runtime.provider).toBe("openai");
   expect(failed.model.items.some((item) => item.kind === "error")).toBe(false);
+
+  const keyKeep = new ProviderMenu();
+  keyKeep.mode = "key";
+  expect(await switchProviderFromMenu(keyKeep, failed.ctx, "local")).toBe(false);
+  expect(keyKeep.error).toBe(
+    'provider "local" needs a model: enter it in the Model field and press Enter',
+  );
+  switched.length = 0;
+  expect(await switchProviderFromMenu(menu, h.ctx, "add", "explicit-model")).toBe(true);
+  expect(switched).toEqual([{ name: "add", model: "explicit-model" }]);
+});
+
+test("connects the model field through switchProvider and setup blocks turns", async () => {
+  const switched: Array<{ name: string; model?: string }> = [];
+  const h = makeCommandContext({
+    setSessionKey: () => {},
+    switchProvider: async (name, model) => {
+      switched.push({ name, ...(model ? { model } : {}) });
+      return { provider: name, model: model ?? "claude-sonnet-4-5" };
+    },
+  });
+  const menu = new ProviderMenu();
+  expect(
+    await connectProviderFromMenu(menu, h.ctx, {
+      name: "anthropic",
+      apiKeyEnv: "ANTHROPIC_API_KEY",
+      apiKey: "sk-ant-session",
+      model: "claude-custom",
+    }),
+  ).toBe("connected");
+  expect(switched).toEqual([{ name: "anthropic", model: "claude-custom" }]);
+  expect(h.runtime.model).toBe("claude-custom");
+  expect(setupBlocksTurn(true, "")).toBe(true);
+  expect(setupBlocksTurn(false, "")).toBe(true);
+  expect(setupBlocksTurn(false, "   ")).toBe(true);
+  expect(setupBlocksTurn(false, "openai")).toBe(false);
+  expect(providerMenuCloseAction(true)).toBe("exit");
+  expect(providerMenuCloseAction(false)).toBe("close");
+  expect(modelFetchCancelAction("ctrl-c", true)).toBe("exit");
+  expect(modelFetchCancelAction("ctrl-c", false)).toBe("close");
+  expect(modelFetchCancelAction("esc", true)).toBe("cancel");
+  expect(modelFetchCancelAction("esc", false)).toBe("cancel");
+  expect(modelFetchCancelAction("down", true)).toBeNull();
+});
+
+test("connectProviderFromMenu stores the key in memory and switches provider", async () => {
+  const keys: Array<{ env: string; key: string }> = [];
+  const switched: string[] = [];
+  const h = makeCommandContext({
+    listProviders: () => [
+      { name: "anthropic", protocol: "anthropic", defaultModel: "claude", available: false, custom: false, apiKeyEnv: "ANTHROPIC_API_KEY" },
+    ],
+    setSessionKey: (env, key) => keys.push({ env, key }),
+    switchProvider: async (name) => {
+      switched.push(name);
+      return { provider: name, model: "claude-sonnet-4-5" };
+    },
+  });
+  const menu = new ProviderMenu();
+  const request = { name: "anthropic", apiKeyEnv: "ANTHROPIC_API_KEY", apiKey: "sk-ant-session" };
+  expect(await connectProviderFromMenu(menu, h.ctx, request)).toBe("connected");
+  expect(keys).toEqual([{ env: "ANTHROPIC_API_KEY", key: "sk-ant-session" }]);
+  expect(switched).toEqual(["anthropic"]);
+  expect(menu.keyInput).toBe("");
+  expect(menu.pendingProvider).toBeUndefined();
+  expect(h.runtime.provider).toBe("anthropic");
+  expect(h.runtime.model).toBe("claude-sonnet-4-5");
+  expect(h.info.model).toBe("anthropic/claude-sonnet-4-5");
+  const notice = lastNoticeLines(h.model).join("\n");
+  expect(notice).toContain("connected to anthropic/claude-sonnet-4-5");
+  expect(notice).toContain("ANTHROPIC_API_KEY kept in memory for this session only");
+  expect(h.model.items.some((item) => item.kind === "error")).toBe(false);
+
+  const badKey = makeCommandContext({
+    setSessionKey: () => {
+      throw new Error("invalid API key environment variable name");
+    },
+    switchProvider: async () => {
+      throw new Error("should not switch");
+    },
+  });
+  const badKeyMenu = new ProviderMenu();
+  expect(await connectProviderFromMenu(badKeyMenu, badKey.ctx, request)).toBe("error");
+  expect(badKeyMenu.error).toBe("invalid API key environment variable name");
+  expect(badKeyMenu.error).not.toContain("sk-ant-session");
+
+  const switchFailed = makeCommandContext({
+    setSessionKey: () => {},
+    switchProvider: async (name) => {
+      throw new Error(`no model selected for provider "${name}"; pass --model`);
+    },
+  });
+  const switchMenu = new ProviderMenu();
+  expect(await connectProviderFromMenu(switchMenu, switchFailed.ctx, request)).toBe("error");
+  expect(switchMenu.error).toBe(
+    'provider "anthropic" needs a model: use /provider anthropic <model>',
+  );
+  expect(switchFailed.model.items.some((item) => item.kind === "error")).toBe(false);
+
+  const unavailable = makeCommandContext({
+    setSessionKey: () => {},
+  });
+  const unavailableMenu = new ProviderMenu();
+  expect(await connectProviderFromMenu(unavailableMenu, unavailable.ctx, request)).toBe(
+    "unavailable",
+  );
+  expect(unavailableMenu.error).toBe("connecting providers is not available");
 });
 
 test("fetchModelsFromMenu loads picker state, handles errors and aborts", async () => {

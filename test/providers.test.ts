@@ -10,6 +10,7 @@ import {
   createProvider,
   customKeyEnvName,
   customProviderSecrets,
+  isValidEnvVarName,
   listProviderChoices,
   loadCustomProviders,
   resolveProvider,
@@ -1159,5 +1160,67 @@ describe("resolveProvider", () => {
     expect(resolveProvider({ env: { OPENCODE_API_KEY: "oc_sk_main" } }).name).toBe("opencode-go");
     expect(resolveProvider({ env: { OPENCODE_GO_API_KEY: "oc_sk_alt" } }).name).toBe("opencode-go");
     expect(() => resolveProvider({ provider: "opencode-go", env: {} })).toThrow("OPENCODE_API_KEY");
+  });
+});
+
+describe("provider catalog for quick connect", () => {
+  test("ships many ready presets with key env metadata and valid endpoints", () => {
+    const choices = listProviderChoices({ env: {}, customProviders: {} });
+    const byName = Object.fromEntries(choices.map((choice) => [choice.name, choice]));
+    for (const name of [
+      "moonshot",
+      "zai",
+      "minimax",
+      "together",
+      "fireworks",
+      "cerebras",
+      "perplexity",
+      "dashscope",
+    ]) {
+      const choice = byName[name];
+      expect(choice).toBeDefined();
+      if (!choice) continue;
+      expect(choice.available).toBe(false);
+      expect(choice.keyless).toBe(false);
+      expect(choice.apiKeyEnv).toBeTruthy();
+      const resolved = resolveProvider({ provider: name, env: { [choice.apiKeyEnv!]: "k" } });
+      expect(resolved.name).toBe(name);
+      expect(resolved.apiKey).toBe("k");
+      expect(resolved.model).toBe(choice.defaultModel);
+      expect(() => new URL(resolved.baseUrl)).not.toThrow();
+    }
+    expect(byName.openai?.apiKeyEnv).toBe("OPENAI_API_KEY");
+    expect(byName.anthropic?.apiKeyEnv).toBe("ANTHROPIC_API_KEY");
+    expect(byName.ollama).toMatchObject({ available: true, keyless: true });
+    expect(byName.ollama?.apiKeyEnv).toBeUndefined();
+    expect(byName.custom).toMatchObject({ available: false, needsBaseUrl: true });
+  });
+
+  test("exposes custom provider key env for session-only entry", () => {
+    const choices = listProviderChoices({
+      env: {},
+      customProviders: {
+        acme: { baseUrl: "https://api.acme.test/v1", apiKeyEnv: "ACME_KEY", defaultModel: "acme-1" },
+        local: { baseUrl: "http://localhost:1234/v1", defaultModel: "local-1" },
+      },
+    });
+    const byName = Object.fromEntries(choices.map((choice) => [choice.name, choice]));
+    expect(byName.acme).toMatchObject({
+      available: false,
+      apiKeyEnv: "ACME_KEY",
+      keyless: false,
+    });
+    expect(byName.local).toMatchObject({
+      available: true,
+      apiKeyEnv: "LOCAL_API_KEY",
+      keyless: true,
+    });
+  });
+
+  test("validates environment variable names safely", () => {
+    for (const good of ["OPENAI_API_KEY", "_X", "A1_B"]) expect(isValidEnvVarName(good)).toBe(true);
+    for (const bad of ["", "1BAD", "has-dash", "__proto__", "constructor", "prototype"]) {
+      expect(isValidEnvVarName(bad)).toBe(false);
+    }
   });
 });

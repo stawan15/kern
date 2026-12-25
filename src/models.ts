@@ -14,6 +14,8 @@ export interface ModelFetchRequest {
   protocol: Protocol;
   baseUrl: string;
   apiKeyEnv?: string;
+  /** Explicit key entered for a preset quick setup (session-only, never persisted). */
+  apiKey?: string;
 }
 
 export interface ModelListResult {
@@ -316,14 +318,24 @@ export class ModelCatalog {
 
 export function createModelFetcher(
   catalog: ModelCatalog,
-  env: Record<string, string | undefined> = process.env,
+  envSource: Record<string, string | undefined> | (() => Record<string, string | undefined>) = process.env,
 ): (request: ModelFetchRequest, signal?: AbortSignal) => Promise<ModelListResult> {
   return async (request, signal) => {
+    const explicitKey = request.apiKey?.trim();
+    if (explicitKey) {
+      return catalog.list({
+        protocol: request.protocol,
+        baseUrl: request.baseUrl,
+        apiKey: explicitKey,
+        ...(signal ? { signal } : {}),
+      });
+    }
     if (isBuiltInProviderName(request.name)) {
       throw new ConfigError(`cannot fetch models for built-in provider name "${request.name}"`);
     }
     const explicitEnv = request.apiKeyEnv?.trim();
     const keyEnv = explicitEnv || customKeyEnvName(request.name);
+    const env = typeof envSource === "function" ? envSource() : envSource;
     const raw = Object.hasOwn(env, keyEnv) ? env[keyEnv] : undefined;
     const envValue = typeof raw === "string" ? raw.trim() : "";
     if (explicitEnv && !envValue) {

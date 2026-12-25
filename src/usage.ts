@@ -132,11 +132,13 @@ export interface FetchUsageOptions {
   fetchImpl?: typeof fetch;
 }
 
-function usageErrorMessage(status: number, payload: unknown): string {
-  const detail =
-    isRecord(payload) && isRecord(payload.error) && typeof payload.error.message === "string"
-      ? truncate(sanitizeTerminalText(payload.error.message).replace(/\s+/g, " ").trim(), 200)
-      : "";
+function usageErrorMessage(status: number, payload: unknown, apiKey?: string): string {
+  let detail = "";
+  if (isRecord(payload) && isRecord(payload.error) && typeof payload.error.message === "string") {
+    let raw = sanitizeTerminalText(payload.error.message);
+    if (apiKey) raw = raw.split(apiKey).join("[REDACTED]");
+    detail = truncate(raw.replace(/\s+/g, " ").trim(), 200);
+  }
   const suffix = detail ? `: ${detail}` : "";
   if (status === 401) return `OpenCode Go rejected the API key (401)${suffix}`;
   if (status === 403) return `OpenCode Go subscription required (403)${suffix}`;
@@ -175,7 +177,7 @@ export async function fetchOpenCodeGoUsage(opts: FetchUsageOptions): Promise<Usa
     } catch {
       if (response.ok) throw new Error("OpenCode Go usage response was not valid JSON");
     }
-    if (!response.ok) throw new Error(usageErrorMessage(response.status, payload));
+    if (!response.ok) throw new Error(usageErrorMessage(response.status, payload, opts.apiKey));
     const snapshot = parseOpenCodeGoUsage(payload);
     if (!snapshot) throw new Error("OpenCode Go usage response did not include usage windows");
     return snapshot;
