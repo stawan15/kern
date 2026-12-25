@@ -1,8 +1,10 @@
+import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { errorMessage } from "../util/format.ts";
 import { estimateContextTokens as estimateContextTokensFor, hasCompactableHistory } from "../context.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
+import { isSensitivePath } from "../util/sensitive.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { ToolResult } from "../tools/types.ts";
@@ -15,6 +17,15 @@ export interface AgentChange {
   added: number;
   removed: number;
   tool: "write" | "edit";
+}
+
+interface UndoEntry {
+  rel: string;
+  existed: boolean;
+  content?: Buffer;
+  mode?: number;
+  tool: "write" | "edit";
+  previousChange?: AgentChange;
 }
 
 export interface AgentOptions {
@@ -76,6 +87,9 @@ export class Agent {
   private onRetry?: (info: RetryInfo) => void;
   private readonly maxSteps: number;
   private readonly changes = new Map<string, AgentChange>();
+  private readonly undoStack: UndoEntry[] = [];
+  private undoInFlight = false;
+  private undoEpoch = 0;
 
   constructor(private readonly opts: AgentOptions) {
     this.messages = [...(opts.messages ?? [])];
@@ -166,6 +180,8 @@ export class Agent {
     this.messages.length = 0;
     this.messages.push(...messages);
     this.changes.clear();
+    this.undoStack.length = 0;
+    this.undoEpoch++;
   }
 
   canCompact(): boolean {
@@ -260,6 +276,98 @@ export class Agent {
   clear(): void {
     this.messages.length = 0;
     this.changes.clear();
+    this.undoStack.length = 0;
+    this.undoEpoch++;
+  }
+
+  getUndoCount(): number {
+    return this.undoStack.length;
+  }
+
+  private async captureUndo(
+    args: Record<string, unknown>,
+  ): Promise<{ rel: string; existed: boolean; content?: Buffer; mode?: number } | undefined> {
+    if (this.mode === "plan" || typeof args.path !== "string") return undefined;
+    try {
+      const full = await resolveWorkspacePath(this.opts.cwd, args.path);
+      const root = await fs.realpath(this.opts.cwd);
+      const rel = path.relative(root, full).split(path.sep).join("/");
+      if (!rel || rel.startsWith("..")) return undefined;
+      if (isSensitivePath(rel) && !this.allowSensitive) return undefined;
+      try {
+        const stat = await fs.stat(full);
+        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return undefined;
+        const content = await fs.readFile(full);
+        if (content.length > 2 * 1024 * 1024) return undefined;
+        return {
+          rel,
+          existed: true,
+          content,
+          mode: stat.mode & 0o777,
+        };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rel, existed: false };
+        return undefined;
+      }
+    } catch {
+      return undefined;
+    }
+  }
+
+  async undo(count = 1): Promise<{ restored: string[]; remaining: number }> {
+    if (this.mode === "plan") throw new Error("undo is not available in plan mode");
+    if (!Number.isInteger(count) || count < 1) throw new Error("undo count must be a positive integer");
+    if (this.undoInFlight) throw new Error("undo already in progress");
+    if (this.undoStack.length === 0) throw new Error("nothing to undo");
+    this.undoInFlight = true;
+    const epoch = this.undoEpoch;
+    try {
+      const selected = this.undoStack
+        .slice(-Math.min(count, this.undoStack.length))
+        .reverse();
+      const resolved: Array<{ entry: UndoEntry; full: string }> = [];
+      for (const entry of selected) {
+        if (isSensitivePath(entry.rel) && !this.allowSensitive) {
+          throw new Error(`undo: ${entry.rel} is a sensitive path; enable sensitive access first`);
+        }
+        const full = await resolveWorkspacePath(this.opts.cwd, entry.rel);
+        if (epoch !== this.undoEpoch) {
+          throw new Error("undo cancelled: conversation changed");
+        }
+        resolved.push({ entry, full });
+      }
+      if (epoch !== this.undoEpoch) {
+        throw new Error("undo cancelled: conversation changed");
+      }
+      const restored: string[] = [];
+      try {
+        for (const { entry, full } of resolved) {
+          if (entry.existed) {
+            fsSync.mkdirSync(path.dirname(full), { recursive: true });
+            fsSync.writeFileSync(full, entry.content ?? Buffer.alloc(0));
+            if (entry.mode !== undefined) {
+              try {
+                fsSync.chmodSync(full, entry.mode);
+              } catch {
+                // Preserve the original content even if chmod is unavailable.
+              }
+            }
+          } else {
+            fsSync.rmSync(full, { force: true });
+          }
+          if (this.undoStack.at(-1) === entry) this.undoStack.pop();
+          if (entry.previousChange) this.changes.set(entry.rel, entry.previousChange);
+          else this.changes.delete(entry.rel);
+          restored.push(entry.rel);
+        }
+      } catch (error) {
+        const already = restored.length > 0 ? ` (already restored: ${restored.join(", ")})` : "";
+        throw new Error(`${errorMessage(error)}${already}`);
+      }
+      return { restored, remaining: this.undoStack.length };
+    } finally {
+      this.undoInFlight = false;
+    }
   }
 
   private async recordChange(name: string, args: Record<string, unknown>, result: ToolResult): Promise<void> {
@@ -405,8 +513,14 @@ export class Agent {
         } catch (error) {
           result = { content: errorMessage(error), isError: true };
         }
+        let snapshot:
+          | { rel: string; existed: boolean; content?: Buffer; mode?: number }
+          | undefined;
         if (!result) {
           yield { type: "tool_start", name: call.name, target: describeToolTarget(call.name, args) };
+          if (call.name === "write" || call.name === "edit") {
+            snapshot = await this.captureUndo(args);
+          }
           try {
             result = await executeTool(call.name, args, {
               cwd: this.opts.cwd,
@@ -422,7 +536,16 @@ export class Agent {
         }
         const durationMs = Date.now() - toolStarted;
         toolCount++;
+        const previousChange = snapshot ? this.changes.get(snapshot.rel) : undefined;
         await this.recordChange(call.name, args, result);
+        if (snapshot && !result.isError && (call.name === "write" || call.name === "edit")) {
+          this.undoStack.push({
+            ...snapshot,
+            tool: call.name,
+            ...(previousChange ? { previousChange } : {}),
+          });
+          if (this.undoStack.length > 50) this.undoStack.shift();
+        }
         const toolMessage: ToolMessage = {
           role: "tool",
           toolCallId: call.id,

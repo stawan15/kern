@@ -204,6 +204,7 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_BASH_SANDBOX");
     expect(help.stdout).toContain("--doctor");
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
+    expect(help.stdout).toContain("--keychain");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);

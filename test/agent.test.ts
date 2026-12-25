@@ -290,6 +290,227 @@ describe("agent loop", () => {
     await expect(agent.compact(abort.signal)).rejects.toThrow("compact aborted");
   });
 
+  test("undo restores originals, deletes created files and reverts change tracking", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "old\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: {
+              id: "c1",
+              name: "edit",
+              arguments: JSON.stringify({ path: "a.txt", old_string: "old", new_string: "new" }),
+            },
+          },
+        ],
+      },
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: {
+              id: "c2",
+              name: "write",
+              arguments: JSON.stringify({ path: "b.txt", content: "created\n" }),
+            },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "change files");
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("new\n");
+    expect(await fs.readFile(path.join(workspace, "b.txt"), "utf8")).toBe("created\n");
+    expect(agent.getUndoCount()).toBe(2);
+    expect(agent.getChanges()).toEqual([
+      { path: "a.txt", added: 1, removed: 1, tool: "edit" },
+      { path: "b.txt", added: 1, removed: 0, tool: "write" },
+    ]);
+
+    expect(await agent.undo(1)).toEqual({ restored: ["b.txt"], remaining: 1 });
+    await expect(fs.stat(path.join(workspace, "b.txt"))).rejects.toThrow();
+    expect(agent.getChanges()).toEqual([{ path: "a.txt", added: 1, removed: 1, tool: "edit" }]);
+    expect(await agent.undo(1)).toEqual({ restored: ["a.txt"], remaining: 0 });
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("old\n");
+    expect(agent.getChanges()).toEqual([]);
+    await expect(agent.undo()).rejects.toThrow("nothing to undo");
+    await expect(agent.undo(0)).rejects.toThrow("positive integer");
+  });
+
+  test("undo restores an overwritten existing file and is cleared by clear/load", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "original\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: {
+              id: "c1",
+              name: "write",
+              arguments: JSON.stringify({ path: "a.txt", content: "replaced\n" }),
+            },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "overwrite");
+    expect(agent.getUndoCount()).toBe(1);
+    await agent.undo();
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("original\n");
+    await fs.writeFile(path.join(workspace, "a.txt"), "again\n");
+    agent.clear();
+    expect(agent.getUndoCount()).toBe(0);
+  });
+
+  test("undo restores exact binary bytes and file modes", async () => {
+    const original = Buffer.from([0xff, 0xfe, 0x00, 0x80, 0x41, 0xc3, 0x28, 0x0a]);
+    const file = path.join(workspace, "data.bin");
+    await fs.writeFile(file, original);
+    if (process.platform !== "win32") await fs.chmod(file, 0o640);
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "data.bin", content: "text\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "overwrite binary");
+    expect((await fs.readFile(file)).equals(original)).toBe(false);
+    await agent.undo();
+    expect((await fs.readFile(file)).equals(original)).toBe(true);
+    if (process.platform !== "win32") {
+      expect((await fs.stat(file)).mode & 0o777).toBe(0o640);
+    }
+  });
+
+  test("undo is rejected in plan mode and allowed again in auto", async () => {
+    const file = path.join(workspace, "a.txt");
+    await fs.writeFile(file, "old\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "new\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "edit");
+    agent.setMode("plan");
+    await expect(agent.undo()).rejects.toThrow("not available in plan mode");
+    expect(await fs.readFile(file, "utf8")).toBe("new\n");
+    agent.setMode("auto");
+    await agent.undo();
+    expect(await fs.readFile(file, "utf8")).toBe("old\n");
+  });
+
+  test("undo guards concurrency and cancels cleanly if the session clears", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "a0\n");
+    await fs.writeFile(path.join(workspace, "b.txt"), "b0\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "a1\n" }) },
+          },
+          {
+            type: "tool_call",
+            call: { id: "c2", name: "write", arguments: JSON.stringify({ path: "b.txt", content: "b1\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "edit both");
+    expect(agent.getUndoCount()).toBe(2);
+    const first = agent.undo(1);
+    await expect(agent.undo(1)).rejects.toThrow("already in progress");
+    expect(await first).toEqual({ restored: ["b.txt"], remaining: 1 });
+    expect(await fs.readFile(path.join(workspace, "b.txt"), "utf8")).toBe("b0\n");
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("a1\n");
+
+    const pending = agent.undo(1);
+    agent.clear();
+    await expect(pending).rejects.toThrow("undo cancelled");
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("a1\n");
+    expect(agent.getUndoCount()).toBe(0);
+  });
+
+  test("undo prevalidates sensitive later entries before restoring anything", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "a0\n");
+    await fs.writeFile(path.join(workspace, ".env"), "S=0\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "a1\n" }) },
+          },
+          {
+            type: "tool_call",
+            call: { id: "c2", name: "write", arguments: JSON.stringify({ path: ".env", content: "S=1\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({
+      provider,
+      model: "m",
+      cwd: workspace,
+      mode: "auto",
+      allowSensitive: true,
+    });
+    await collect(agent, "edit both");
+    expect(agent.getUndoCount()).toBe(2);
+    agent.setAllowSensitive(false);
+    await expect(agent.undo(2)).rejects.toThrow("sensitive path");
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("a1\n");
+    expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("S=1\n");
+    expect(agent.getUndoCount()).toBe(2);
+    agent.setAllowSensitive(true);
+    await expect(agent.undo(2)).resolves.toEqual({ restored: [".env", "a.txt"], remaining: 0 });
+    expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("a0\n");
+    expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("S=0\n");
+  });
+
+  test("sensitive and plan-mode edits do not create checkpoints", async () => {
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=one\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: {
+              id: "c1",
+              name: "write",
+              arguments: JSON.stringify({ path: ".env", content: "SECRET=two\n" }),
+            },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "blocked" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "try");
+    expect(agent.getUndoCount()).toBe(0);
+    expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("SECRET=one\n");
+  });
+
   test("stops after maxSteps without a final answer", async () => {
     const turns: ScriptedTurn[] = Array.from({ length: 3 }, (_, i) => ({
       events: [

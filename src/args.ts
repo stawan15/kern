@@ -18,6 +18,7 @@ export interface CliOptions {
   allowSensitive: boolean;
   bashSandbox?: boolean;
   maxSteps?: number;
+  keychain?: boolean;
   doctor: boolean;
 }
 
@@ -149,6 +150,14 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.bashSandbox = false;
         break;
+      case "--keychain":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.keychain = true;
+        break;
+      case "--no-keychain":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.keychain = false;
+        break;
       case "--doctor":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.doctor = true;
@@ -208,6 +217,8 @@ Options:
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
   --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
   --max-steps <n>      maximum model steps per turn (default 40)
+  --keychain           opt in to OS keychain fallback/save for provider keys
+  --no-keychain        disable KERN_KEYCHAIN for this run
   --doctor             check provider/config/permissions/model list/sandbox/redaction
   -h, --help           show this help
   -v, --version        show version
@@ -236,6 +247,7 @@ Runtime overrides:
   KERN_BASH_PASS_SECRETS=1 passes provider secrets into bash
   KERN_ALLOW_SENSITIVE=1 allows credential-like paths (same as --allow-sensitive)
   KERN_BASH_SANDBOX=1 runs bash in sandbox-exec/bwrap by default
+  KERN_KEYCHAIN=1 uses OS keychain fallback/save for provider keys (opt-in)
   KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 

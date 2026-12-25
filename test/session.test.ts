@@ -102,6 +102,7 @@ describe("session store", () => {
       OPENCODE_GO_API_KEY: "oc_sk_go_12345678",
       WHITESPACE_API_KEY: "   ",
       TRIMMED_API_KEY: "  sk-trimmed  ",
+      KERN_KEYCHAIN: "1",
     });
     expect(secrets).toEqual([
       "sk-12345678",

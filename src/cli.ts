@@ -10,17 +10,19 @@ import {
   ModelCatalog,
 } from "./models.ts";
 import { saveDefaultModel } from "./preferences.ts";
+import { SystemKeychain, withKeychainEnv } from "./keychain.ts";
 import {
   addCustomProvider,
   createProvider,
   customProviderSecrets,
   listProviderChoices,
+  loadCustomProviders,
   modelLabel,
   resolveProviderSwitch,
 } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import { SessionKeyStore } from "./session-keys.ts";
-import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
+import { configDir, ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl, type ReplRuntime } from "./terminal/repl.ts";
 import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
@@ -39,6 +41,7 @@ export interface CliRuntimeFactoryOptions {
   sessionBox: { session?: SessionWriter };
   env?: Record<string, string | undefined>;
   modelCatalog?: ModelCatalog;
+  keychainSave?: (envName: string, secret: string) => void;
 }
 
 export interface CliRuntimeHandle {
@@ -91,6 +94,14 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
       if (!secrets.includes(value)) secrets.push(value);
     },
+    ...(opts.keychainSave
+      ? {
+          persistSessionKey: (envName: string) => {
+            const value = sessionKeys.get(envName);
+            if (value !== undefined) opts.keychainSave!(envName, value);
+          },
+        }
+      : {}),
     getSessionKey: (envName) => sessionKeys.get(envName),
     clearSessionKey: (envName) => {
       const removed = sessionKeys.remove(envName);
@@ -223,17 +234,33 @@ export async function main(argv: string[]): Promise<number> {
   try {
     const wantsTui =
       options.print === undefined && !options.noTui && shouldUseTui(process.env, process.stdin, process.stdout);
-    const cfg = buildRuntimeConfig(options, process.env, process.cwd(), {
+    const keychainEnabled =
+      options.keychain ??
+      (process.env.KERN_KEYCHAIN === "1" || process.env.KERN_KEYCHAIN?.toLowerCase() === "true");
+    let keychain: SystemKeychain | undefined;
+    let runtimeEnv: Record<string, string | undefined> = process.env;
+    let keychainSecrets: string[] = [];
+    if (keychainEnabled) {
+      keychain = new SystemKeychain({ platform: process.platform });
+      const customForKeys = loadCustomProviders(configDir(process.env));
+      const loaded = withKeychainEnv(process.env, keychain, customForKeys);
+      runtimeEnv = loaded.env;
+      keychainSecrets = loaded.secrets;
+    }
+    const cfg = buildRuntimeConfig(options, runtimeEnv, process.cwd(), {
       allowUnconfigured: wantsTui,
     });
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
     const provider = createProvider(cfg.provider);
     const store = new SessionStore(cfg.configDir);
-    const secrets = secretsFromEnv();
+    const secrets = secretsFromEnv(runtimeEnv);
+    for (const value of keychainSecrets) {
+      if (!secrets.includes(value)) secrets.push(value);
+    }
     if (cfg.provider.apiKey && !secrets.includes(cfg.provider.apiKey)) {
       secrets.push(cfg.provider.apiKey);
     }
-    for (const value of customProviderSecrets(cfg.customProviders, process.env)) {
+    for (const value of customProviderSecrets(cfg.customProviders, runtimeEnv)) {
       if (!secrets.includes(value)) secrets.push(value);
     }
 
@@ -297,7 +324,8 @@ export async function main(argv: string[]): Promise<number> {
       store,
       secrets,
       sessionBox,
-      env: process.env,
+      env: runtimeEnv,
+      ...(keychain ? { keychainSave: (envName: string, secret: string) => keychain!.set(envName, secret) } : {}),
     });
 
     const usageSource = cfg.usage

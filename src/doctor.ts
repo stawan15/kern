@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CliOptions } from "./args.ts";
+import { SystemKeychain, withKeychainEnv, type KeychainBackend } from "./keychain.ts";
 import { listProviderModels } from "./models.ts";
 import { loadPreferences } from "./preferences.ts";
 import {
@@ -24,6 +25,7 @@ export interface DoctorOptions {
   env?: Record<string, string | undefined>;
   cwd?: string;
   fetchImpl?: typeof fetch;
+  keychain?: KeychainBackend;
 }
 
 async function checkPermissions(
@@ -133,6 +135,61 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
     });
   }
 
+  // Optional OS keychain opt-in: load missing provider keys into an effective env.
+  const keychainEnabled =
+    opts.options.keychain ??
+    (env.KERN_KEYCHAIN === "1" || env.KERN_KEYCHAIN?.toLowerCase() === "true");
+  let effectiveEnv = env;
+  let keychainSecrets: string[] = [];
+  if (!keychainEnabled) {
+    checks.push({
+      status: "ok",
+      label: "keychain",
+      detail: "disabled (opt-in with --keychain or KERN_KEYCHAIN=1)",
+    });
+  } else {
+    const binary =
+      process.platform === "darwin"
+        ? "security"
+        : process.platform === "linux"
+          ? "secret-tool"
+          : process.platform === "win32"
+            ? "powershell.exe"
+            : undefined;
+    const found = binary && typeof Bun.which === "function" ? Bun.which(binary) : null;
+    if (!opts.keychain && !found) {
+      checks.push({
+        status: "warn",
+        label: "keychain",
+        detail: binary
+          ? `enabled · ${binary} not found`
+          : `enabled · OS keychain not supported on ${process.platform}`,
+      });
+    } else {
+      const backend = opts.keychain ?? new SystemKeychain({ platform: process.platform });
+      try {
+        const loaded = withKeychainEnv(env, backend, customProviders);
+        effectiveEnv = loaded.env;
+        keychainSecrets = loaded.secrets;
+        checks.push({
+          status: "ok",
+          label: "keychain",
+          detail: `enabled · ${opts.keychain ? "OS keychain backend" : `${binary} available`}${
+            keychainSecrets.length > 0
+              ? ` · loaded ${keychainSecrets.length} key(s)`
+              : " · no keys found"
+          }`,
+        });
+      } catch (error) {
+        checks.push({
+          status: "fail",
+          label: "keychain",
+          detail: `enabled · lookup failed: ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  }
+
   // Provider resolution and model-list check.
   let resolved: ReturnType<typeof resolveProvider> | undefined;
   try {
@@ -140,7 +197,7 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
       ...(opts.options.provider ? { provider: opts.options.provider } : {}),
       ...(opts.options.model ? { model: opts.options.model } : {}),
       ...(opts.options.baseUrl ? { baseUrl: opts.options.baseUrl } : {}),
-      env,
+      env: effectiveEnv,
       customProviders,
       modelOverrides,
     });
@@ -216,7 +273,8 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   const redacted = redactString(`prefix ${probe} suffix`, [probe]);
   const redactionWorks = redacted.includes("[REDACTED]") && !redacted.includes(probe);
   const secretCount =
-    secretsFromEnv(env).length + customProviderSecrets(customProviders, env).length;
+    secretsFromEnv(effectiveEnv).length +
+    customProviderSecrets(customProviders, effectiveEnv).length;
   checks.push({
     status: redactionWorks ? "ok" : "fail",
     label: "redaction",
@@ -226,8 +284,9 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   });
 
   const secretValues = [
-    ...secretsFromEnv(env),
-    ...customProviderSecrets(customProviders, env),
+    ...secretsFromEnv(effectiveEnv),
+    ...customProviderSecrets(customProviders, effectiveEnv),
+    ...keychainSecrets,
     ...(resolved?.apiKey ? [resolved.apiKey] : []),
   ];
   const clean = (value: string) =>

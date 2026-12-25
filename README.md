@@ -227,6 +227,8 @@ kern -p "prompt" [options]
 | `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
 | `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
 | `--max-steps <n>` | maximum model steps per turn |
+| `--keychain` | opt in to OS keychain fallback when env keys are missing; saves keys entered in the provider menu |
+| `--no-keychain` | disable `KERN_KEYCHAIN` for this run |
 | `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
@@ -248,6 +250,8 @@ Interactive TUI commands:
   replace them with a compact summary (persisted as a compact snapshot)
 - `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/diff` — files changed by `write`/`edit` in this session
+- `/undo [n]` — restore files to before the last `n` `write`/`edit` calls
+  (session-only in-memory checkpoints; defaults to 1)
 - `/sessions` — interactive overlay: Up/Down, Enter resumes a saved session,
   `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
 - `/copy` — copy the last answer via OSC 52
@@ -358,7 +362,44 @@ is written atomically with mode `0600`.
 Run `kern --doctor` to check the provider/key resolution, `providers.json` and
 `config.json`, config permissions, one bounded model-list request, sandbox
 availability (`sandbox-exec`/`bwrap`) and the redaction self-test without
-printing secret values.
+printing secret values. With `--keychain`, doctor also checks the opt-in OS
+keychain backend, loads missing provider keys for resolution/model-list auth and
+includes them in redaction (lookup failures are reported as a failed check).
+
+### Undo checkpoints
+
+Before each successful `write` or `edit` tool call Kern keeps an in-memory
+checkpoint of the workspace file (up to 2 MB; exact bytes and mode, or
+"did not exist"). `/undo [n]` restores the last `n` checkpoints (default 1),
+re-creates/removes files accordingly, removes the corresponding `/diff`
+entries, and reports how many undoable changes remain. Checkpoints live only
+for the current process/session, are cleared by `/clear`, resume, or
+`--continue`, and never record `bash` mutations. Sensitive paths still require
+`--allow-sensitive`/`/allow-sensitive` at both edit and undo time. Undo is
+rejected in `plan` mode (switch back to `auto`), prevalidates all selected
+entries before changing files, and rejects concurrent undo/clear races.
+
+### OS keychain (opt-in)
+
+By default API keys come only from env vars or the session-only provider menu.
+With `--keychain` (or `KERN_KEYCHAIN=1`), Kern:
+
+- checks the OS keychain for missing provider key env vars (env vars always
+  take precedence), and
+- stores keys entered in the TUI provider Connect screen in the OS keychain
+  only after the provider switch succeeds (a failed switch leaves the keychain
+  untouched, including any previous value).
+
+Backends: macOS Keychain via `security` (secrets are sent over stdin, never in
+process arguments), Linux Secret Service/libsecret via `secret-tool` (stdin),
+Windows Credential Manager via encoded PowerShell scripts (stdin). Keychain
+secrets are sent over stdin, so they do not appear in process arguments.
+`--no-keychain` disables the env fallback for that run. Keychain entries use
+service `kern` and the env var name (for example `OPENAI_API_KEY`) as account,
+are never written to `providers.json`/`config.json`/session files, and secrets
+never appear in error messages. If saving fails after a successful connect, the
+key stays in memory for the session and an error is shown. If the platform
+command is unavailable, enabling keychain fails with a clear error.
 
 ### Context management
 
@@ -542,7 +583,8 @@ written (regardless of key length).
   `--doctor` model-list requests (bounded timeout/size/count, cached where
   applicable, never automatic).
 - File tools stay inside the workspace (including symlink resolution checks).
-- Plan mode is read-only at the tool execution layer, not just in the prompt.
+- Plan mode is read-only at the tool execution layer, not just in the prompt
+  (including `/undo`).
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by
   default; explicit `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
   `/allow-sensitive` opts in for the run/session.
