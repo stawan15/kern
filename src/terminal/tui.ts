@@ -1814,7 +1814,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         ctx.openSessionMenu();
         return;
       }
-      const sessions = await runtime.store.list(10);
+      const sessions = await runtime.store.list(10, runtime.secrets);
       const currentId = runtime.session?.id;
       model.addNotice({
         title: "Sessions",
@@ -2345,7 +2345,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.scrollOffset = 0;
     safeRender();
     void opts.runtime.store
-      .list(50)
+      .list(50, opts.runtime.secrets)
       .then((sessions) => {
         if (sessionMenu === menu && !finished) {
           menu.setSessions(sessions);
@@ -2362,7 +2362,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   async function refreshSessionMenu(menu: SessionMenu): Promise<void> {
     try {
-      menu.setSessions(await opts.runtime.store.list(50));
+      menu.setSessions(await opts.runtime.store.list(50, opts.runtime.secrets));
     } catch (error) {
       menu.setError(errorMessage(error));
     }
@@ -2548,7 +2548,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const id = result.id;
           const name = result.name;
           void opts.runtime.store
-            .rename(id, name)
+            .rename(id, name, opts.runtime.secrets)
             .then(async (saved) => {
               model.addNotice({
                 title: "Sessions",

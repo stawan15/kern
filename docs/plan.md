@@ -298,7 +298,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 - Persisted messages are the canonical conversation messages (user, assistant
   with tool calls, tool results); on resume, tool results are replayed as
   context. Rename records update the display name (validated/sanitized
-  consistently by list/load; 60-grapheme limit); compact snapshots
+  consistently by list/load; 60-grapheme limit; configured secrets redacted
+  from rename names on write and when loaded/listed with secrets);
+  compact snapshots
   (`type: "compact"`) replace earlier messages on load while keeping the log
   append-only and filtering malformed entries consistently. TUI `/sessions`
   overlay resumes/renames/deletes safely (active session cannot be deleted;

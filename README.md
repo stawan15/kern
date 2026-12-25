@@ -523,7 +523,9 @@ canonical conversation messages (including tool calls and tool results).
   and delete (`d` twice) saved sessions while keeping JSONL append-only.
   Resuming while `--no-session` is active loads the transcript in memory only
   and does not reattach or write the session file. Session names allow up to
-  60 graphemes (Thai/emoji-safe).
+  60 graphemes (Thai/emoji-safe) and are redacted with the session secret set
+  before writes/listing; malformed rename/compact/message records are ignored
+  consistently by list and load.
 
 API key values found in known `*_API_KEY` / `KERN_*KEY*` environment variables,
 the active provider API key, keys entered in the provider menu for this

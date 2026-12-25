@@ -196,6 +196,37 @@ describe("session store", () => {
     await expect(store.delete("../bad")).rejects.toThrow("invalid session id");
   });
 
+  test("rename redacts secrets in files, load and list, and list ignores malformed messages", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    const secret = "sk-session-name-secret";
+    await store.rename(writer.id, `my key ${secret}`, [secret]);
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).not.toContain(secret);
+    expect(raw).toContain("[REDACTED]");
+    expect((await store.load(writer.id, [secret]))?.meta.name).toBe("my key [REDACTED]");
+    expect((await store.list(5, [secret]))[0]?.name).toBe("my key [REDACTED]");
+    expect((await store.list(5))[0]?.name).toBe("my key [REDACTED]");
+    await fs.appendFile(
+      writer.file,
+      JSON.stringify({ type: "rename", name: `legacy raw ${secret}` }) + "\n",
+    );
+    expect((await store.load(writer.id, [secret]))?.meta.name).toBe("legacy raw [REDACTED]");
+    expect((await store.list(5, [secret]))[0]?.name).toBe("legacy raw [REDACTED]");
+    expect(await fs.readFile(writer.file, "utf8")).toContain(secret); // legacy line remains raw on disk
+
+    await fs.appendFile(
+      writer.file,
+      JSON.stringify({ type: "message", message: null }) + "\n" +
+        JSON.stringify({ type: "message", message: "bad" }) + "\n" +
+        JSON.stringify({ type: "message", message: { role: "user", content: "good" } }) + "\n",
+    );
+    expect((await store.load(writer.id, [secret]))?.messages).toEqual([
+      { role: "user", content: "good" },
+    ]);
+    expect((await store.list(5, [secret]))[0]?.messages).toBe(1);
+  });
+
   test("validates rename/compact records consistently in list and load", async () => {
     const store = new SessionStore(root);
     const writer = await store.create(meta);

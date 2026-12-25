@@ -162,7 +162,7 @@ export class SessionStore {
     return SessionWriter.attach(this.root, id, secrets);
   }
 
-  async list(limit = 20): Promise<SessionSummary[]> {
+  async list(limit = 20, secrets: string[] = []): Promise<SessionSummary[]> {
     let names: string[];
     try {
       names = await fs.readdir(this.dir);
@@ -202,11 +202,11 @@ export class SessionStore {
           if (parsed === null || typeof parsed !== "object") continue;
           const record = parsed as Record<string, unknown>;
           if (record.type === "meta" && !meta) meta = record;
-          else if (record.type === "message") messages++;
+          else if (record.type === "message" && isMessageObject(record.message)) messages++;
           else if (record.type === "compact" && Array.isArray(record.messages)) {
             messages = record.messages.filter(isMessageObject).length;
           } else if (record.type === "rename" && meta && typeof record.name === "string") {
-            const valid = cleanSessionNameSafe(record.name);
+            const valid = cleanSessionNameSafe(redactString(record.name, secrets));
             if (valid) renamed = valid;
           }
         } catch {
@@ -214,9 +214,10 @@ export class SessionStore {
         }
       }
       if (!meta) continue;
-      const name =
+      const rawName =
         renamed ??
-        (typeof meta.name === "string" && meta.name.trim() ? cleanSessionNameSafe(meta.name) : undefined);
+        (typeof meta.name === "string" && meta.name.trim() ? redactString(meta.name, secrets) : undefined);
+      const name = rawName ? cleanSessionNameSafe(rawName) : undefined;
       summaries.push({
         id: entry.id,
         cwd: typeof meta.cwd === "string" ? meta.cwd : "",
@@ -231,9 +232,9 @@ export class SessionStore {
     return summaries;
   }
 
-  async rename(id: string, name: string): Promise<string> {
+  async rename(id: string, name: string, secrets: string[] = []): Promise<string> {
     if (!validId(id)) throw new Error(`invalid session id: ${id}`);
-    const clean = cleanSessionName(name);
+    const clean = cleanSessionName(redactString(name, secrets));
     const file = path.join(this.dir, `${id}.jsonl`);
     try {
       await fs.access(file);
@@ -323,7 +324,8 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
     const record = parsed as Record<string, unknown>;
     if (record.type === "meta" && !meta) {
       const restored = redactValue(record, secrets) as Record<string, unknown>;
-      const name = typeof restored.name === "string" ? cleanSessionNameSafe(restored.name) : undefined;
+      const rawName = typeof restored.name === "string" ? redactString(restored.name, secrets) : undefined;
+      const name = rawName ? cleanSessionNameSafe(rawName) : undefined;
       meta = {
         id,
         cwd: typeof restored.cwd === "string" ? restored.cwd : "",
@@ -342,7 +344,7 @@ function parseSession(id: string, text: string, secrets: string[]): LoadedSessio
         }
       }
     } else if (record.type === "rename" && meta && typeof record.name === "string") {
-      const name = cleanSessionNameSafe(record.name);
+      const name = cleanSessionNameSafe(redactString(record.name, secrets));
       if (name) meta = { ...meta, name };
     }
   }
