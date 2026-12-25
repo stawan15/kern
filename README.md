@@ -71,7 +71,9 @@ is used.
 Overrides:
 - `--provider <name>` / `KERN_PROVIDER`
 - `--model <id>` / `KERN_MODEL`
+- `--effort <low|medium|high|off>` / `KERN_EFFORT` (default off)
 - `--base-url <url>` / `KERN_BASE_URL`
+- `--no-usage` / `KERN_USAGE=0` — disable OpenCode Go quota lookup in the TUI
 - `--max-steps <n>` / `KERN_MAX_STEPS` (default 40 per turn)
 - `KERN_HEADER_TIMEOUT_MS` — wait for provider response headers (default 300000)
 - `KERN_CHUNK_TIMEOUT_MS` — idle gap allowed between streamed response chunks
@@ -102,6 +104,70 @@ random per run with `--no-session`) as required by OpenCode Go. The default
 model is `deepseek-v4.1-flash`; override it with `--model` (for example
 `kimi-k3`, `qwen3.8-max`).
 
+### Custom providers
+
+Add your own OpenAI-compatible or Anthropic-compatible providers in
+`~/.config/kern/providers.json` (or `$KERN_CONFIG_DIR/providers.json`):
+
+```json
+{
+  "my-api": {
+    "protocol": "openai",
+    "baseUrl": "https://example.com/v1",
+    "apiKeyEnv": "MY_API_KEY",
+    "defaultModel": "my-model"
+  },
+  "local-anthropic": {
+    "protocol": "anthropic",
+    "baseUrl": "http://localhost:8080",
+    "defaultModel": "claude-local",
+    "effort": "none"
+  }
+}
+```
+
+Fields:
+
+- `protocol`: `"openai"` (default) or `"anthropic"`.
+- `baseUrl`: required endpoint base URL.
+- `apiKeyEnv`: optional env var holding the key. If omitted, Kern checks
+  `<NAME>_API_KEY` derived from the provider name and otherwise treats it as
+  keyless (useful for local servers). Keys are never read from the JSON file.
+- `defaultModel`: optional default model; otherwise pass `--model`/`KERN_MODEL`.
+- `sessionHeader`: optional header name that receives the stable session id.
+- `effort`: optional `"openai"`, `"anthropic"` or `"none"` (default matches the
+  protocol; `"none"` stops sending effort fields for endpoints that reject them).
+
+Built-in provider names cannot be redefined. Use `--provider <custom-name>` at
+startup or `/provider <custom-name> [model]` inside the TUI.
+
+### Model effort
+
+`--effort low|medium|high` (or TUI `/effort`) is a basic best-effort mapping:
+
+- OpenAI-compatible providers send `reasoning_effort` in the request body.
+- Anthropic sends `output_config.effort`.
+- `off` (default) omits the field entirely; custom providers can disable it
+  with `"effort": "none"`.
+- Provider/model support varies — unsupported models may ignore the field or
+  return an API error; switch back with `--effort off` or `/effort off`.
+
+### OpenCode Go quota display
+
+When running the TUI with `opencode-go`, Kern fetches the account quota from
+OpenCode's usage endpoint in the background and shows a compact line in the
+header:
+
+```text
+  Go 5h 2% · 7d 38% · 30d 55%
+```
+
+Percentages are the remaining quota for the rolling 5-hour, weekly and monthly
+windows. `/usage` shows each window with its reset countdown; the header
+refreshes about once a minute. This is the only additional network request:
+it uses the configured `opencode-go` key, starts only in the interactive TUI,
+and can be disabled with `--no-usage` or `KERN_USAGE=0`.
+
 ## CLI
 
 ```
@@ -111,8 +177,9 @@ kern -p "prompt" [options]
 
 | option | meaning |
 | --- | --- |
-| `--provider <name>` | provider preset |
+| `--provider <name>` | provider preset or custom provider name |
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
+| `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
 | `--base-url <url>` | override provider API base URL |
 | `--mode <mode>` | `auto` (default) or `plan` (read-only) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |
@@ -120,6 +187,7 @@ kern -p "prompt" [options]
 | `--session <id>` | resume a specific session id |
 | `--no-session` | do not save this conversation |
 | `--no-tui` | use the plain scrollback REPL instead of the full-screen TUI |
+| `--no-usage` | disable OpenCode Go quota fetch in the TUI header |
 | `--allow-sensitive` | allow credential-like paths such as `.env` or `*.pem` |
 | `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
 | `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
@@ -130,8 +198,11 @@ kern -p "prompt" [options]
 Interactive TUI commands:
 
 - `/help` — show commands
+- `/provider [name] [model]` — list configured providers or switch provider/model
 - `/model [id]` — show or switch the model id for this run
+- `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages and local usage summary
+- `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/diff` — files changed by `write`/`edit` in this session
 - `/sessions` — list recent saved sessions
 - `/copy` — copy the last answer via OSC 52
@@ -164,9 +235,11 @@ line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 On an interactive TTY, Kern opens a full-screen alt-screen TUI inspired by
 Antigravity CLI. The header pairs a block `>_` mark with the version, tagline,
-model and mode/cwd; the transcript viewport streams markdown, tool lines and
-receipts; a full-width input box and status footer anchor the bottom. It
-redraws on resize/tiling.
+model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
+a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
+The transcript viewport streams markdown, tool lines and receipts; a
+full-width input box and status footer anchor the bottom. It redraws on
+resize/tiling.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
@@ -320,9 +393,10 @@ messages are written (regardless of key length).
 
 ## Privacy and safety
 
-- No telemetry, no update checks, no background network calls. The only
+- No telemetry, no update checks, no hidden background network calls. The only
   outbound HTTP requests are chat completion requests to the provider you
-  configure.
+  configure and, for interactive TUI runs with `opencode-go`, the optional
+  quota lookup (disable with `--no-usage` or `KERN_USAGE=0`).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by
@@ -338,8 +412,12 @@ messages are written (regardless of key length).
 - Provider requests use separate header and stream-chunk idle timeouts with
   bounded backoff/Retry-After retries; retries never duplicate already-streamed
   output, and waits are surfaced to the UI.
+- Custom providers are defined in `<config>/providers.json` with API keys read
+  from environment variables only; effort is mapped per protocol (OpenAI
+  `reasoning_effort`, Anthropic `output_config.effort`) and can be disabled.
 - Session usage statistics (`/status`) are computed locally in memory; nothing
-  is sent anywhere.
+  is sent anywhere. OpenCode Go quota percentages come from the provider's
+  usage endpoint and are displayed only when enabled.
 - The project `AGENTS.md` in the current workspace is loaded into the system
   prompt (up to 12,000 characters).
 
