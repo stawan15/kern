@@ -161,6 +161,9 @@ export interface ResolvedProvider {
 }
 
 const CUSTOM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+const RESERVED_ENV_NAMES = new Set(["__proto__", "constructor", "prototype"]);
+const HTTP_HEADER_NAME = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/;
 const CUSTOM_FIELDS = new Set([
   "protocol",
   "baseUrl",
@@ -169,6 +172,15 @@ const CUSTOM_FIELDS = new Set([
   "sessionHeader",
   "effort",
 ]);
+
+function envValue(
+  env: Record<string, string | undefined>,
+  key: string,
+): string | undefined {
+  if (!Object.hasOwn(env, key)) return undefined;
+  const value = env[key];
+  return typeof value === "string" ? value : undefined;
+}
 
 export function customKeyEnvName(name: string): string {
   const normalized = name
@@ -237,10 +249,14 @@ export function loadCustomProviders(configDir: string): Record<string, CustomPro
       baseUrl: value.baseUrl.trim(),
     };
     if (value.apiKeyEnv !== undefined) {
-      if (typeof value.apiKeyEnv !== "string" || value.apiKeyEnv.trim() === "") {
-        throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a non-empty string`);
+      if (
+        typeof value.apiKeyEnv !== "string" ||
+        !ENV_NAME.test(value.apiKeyEnv) ||
+        RESERVED_ENV_NAMES.has(value.apiKeyEnv)
+      ) {
+        throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a valid env variable name`);
       }
-      def.apiKeyEnv = value.apiKeyEnv.trim();
+      def.apiKeyEnv = value.apiKeyEnv;
     }
     if (value.defaultModel !== undefined) {
       if (typeof value.defaultModel !== "string") {
@@ -249,10 +265,10 @@ export function loadCustomProviders(configDir: string): Record<string, CustomPro
       def.defaultModel = value.defaultModel.trim();
     }
     if (value.sessionHeader !== undefined) {
-      if (typeof value.sessionHeader !== "string" || value.sessionHeader.trim() === "") {
-        throw new ConfigError(`providers file: provider "${name}" sessionHeader must be a non-empty string`);
+      if (typeof value.sessionHeader !== "string" || !HTTP_HEADER_NAME.test(value.sessionHeader)) {
+        throw new ConfigError(`providers file: provider "${name}" sessionHeader must be a valid HTTP header name`);
       }
-      def.sessionHeader = value.sessionHeader.trim();
+      def.sessionHeader = value.sessionHeader;
     }
     if (value.effort !== undefined) {
       if (value.effort !== "openai" && value.effort !== "anthropic" && value.effort !== "none") {
@@ -289,7 +305,9 @@ export function listProviderChoices(opts: {
   }
   for (const name of Object.keys(customProviders).sort((a, b) => a.localeCompare(b))) {
     const def = customProviders[name]!;
-    const available = def.apiKeyEnv ? (env[def.apiKeyEnv]?.trim().length ?? 0) > 0 : true;
+    const available = def.apiKeyEnv
+      ? (envValue(env, def.apiKeyEnv)?.trim().length ?? 0) > 0
+      : true;
     choices.push({
       name,
       protocol: def.protocol ?? "openai",
@@ -308,7 +326,7 @@ export function customProviderSecrets(
   const secrets: string[] = [];
   for (const [name, def] of Object.entries(customProviders)) {
     const keyName = def.apiKeyEnv ?? customKeyEnvName(name);
-    const value = env[keyName]?.trim();
+    const value = envValue(env, keyName)?.trim();
     if (value && !secrets.includes(value)) secrets.push(value);
   }
   return secrets;
@@ -317,7 +335,7 @@ export function customProviderSecrets(
 function configuredKey(preset: ProviderPreset, env: Record<string, string | undefined>): string {
   const names = preset.apiKeyEnv ? [preset.apiKeyEnv, ...(preset.apiKeyEnvFallbacks ?? [])] : [];
   for (const name of names) {
-    const value = env[name];
+    const value = envValue(env, name);
     if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return "";
@@ -366,11 +384,11 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
       throw new ConfigError(`missing ${keyName}${alternatives} for provider "${name}"`);
     }
   } else if (custom!.apiKeyEnv) {
-    apiKey = env[custom!.apiKeyEnv]?.trim() ?? "";
+    apiKey = envValue(env, custom!.apiKeyEnv)?.trim() ?? "";
     if (!apiKey) throw new ConfigError(`missing ${custom!.apiKeyEnv} for provider "${name}"`);
   } else {
     // Custom providers without apiKeyEnv may use <NAME>_API_KEY or be keyless local endpoints.
-    apiKey = env[customKeyEnvName(name)]?.trim() ?? "";
+    apiKey = envValue(env, customKeyEnvName(name))?.trim() ?? "";
   }
 
   const model = (opts.model ?? env.KERN_MODEL ?? defaultModel).trim();

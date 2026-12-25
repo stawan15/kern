@@ -777,6 +777,12 @@ describe("custom providers", () => {
         expect(String((error as Error).message)).toContain("apiKeyEnv");
         expect(String((error as Error).message)).not.toContain("sk-never-store-this");
       }
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", apiKeyEnv: "__proto__" } }));
+      expect(() => loadCustomProviders(dir)).toThrow("apiKeyEnv must be a valid env variable name");
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", apiKeyEnv: "1BAD" } }));
+      expect(() => loadCustomProviders(dir)).toThrow("apiKeyEnv must be a valid env variable name");
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", sessionHeader: "bad header" } }));
+      expect(() => loadCustomProviders(dir)).toThrow("sessionHeader must be a valid HTTP header name");
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
