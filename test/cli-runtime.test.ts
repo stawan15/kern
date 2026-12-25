@@ -274,6 +274,7 @@ test("createCliRuntime clears and replaces session keys and secret tracking", as
     });
     runtime.setSessionKey!("OPENAI_API_KEY", "sk-first");
     expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-first");
+    expect(runtime.getSessionKey?.("OPENAI_API_KEY")).toBe("sk-first");
     expect(secrets).toEqual(["sk-first"]);
     runtime.setSessionKey!("OPENAI_API_KEY", "sk-second");
     expect(sessionKeys.get("OPENAI_API_KEY")).toBe("sk-second");

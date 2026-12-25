@@ -1374,6 +1374,7 @@ export async function connectProviderFromMenu(
     menu.setError("connecting providers is not available");
     return "unavailable";
   }
+  const previousKey = ctx.runtime.getSessionKey?.(request.apiKeyEnv);
   try {
     ctx.runtime.setSessionKey(request.apiKeyEnv, request.apiKey);
   } catch (error) {
@@ -1383,7 +1384,11 @@ export async function connectProviderFromMenu(
   try {
     await switchTuiProvider(ctx, request.name, request.model);
   } catch (error) {
-    ctx.runtime.clearSessionKey?.(request.apiKeyEnv);
+    if (previousKey !== undefined) {
+      ctx.runtime.setSessionKey?.(request.apiKeyEnv, previousKey);
+    } else {
+      ctx.runtime.clearSessionKey?.(request.apiKeyEnv);
+    }
     menu.setError(switchErrorMessage(request.name, error, menu.mode));
     return "error";
   }

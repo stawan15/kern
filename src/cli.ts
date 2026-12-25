@@ -91,6 +91,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
       if (!secrets.includes(value)) secrets.push(value);
     },
+    getSessionKey: (envName) => sessionKeys.get(envName),
     clearSessionKey: (envName) => {
       const removed = sessionKeys.remove(envName);
       if (!removed) return;

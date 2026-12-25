@@ -766,6 +766,7 @@ interface CommandContextOptions {
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
+  getSessionKey?: ReplRuntime["getSessionKey"];
   clearSessionKey?: ReplRuntime["clearSessionKey"];
   rememberModel?: ReplRuntime["rememberModel"];
   setProviderDefaultModel?: ReplRuntime["setProviderDefaultModel"];
@@ -811,6 +812,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
     ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
+    ...(options.getSessionKey ? { getSessionKey: options.getSessionKey } : {}),
     ...(options.clearSessionKey ? { clearSessionKey: options.clearSessionKey } : {}),
     ...(options.rememberModel ? { rememberModel: options.rememberModel } : {}),
     ...(options.setProviderDefaultModel
@@ -1398,6 +1400,35 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
     "unavailable",
   );
   expect(unavailableMenu.error).toBe("connecting providers is not available");
+
+  const replaced = new Map<string, string>([["ANTHROPIC_API_KEY", "sk-ant-old"]]);
+  const calls: Array<[string, string, string?]> = [];
+  const restore = makeCommandContext({
+    getSessionKey: (env) => replaced.get(env),
+    setSessionKey: (env, key) => {
+      calls.push(["set", env, key]);
+      replaced.set(env, key);
+    },
+    clearSessionKey: (env) => {
+      calls.push(["clear", env]);
+      replaced.delete(env);
+    },
+    switchProvider: async () => {
+      throw new Error("switch failed");
+    },
+  });
+  const restoreMenu = new ProviderMenu();
+  expect(
+    await connectProviderFromMenu(restoreMenu, restore.ctx, {
+      ...request,
+      apiKey: "sk-ant-new",
+    }),
+  ).toBe("error");
+  expect(calls).toEqual([
+    ["set", "ANTHROPIC_API_KEY", "sk-ant-new"],
+    ["set", "ANTHROPIC_API_KEY", "sk-ant-old"],
+  ]);
+  expect(replaced.get("ANTHROPIC_API_KEY")).toBe("sk-ant-old");
 });
 
 test("fetchProviderModelsForMenu loads picker models and handles errors and aborts", async () => {

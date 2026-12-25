@@ -107,13 +107,17 @@ test("doctor sanitizes/redacts details and reports truncated lists accurately", 
     );
     const badChecks = await collectDoctorChecks({
       options: parseArgs(["--doctor"]),
-      env: { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: canary },
+      env: { KERN_CONFIG_DIR: dir, KERN_API_KEY: canary },
       cwd: dir,
+      fetchImpl: (async () => {
+        throw new Error("unexpected network request");
+      }) as unknown as typeof fetch,
     });
     const report = formatDoctorReport(badChecks);
     expect(report).not.toContain(canary);
     expect(report).toContain("[REDACTED]");
     expect(report).not.toMatch(/\x1b/);
+    expect(badChecks.some((check) => check.label === "model list")).toBe(false);
     const providersCheck = badChecks.find((check) => check.label === "providers.json");
     expect(providersCheck?.status).toBe("fail");
     expect(providersCheck?.detail).not.toContain("\n");
