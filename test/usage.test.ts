@@ -105,6 +105,22 @@ describe("fetchOpenCodeGoUsage", () => {
     expect(formatUsageCompact(snapshot)).toBe("Go 5h 2% · 7d 38% · 30d 0%");
   });
 
+  test("fetchOpenCodeGoUsage aborts an in-flight request", async () => {
+    const controller = new AbortController();
+    const hangingFetch = ((_input: Parameters<typeof fetch>[0], init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      })) as unknown as typeof fetch;
+    const pending = fetchOpenCodeGoUsage({
+      apiKey: "k",
+      fetchImpl: hangingFetch,
+      signal: controller.signal,
+      timeoutMs: 1000,
+    });
+    setTimeout(() => controller.abort(), 10);
+    await expect(pending).rejects.toThrow("usage request aborted");
+  });
+
   test("maps HTTP and payload errors clearly and sanitizes server messages", async () => {
     const respond = (status: number, body: string) =>
       (async () => new Response(body, { status })) as unknown as typeof fetch;

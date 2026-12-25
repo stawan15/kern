@@ -278,8 +278,10 @@ export function isSecretEnvName(key: string): boolean {
 export function secretsFromEnv(env: Record<string, string | undefined> = process.env): string[] {
   const secrets: string[] = [];
   for (const [key, value] of Object.entries(env)) {
-    if (typeof value !== "string" || value.length === 0) continue;
-    if (isSecretEnvName(key)) secrets.push(value);
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed.length === 0) continue;
+    if (isSecretEnvName(key)) secrets.push(trimmed);
   }
   return secrets;
 }

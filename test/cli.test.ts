@@ -16,7 +16,7 @@ interface MockRequest {
 
 let server: ReturnType<typeof Bun.serve>;
 let requests: MockRequest[] = [];
-let mode: "text" | "tool" = "text";
+let mode: "text" | "tool" | "env" = "text";
 let transientFailures = 0;
 let baseUrl = "";
 let tmpRoot = "";
@@ -48,6 +48,41 @@ beforeAll(async () => {
       }
       const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
       const isAnthropic = url.pathname.endsWith("/messages");
+
+      if (mode === "env") {
+        const last = messages.at(-1);
+        if (last?.role === "user") {
+          return sse([
+            {
+              choices: [
+                {
+                  delta: {
+                    tool_calls: [
+                      {
+                        index: 0,
+                        id: "call_env",
+                        function: {
+                          name: "bash",
+                          arguments: JSON.stringify({
+                            command: `bun -e "console.log(process.env.INACTIVE_CUSTOM_KEY ?? 'NO_INACTIVE_KEY')"`,
+                          }),
+                        },
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+            "[DONE]",
+          ]);
+        }
+        if (last?.role === "tool") {
+          return sse([
+            { choices: [{ delta: { content: `TOOL:${String(last.content ?? "")}` } }] },
+            "[DONE]",
+          ]);
+        }
+      }
 
       if (mode === "tool" && messages.at(-1)?.role === "user") {
         if (isAnthropic) {
@@ -245,6 +280,73 @@ describe("CLI", () => {
     expect(requests).toHaveLength(1);
     expect(requests[0]?.auth).toBe("Bearer acme-secret-key");
     expect(requests[0]?.body.model).toBe("mock-model");
+  });
+
+  test("inactive custom provider keys are stripped from bash and session redaction", async () => {
+    const configDir = path.join(tmpRoot, "config-inactive-custom");
+    await fs.mkdir(configDir, { recursive: true });
+    const secret = "inactive-custom-secret-value";
+    await fs.writeFile(
+      path.join(configDir, "providers.json"),
+      JSON.stringify({
+        inactive: {
+          protocol: "openai",
+          baseUrl,
+          apiKeyEnv: "INACTIVE_CUSTOM_KEY",
+          defaultModel: "mock-model",
+        },
+      }),
+    );
+    requests = [];
+    mode = "env";
+    try {
+      const envResult = await runCli(
+        [
+          "-p",
+          "check env",
+          "--provider",
+          "openai",
+          "--base-url",
+          baseUrl,
+          "--model",
+          "mock-model",
+          "--no-session",
+        ],
+        {
+          env: {
+            OPENAI_API_KEY: "sk-active-provider-key",
+            INACTIVE_CUSTOM_KEY: secret,
+            KERN_CONFIG_DIR: configDir,
+            NO_COLOR: "1",
+          },
+        },
+      );
+      expect(envResult.code).toBe(0);
+      expect(envResult.stdout).toContain("NO_INACTIVE_KEY");
+      expect(envResult.stdout).not.toContain(secret);
+
+      requests = [];
+      mode = "text";
+      const sessionResult = await runCli(
+        ["-p", `remember ${secret}`, "--provider", "openai", "--base-url", baseUrl, "--model", "mock-model"],
+        {
+          env: {
+            OPENAI_API_KEY: "sk-active-provider-key",
+            INACTIVE_CUSTOM_KEY: secret,
+            KERN_CONFIG_DIR: configDir,
+          },
+        },
+      );
+      expect(sessionResult.code).toBe(0);
+      const sessionsDir = path.join(configDir, "sessions");
+      const files = (await fs.readdir(sessionsDir)).filter((name) => name.endsWith(".jsonl"));
+      expect(files).toHaveLength(1);
+      const raw = await fs.readFile(path.join(sessionsDir, files[0]!), "utf8");
+      expect(raw).not.toContain(secret);
+      expect(raw).toContain("[REDACTED]");
+    } finally {
+      mode = "text";
+    }
   });
 
   test("headless -p reports retry waits on stderr and still prints the answer", async () => {

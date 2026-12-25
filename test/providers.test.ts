@@ -6,10 +6,13 @@ import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthro
 import {
   ConfigError,
   ProviderError,
+  createProvider,
   customKeyEnvName,
+  customProviderSecrets,
   listProviderChoices,
   loadCustomProviders,
   resolveProvider,
+  resolveProviderSwitch,
 } from "../src/providers/index.ts";
 import {
   backoffDelayMs,
@@ -759,6 +762,21 @@ describe("custom providers", () => {
       expect(() => loadCustomProviders(dir)).toThrow("protocol");
       await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", effort: "anthropic" } }));
       expect(() => loadCustomProviders(dir)).toThrow("match protocol");
+      await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", protocol: null } }));
+      expect(() => loadCustomProviders(dir)).toThrow("protocol");
+      await fs.writeFile(
+        file,
+        JSON.stringify({ bad: { baseUrl: "https://x", apiKey: "sk-never-store-this" } }),
+      );
+      try {
+        loadCustomProviders(dir);
+        throw new Error("expected failure");
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        expect(String((error as Error).message)).toContain("unknown field");
+        expect(String((error as Error).message)).toContain("apiKeyEnv");
+        expect(String((error as Error).message)).not.toContain("sk-never-store-this");
+      }
     } finally {
       await fs.rm(dir, { recursive: true, force: true });
     }
@@ -856,6 +874,102 @@ describe("custom providers", () => {
     });
     expect(byName.local).toMatchObject({ available: true, custom: true });
   });
+
+  test("handles prototype-like provider names safely and collects custom secrets", async () => {
+    for (const name of ["toString", "__proto__", "constructor"]) {
+      expect(() => resolveProvider({ provider: name, env: { OPENAI_API_KEY: "k" } })).toThrow(ConfigError);
+      expect(() => resolveProvider({ provider: name, env: { OPENAI_API_KEY: "k" } })).toThrow("unknown provider");
+    }
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-providers-proto-"));
+    try {
+      await fs.writeFile(
+        path.join(dir, "providers.json"),
+        JSON.stringify({ toString: { baseUrl: "https://x.test/v1", defaultModel: "m" } }),
+      );
+      const custom = loadCustomProviders(dir);
+      expect(resolveProvider({ provider: "toString", env: {}, customProviders: custom })).toMatchObject({
+        name: "toString",
+        baseUrl: "https://x.test/v1",
+        model: "m",
+      });
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+    const customDefs = {
+      acme: { baseUrl: "https://acme.test/v1", apiKeyEnv: "ACME_KEY" },
+      local: { baseUrl: "http://localhost:1234/v1" },
+    };
+    expect(
+      customProviderSecrets(customDefs, {
+        ACME_KEY: "  secret-a  ",
+        LOCAL_API_KEY: "secret-b",
+        UNRELATED: "keep",
+      }),
+    ).toEqual(["secret-a", "secret-b"]);
+    expect(customProviderSecrets(customDefs, { ACME_KEY: "   " })).toEqual([]);
+  });
+
+  test("tracks base-url availability for custom preset and preserves switches", () => {
+    const noBase = listProviderChoices({ env: {}, customProviders: {} });
+    expect(noBase.find((choice) => choice.name === "custom")?.available).toBe(false);
+    expect(
+      listProviderChoices({ env: { KERN_BASE_URL: "http://local/v1" }, customProviders: {} }).find(
+        (choice) => choice.name === "custom",
+      )?.available,
+    ).toBe(true);
+    expect(
+      listProviderChoices({ env: {}, customProviders: {}, baseUrl: "http://override/v1" }).find(
+        (choice) => choice.name === "custom",
+      )?.available,
+    ).toBe(true);
+    expect(
+      resolveProviderSwitch({
+        name: "custom",
+        model: "m",
+        baseUrl: "http://override/v1",
+        env: { KERN_API_KEY: "k" },
+        customProviders: {},
+      }),
+    ).toMatchObject({ name: "custom", baseUrl: "http://override/v1", model: "m" });
+    expect(
+      resolveProviderSwitch({
+        name: "opencode-go",
+        baseUrl: "http://mock/v1",
+        env: { OPENCODE_API_KEY: "oc" },
+        customProviders: {},
+      }),
+    ).toMatchObject({ name: "opencode-go", baseUrl: "http://mock/v1", model: "deepseek-v4.1-flash" });
+  });
+
+  test("custom Anthropic providers send configured sessionHeader", async () => {
+    let seenHeader = "";
+    const server = Bun.serve({
+      port: 0,
+      fetch(request) {
+        seenHeader = request.headers.get("x-custom-session") ?? "";
+        return sseBody([
+          JSON.stringify({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } }),
+        ]);
+      },
+    });
+    servers.push(server);
+    const resolved = resolveProvider({
+      provider: "local-anth",
+      env: { ANTH_KEY: "ak" },
+      customProviders: {
+        "local-anth": {
+          protocol: "anthropic",
+          baseUrl: `http://127.0.0.1:${server.port}`,
+          apiKeyEnv: "ANTH_KEY",
+          defaultModel: "claude-local",
+          sessionHeader: "x-custom-session",
+        },
+      },
+    });
+    const provider = createProvider(resolved);
+    await collect(provider.stream({ ...req([{ role: "user", content: "hi" }]), sessionId: "ses_custom" }));
+    expect(seenHeader).toBe("ses_custom");
+  });
 });
 
 describe("resolveProvider", () => {
@@ -866,6 +980,11 @@ describe("resolveProvider", () => {
       protocol: "openai",
     });
     expect(resolveProvider({ env: { OPENAI_API_KEY: "sk", ANTHROPIC_API_KEY: "ak" } }).name).toBe("openai");
+  });
+
+  test("trimmed built-in keys and whitespace-only keys are handled consistently", () => {
+    expect(resolveProvider({ provider: "openai", env: { OPENAI_API_KEY: "  sk-trim  " } }).apiKey).toBe("sk-trim");
+    expect(() => resolveProvider({ provider: "openai", env: { OPENAI_API_KEY: "   " } })).toThrow("OPENAI_API_KEY");
   });
 
   test("supports anthropic, custom, keyless local and env model override", () => {

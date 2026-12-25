@@ -5,6 +5,7 @@ import { errorMessage, formatDuration, formatRetryNotice, formatTokens, plural, 
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
+import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { Style } from "./style.ts";
@@ -1157,7 +1158,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
 }
 
 export interface TuiUsageSource {
-  fetch: (signal?: AbortSignal) => Promise<UsageSnapshot>;
+  fetch: (provider: string, signal?: AbortSignal) => Promise<UsageSnapshot>;
   intervalMs?: number;
 }
 
@@ -1225,6 +1226,7 @@ export interface TuiCommandContext {
   clearConversation: () => Promise<void> | void;
   now?: () => number;
   usage?: TuiUsageContext;
+  onProviderChanged?: (provider: string) => void;
 }
 
 function parseOnOff(arg: string): boolean | null {
@@ -1295,8 +1297,8 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         runtime.model = result.model;
         info.model = `${runtime.provider}/${result.model}`;
         agent.setModel(result.model);
-        if (result.provider !== "opencode-go") info.usage = undefined;
-        else if (ctx.usage?.snapshot) info.usage = formatUsageCompact(ctx.usage.snapshot);
+        info.usage = undefined;
+        ctx.onProviderChanged?.(result.provider);
         model.addNotice({
           title: "Provider",
           lines: [`switched to ${info.model}`],
@@ -1362,7 +1364,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       if (!usage) {
         model.addNotice({
           title: "Usage",
-          lines: ["Usage fetch is not enabled for this run (use opencode-go without --no-usage)."],
+          lines: ["Usage fetch is disabled for this run (remove --no-usage or KERN_USAGE=0)."],
           footer: "esc to dismiss",
           tone: "brand",
         });
@@ -1378,11 +1380,13 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       }
       const snapshot = usage.snapshot;
       if (snapshot) {
+        const lines = formatUsageDetail(snapshot, ctx.now?.() ?? Date.now());
+        if (usage.error) lines.push(`last refresh failed: ${usage.error}; showing last known values`);
         model.addNotice({
           title: "Usage",
-          lines: formatUsageDetail(snapshot, ctx.now?.() ?? Date.now()),
+          lines,
           footer: `${formatUsageCompact(snapshot)} · remaining OpenCode Go quota`,
-          tone: snapshot.limited ? "warn" : "brand",
+          tone: snapshot.limited || Boolean(usage.error) ? "warn" : "brand",
         });
       } else if (usage.error) {
         model.addError(`usage: ${usage.error}`);
@@ -1589,8 +1593,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let usageTimer: ReturnType<typeof setInterval> | undefined;
-  let usageController: AbortController | undefined;
+  let usagePoller: UsagePoller | undefined;
   const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
@@ -1603,6 +1606,24 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
+  if (opts.usage) {
+    usagePoller = new UsagePoller({
+      fetch: opts.usage.fetch,
+      getProvider: () => opts.runtime.provider,
+      intervalMs: opts.usage.intervalMs,
+      isDone: () => finished,
+      onUpdate: (state) => {
+        usageState.snapshot = state.snapshot;
+        usageState.error = state.error ? sanitizeTerminalText(state.error) : undefined;
+        if (opts.runtime.provider === "opencode-go" && state.snapshot) {
+          opts.info.usage = `${formatUsageCompact(state.snapshot)}${state.error ? " (stale)" : ""}`;
+        } else {
+          opts.info.usage = undefined;
+        }
+        scheduleRender();
+      },
+    });
+  }
 
   function clearRetry(): void {
     if (retryTimer) {
@@ -1625,24 +1646,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       }
     }, Math.max(0, info.delayMs) + 25);
     scheduleRender();
-  }
-
-  async function refreshUsage(): Promise<void> {
-    if (!opts.usage || finished) return;
-    if (opts.runtime.provider !== "opencode-go") return;
-    if (!usageController) usageController = new AbortController();
-    const controller = usageController;
-    try {
-      const snapshot = await opts.usage.fetch(controller.signal);
-      if (finished) return;
-      usageState.snapshot = snapshot;
-      usageState.error = undefined;
-      if (opts.runtime.provider === "opencode-go") opts.info.usage = formatUsageCompact(snapshot);
-      scheduleRender();
-    } catch (error) {
-      if (finished || controller.signal.aborted) return;
-      usageState.error = sanitizeTerminalText(errorMessage(error));
-    }
   }
 
   function writeRestore(): void {
@@ -1734,14 +1737,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
-    if (usageTimer) {
-      clearInterval(usageTimer);
-      usageTimer = undefined;
-    }
-    if (usageController) {
-      usageController.abort();
-      usageController = undefined;
-    }
+    usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
     stdout.off("resize", onResize);
@@ -1854,17 +1850,24 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       finish: (code: number) => finish(code),
       clearConversation,
       now: () => Date.now(),
-      usage: opts.usage
+      ...(opts.usage
         ? {
-            get snapshot() {
-              return usageState.snapshot;
+            usage: {
+              get snapshot() {
+                return usageState.snapshot;
+              },
+              get error() {
+                return usageState.error;
+              },
+              refresh: async () => {
+                await usagePoller?.refreshNow();
+              },
             },
-            get error() {
-              return usageState.error;
+            onProviderChanged: () => {
+              usagePoller?.sync();
             },
-            refresh: refreshUsage,
           }
-        : undefined,
+        : {}),
     };
   }
 
@@ -2002,12 +2005,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     stdin.on("end", onEnd);
     stdout.on("resize", onResize);
     safeRender();
-    if (opts.usage) {
-      void refreshUsage();
-      usageTimer = setInterval(() => {
-        void refreshUsage();
-      }, opts.usage.intervalMs ?? 60_000);
-    }
+    usagePoller?.start();
     return await exitPromise;
   } finally {
     if (!finished) {

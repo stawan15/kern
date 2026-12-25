@@ -85,17 +85,18 @@ test("buildRuntimeConfig loads custom providers from providers.json", async () =
       }),
     );
     const cfg = buildRuntimeConfig(
-      parseArgs(["--provider", "acme"]),
+      parseArgs(["--provider", "acme", "--base-url", "https://override.acme.test/v1"]),
       { ACME_KEY: "ak", KERN_CONFIG_DIR: dir },
       "/tmp/workspace",
     );
     expect(cfg.provider).toMatchObject({
       name: "acme",
       protocol: "openai",
-      baseUrl: "https://api.acme.test/v1",
+      baseUrl: "https://override.acme.test/v1",
       apiKey: "ak",
       model: "acme-1",
     });
+    expect(cfg.baseUrl).toBe("https://override.acme.test/v1");
     expect(cfg.customProviders.acme?.apiKeyEnv).toBe("ACME_KEY");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

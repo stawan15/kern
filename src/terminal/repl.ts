@@ -19,6 +19,7 @@ export interface ReplRuntime {
   cwd: string;
   provider: string;
   model: string;
+  baseUrl?: string;
   store: SessionStore;
   secrets: string[];
   session?: SessionWriter;

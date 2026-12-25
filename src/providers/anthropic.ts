@@ -14,6 +14,8 @@ import {
 export interface AnthropicProviderOptions {
   baseUrl: string;
   apiKey: string;
+  /** Optional header that receives ChatRequest.sessionId (for custom providers). */
+  sessionHeader?: string;
   /** Whether to send output_config.effort (default true; false for endpoints/models that reject it). */
   effortEnabled?: boolean;
   /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
@@ -87,12 +89,14 @@ export class AnthropicProvider implements Provider {
   readonly id = "anthropic";
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly sessionHeader?: string;
   private readonly effortEnabled: boolean;
   private readonly retry: RetryConfig;
 
   constructor(opts: AnthropicProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
+    if (opts.sessionHeader) this.sessionHeader = opts.sessionHeader;
     this.effortEnabled = opts.effortEnabled ?? true;
     this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
@@ -116,18 +120,21 @@ export class AnthropicProvider implements Provider {
       ...(req.effort && this.effortEnabled ? { output_config: { effort: req.effort } } : {}),
     };
 
+    const headers: Record<string, string> = {
+      "Content-Type": "application/json",
+      "User-Agent": `kern/${VERSION}`,
+      "x-api-key": this.apiKey,
+      "anthropic-version": "2023-06-01",
+    };
+    if (this.sessionHeader && req.sessionId) headers[this.sessionHeader] = req.sessionId;
+
     let result: FetchWithRetryResult;
     try {
       result = await fetchWithRetry(
         this.endpoint(),
         {
           method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            "User-Agent": `kern/${VERSION}`,
-            "x-api-key": this.apiKey,
-            "anthropic-version": "2023-06-01",
-          },
+          headers,
           body: JSON.stringify(body),
           signal: req.signal ?? null,
         },

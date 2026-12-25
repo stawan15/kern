@@ -750,6 +750,7 @@ interface CommandContextOptions {
   listProviders?: ReplRuntime["listProviders"];
   switchProvider?: ReplRuntime["switchProvider"];
   usage?: TuiCommandContext["usage"];
+  onProviderChanged?: TuiCommandContext["onProviderChanged"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -812,6 +813,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     },
     now: () => model.stats.startedAt + 1500,
     ...(options.usage ? { usage: options.usage } : {}),
+    ...(options.onProviderChanged ? { onProviderChanged: options.onProviderChanged } : {}),
   };
   return {
     ctx,
@@ -1115,6 +1117,7 @@ test("runTuiCommand handles /effort and validates values", async () => {
 
 test("runTuiCommand lists and switches /provider", async () => {
   const switches: Array<{ name: string; model?: string }> = [];
+  const providerChanges: string[] = [];
   const h = makeCommandContext({
     listProviders: () => [
       { name: "openai", protocol: "openai", defaultModel: "gpt", available: true, custom: false },
@@ -1132,6 +1135,7 @@ test("runTuiCommand lists and switches /provider", async () => {
       if (name === "bad") throw new Error("missing ACME_KEY for provider \"bad\"");
       return { provider: name, model: model ?? "default-model" };
     },
+    onProviderChanged: (provider) => providerChanges.push(provider),
   });
   await runTuiCommand("/provider", h.ctx);
   const list = lastNoticeLines(h.model).join("\n");
@@ -1145,11 +1149,13 @@ test("runTuiCommand lists and switches /provider", async () => {
   expect(h.runtime.model).toBe("acme-2");
   expect(h.info.model).toBe("acme/acme-2");
   expect(h.calls.models).toEqual(["acme-2"]);
+  expect(providerChanges).toEqual(["acme"]);
   expect(lastNoticeLines(h.model).join("\n")).toContain("switched to acme/acme-2");
 
   await runTuiCommand("/provider bad", h.ctx);
   expect(lastErrorMessage(h.model)).toContain("missing ACME_KEY");
   expect(h.runtime.provider).toBe("acme");
+  expect(providerChanges).toEqual(["acme"]);
 
   await runTuiCommand("/provider a b c", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("usage: /provider <name> [model]");
@@ -1210,6 +1216,21 @@ test("runTuiCommand shows /usage detail, refresh, errors and availability", asyn
   });
   await runTuiCommand("/usage", failing.ctx);
   expect(lastErrorMessage(failing.model)).toBe("usage: OpenCode Go rejected the API key (401)");
+
+  const stale = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek",
+    usage: { snapshot, error: "refresh failed" },
+  });
+  await runTuiCommand("/usage", stale.ctx);
+  expect(lastNoticeLines(stale.model).join("\n")).toContain("last refresh failed: refresh failed");
+  expect(lastNoticeLines(stale.model)[0]).toContain("5h: 2% left");
+
+  const disabled = makeCommandContext({ provider: "opencode-go", model: "deepseek" });
+  await runTuiCommand("/usage", disabled.ctx);
+  const disabledText = lastNoticeLines(disabled.model).join("\n");
+  expect(disabledText).toContain("Usage fetch is disabled for this run");
+  expect(disabledText).toContain("KERN_USAGE=0");
 
   const unavailable = makeCommandContext();
   await runTuiCommand("/usage", unavailable.ctx);

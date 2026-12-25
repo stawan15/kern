@@ -14,6 +14,7 @@ import { parseEffort } from "./util/effort.ts";
 export interface RuntimeConfig {
   provider: ResolvedProvider;
   customProviders: Record<string, CustomProviderDef>;
+  baseUrl?: string;
   mode: Mode;
   effort?: Effort;
   usage: boolean;
@@ -75,6 +76,7 @@ export function buildRuntimeConfig(
   return {
     provider,
     customProviders,
+    ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,
     ...(effort ? { effort } : {}),
     usage: !(

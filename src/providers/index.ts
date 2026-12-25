@@ -161,6 +161,14 @@ export interface ResolvedProvider {
 }
 
 const CUSTOM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const CUSTOM_FIELDS = new Set([
+  "protocol",
+  "baseUrl",
+  "apiKeyEnv",
+  "defaultModel",
+  "sessionHeader",
+  "effort",
+]);
 
 export function customKeyEnvName(name: string): string {
   const normalized = name
@@ -196,19 +204,28 @@ export function loadCustomProviders(configDir: string): Record<string, CustomPro
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
     throw new ConfigError(`${file} must contain a JSON object keyed by provider name`);
   }
-  const out: Record<string, CustomProviderDef> = {};
+  const out: Record<string, CustomProviderDef> = Object.create(null) as Record<string, CustomProviderDef>;
   for (const [name, raw] of Object.entries(parsed as Record<string, unknown>)) {
     if (!CUSTOM_NAME.test(name)) {
       throw new ConfigError(`providers file: invalid provider name "${name}"`);
     }
-    if (PRESETS[name]) {
+    if (Object.hasOwn(PRESETS, name)) {
       throw new ConfigError(`providers file: "${name}" is a built-in provider name`);
     }
     if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
       throw new ConfigError(`providers file: provider "${name}" must be an object`);
     }
     const value = raw as Record<string, unknown>;
-    const protocol = value.protocol ?? "openai";
+    const unknown = Object.keys(value).filter((key) => !CUSTOM_FIELDS.has(key));
+    if (unknown.length > 0) {
+      const keyHint = unknown.some((key) => /^(?:apiKey|key|token|secret)$/i.test(key))
+        ? " (API keys must come from environment variables via apiKeyEnv)"
+        : "";
+      throw new ConfigError(
+        `providers file: provider "${name}" has unknown field(s): ${unknown.join(", ")}${keyHint}`,
+      );
+    }
+    const protocol = value.protocol === undefined ? "openai" : value.protocol;
     if (protocol !== "openai" && protocol !== "anthropic") {
       throw new ConfigError(`providers file: provider "${name}" protocol must be "openai" or "anthropic"`);
     }
@@ -251,16 +268,22 @@ export function loadCustomProviders(configDir: string): Record<string, CustomPro
   return out;
 }
 
-export function listProviderChoices(opts: { env?: Record<string, string | undefined>; customProviders?: Record<string, CustomProviderDef> } = {}): ProviderChoice[] {
+export function listProviderChoices(opts: {
+  env?: Record<string, string | undefined>;
+  customProviders?: Record<string, CustomProviderDef>;
+  baseUrl?: string;
+} = {}): ProviderChoice[] {
   const env = opts.env ?? process.env;
   const customProviders = opts.customProviders ?? {};
+  const baseUrlAvailable = Boolean((opts.baseUrl ?? env.KERN_BASE_URL)?.trim());
   const choices: ProviderChoice[] = [];
   for (const preset of Object.values(PRESETS)) {
+    const baseReady = !preset.requiresBaseUrl || baseUrlAvailable;
     choices.push({
       name: preset.id,
       protocol: preset.protocol,
       defaultModel: preset.defaultModel,
-      available: Boolean(preset.keyless) || configuredKey(preset, env).length > 0,
+      available: baseReady && (Boolean(preset.keyless) || configuredKey(preset, env).length > 0),
       custom: false,
     });
   }
@@ -278,11 +301,24 @@ export function listProviderChoices(opts: { env?: Record<string, string | undefi
   return choices;
 }
 
+export function customProviderSecrets(
+  customProviders: Record<string, CustomProviderDef>,
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const secrets: string[] = [];
+  for (const [name, def] of Object.entries(customProviders)) {
+    const keyName = def.apiKeyEnv ?? customKeyEnvName(name);
+    const value = env[keyName]?.trim();
+    if (value && !secrets.includes(value)) secrets.push(value);
+  }
+  return secrets;
+}
+
 function configuredKey(preset: ProviderPreset, env: Record<string, string | undefined>): string {
   const names = preset.apiKeyEnv ? [preset.apiKeyEnv, ...(preset.apiKeyEnvFallbacks ?? [])] : [];
   for (const name of names) {
     const value = env[name];
-    if (typeof value === "string" && value.length > 0) return value;
+    if (typeof value === "string" && value.trim().length > 0) return value.trim();
   }
   return "";
 }
@@ -308,8 +344,8 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
     );
   }
 
-  const preset = PRESETS[name];
-  const custom = preset ? undefined : customProviders[name];
+  const preset = Object.hasOwn(PRESETS, name) ? PRESETS[name] : undefined;
+  const custom = !preset && Object.hasOwn(customProviders, name) ? customProviders[name] : undefined;
   if (!preset && !custom) {
     const names = [...Object.keys(PRESETS), ...Object.keys(customProviders)];
     throw new ConfigError(`unknown provider "${name}". Choose one of: ${names.join(", ")}`);
@@ -353,12 +389,29 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
   };
 }
 
+export function resolveProviderSwitch(opts: {
+  name: string;
+  model?: string;
+  baseUrl?: string;
+  env?: Record<string, string | undefined>;
+  customProviders?: Record<string, CustomProviderDef>;
+}): ResolvedProvider {
+  return resolveProvider({
+    provider: opts.name,
+    ...(opts.model ? { model: opts.model } : {}),
+    ...(opts.baseUrl ? { baseUrl: opts.baseUrl } : {}),
+    ...(opts.env ? { env: opts.env } : {}),
+    ...(opts.customProviders ? { customProviders: opts.customProviders } : {}),
+  });
+}
+
 export function createProvider(resolved: ResolvedProvider): Provider {
   if (resolved.protocol === "anthropic") {
     return new AnthropicProvider({
       baseUrl: resolved.baseUrl,
       apiKey: resolved.apiKey,
       effortEnabled: resolved.effortFormat !== "none",
+      ...(resolved.sessionHeader ? { sessionHeader: resolved.sessionHeader } : {}),
     });
   }
   return new OpenAIProvider({

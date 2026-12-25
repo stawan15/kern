@@ -99,6 +99,8 @@ describe("session store", () => {
       EMPTY_API_KEY: "",
       OPENCODE_API_KEY: "oc_sk_12345678",
       OPENCODE_GO_API_KEY: "oc_sk_go_12345678",
+      WHITESPACE_API_KEY: "   ",
+      TRIMMED_API_KEY: "  sk-trimmed  ",
     });
     expect(secrets).toEqual([
       "sk-12345678",
@@ -108,6 +110,7 @@ describe("session store", () => {
       "short",
       "oc_sk_12345678",
       "oc_sk_go_12345678",
+      "sk-trimmed",
     ]);
   });
 

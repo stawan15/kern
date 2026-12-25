@@ -3,7 +3,7 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
-import { createProvider, listProviderChoices, modelLabel, resolveProvider } from "./providers/index.ts";
+import { createProvider, customProviderSecrets, listProviderChoices, modelLabel, resolveProviderSwitch } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
@@ -45,6 +45,9 @@ export async function main(argv: string[]): Promise<number> {
     const secrets = secretsFromEnv();
     if (cfg.provider.apiKey && !secrets.includes(cfg.provider.apiKey)) {
       secrets.push(cfg.provider.apiKey);
+    }
+    for (const value of customProviderSecrets(cfg.customProviders, process.env)) {
+      if (!secrets.includes(value)) secrets.push(value);
     }
 
     let messages: Message[] | undefined;
@@ -104,6 +107,7 @@ export async function main(argv: string[]): Promise<number> {
       cwd: cfg.cwd,
       provider: cfg.provider.name,
       model: cfg.provider.model,
+      ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
       store,
       secrets,
       noSession: cfg.noSession,
@@ -111,11 +115,16 @@ export async function main(argv: string[]): Promise<number> {
       bashSandbox: cfg.bashSandbox,
       ...(cfg.effort ? { effort: cfg.effort } : {}),
       listProviders: () =>
-        listProviderChoices({ env: process.env, customProviders: cfg.customProviders }),
+        listProviderChoices({
+          env: process.env,
+          customProviders: cfg.customProviders,
+          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        }),
       switchProvider: async (name, model) => {
-        const resolved = resolveProvider({
-          provider: name,
+        const resolved = resolveProviderSwitch({
+          name,
           ...(model ? { model } : {}),
+          ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
           env: process.env,
           customProviders: cfg.customProviders,
         });
@@ -128,17 +137,23 @@ export async function main(argv: string[]): Promise<number> {
       ...(session ? { session } : {}),
     };
 
-    const usageSource =
-      cfg.usage && cfg.provider.name === "opencode-go" && cfg.provider.apiKey
-        ? {
-            fetch: (signal?: AbortSignal) =>
-              fetchOpenCodeGoUsage({
-                apiKey: cfg.provider.apiKey,
-                baseUrl: cfg.provider.baseUrl,
-                ...(signal ? { signal } : {}),
-              }),
-          }
-        : undefined;
+    const usageSource = cfg.usage
+      ? {
+          fetch: async (requestedProvider: string, signal?: AbortSignal) => {
+            const resolved = resolveProviderSwitch({
+              name: requestedProvider,
+              ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+              env: process.env,
+              customProviders: cfg.customProviders,
+            });
+            return fetchOpenCodeGoUsage({
+              apiKey: resolved.apiKey,
+              baseUrl: resolved.baseUrl,
+              ...(signal ? { signal } : {}),
+            });
+          },
+        }
+      : undefined;
 
     if (!cfg.noTui && shouldUseTui(process.env, process.stdin, process.stdout)) {
       return await runTui({
