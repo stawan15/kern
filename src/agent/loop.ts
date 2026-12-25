@@ -7,7 +7,7 @@ import type { ToolDisplay } from "../tools/index.ts";
 import type { ToolResult } from "../tools/types.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
-import type { AssistantMessage, Message, Mode, Provider, RetryInfo, ToolCall, ToolMessage, Usage } from "../types.ts";
+import type { AssistantMessage, Effort, Message, Mode, Provider, RetryInfo, ToolCall, ToolMessage, Usage } from "../types.ts";
 
 export interface AgentChange {
   path: string;
@@ -29,6 +29,7 @@ export interface AgentOptions {
   secrets?: string[];
   allowSensitive?: boolean;
   bashSandbox?: boolean;
+  effort?: Effort;
   onRetry?: (info: RetryInfo) => void;
 }
 
@@ -67,6 +68,7 @@ export class Agent {
   private sessionId?: string;
   private mode: Mode;
   private model: string;
+  private effort?: Effort;
   private systemPrompt: string;
   private allowSensitive: boolean;
   private bashSandbox: boolean;
@@ -80,6 +82,7 @@ export class Agent {
     this.sessionId = opts.sessionId;
     this.mode = opts.mode;
     this.model = opts.model;
+    this.effort = opts.effort;
     this.allowSensitive = opts.allowSensitive ?? false;
     this.bashSandbox = opts.bashSandbox ?? false;
     this.onRetry = opts.onRetry;
@@ -112,6 +115,18 @@ export class Agent {
   setModel(model: string): void {
     const trimmed = model.trim();
     if (trimmed) this.model = trimmed;
+  }
+
+  setEffort(effort?: Effort): void {
+    this.effort = effort;
+  }
+
+  getEffort(): Effort | undefined {
+    return this.effort;
+  }
+
+  setProvider(provider: Provider): void {
+    this.opts.provider = provider;
   }
 
   setOnRetry(onRetry?: (info: RetryInfo) => void): void {
@@ -221,6 +236,7 @@ export class Agent {
           system: this.systemPrompt,
           messages: this.messages,
           tools: TOOL_SCHEMAS,
+          ...(this.effort ? { effort: this.effort } : {}),
           ...(this.sessionId ? { sessionId: this.sessionId } : {}),
           ...(this.onRetry ? { onRetry: this.onRetry } : {}),
           ...(signal ? { signal } : {}),

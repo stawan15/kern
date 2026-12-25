@@ -17,6 +17,8 @@ export interface OpenAIProviderOptions {
   headers?: Record<string, string>;
   /** Optional header that receives ChatRequest.sessionId (for example x-opencode-session). */
   sessionHeader?: string;
+  /** Whether to send effort as reasoning_effort (default true; false for endpoints that reject it). */
+  effortEnabled?: boolean;
   /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
   retry?: Partial<RetryConfig>;
 }
@@ -73,6 +75,7 @@ export class OpenAIProvider implements Provider {
   private readonly apiKey: string;
   private readonly extraHeaders: Record<string, string>;
   private readonly sessionHeader?: string;
+  private readonly effortEnabled: boolean;
   private readonly retry: RetryConfig;
 
   constructor(opts: OpenAIProviderOptions) {
@@ -80,6 +83,7 @@ export class OpenAIProvider implements Provider {
     this.apiKey = opts.apiKey;
     this.extraHeaders = opts.headers ?? {};
     if (opts.sessionHeader) this.sessionHeader = opts.sessionHeader;
+    this.effortEnabled = opts.effortEnabled ?? true;
     this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
 
@@ -101,6 +105,7 @@ export class OpenAIProvider implements Provider {
         type: "function",
         function: { name: tool.name, description: tool.description, parameters: tool.parameters },
       })),
+      ...(req.effort && this.effortEnabled ? { reasoning_effort: req.effort } : {}),
     };
 
     let result: FetchWithRetryResult;

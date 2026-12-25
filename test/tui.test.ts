@@ -22,7 +22,8 @@ import {
   type TuiFrameOptions,
   type TuiItem,
 } from "../src/terminal/tui.ts";
-import type { Mode } from "../src/types.ts";
+import type { Effort, Mode } from "../src/types.ts";
+import type { UsageSnapshot } from "../src/usage.ts";
 
 const plain = createStyle(false);
 const truecolor = createStyle(true, true);
@@ -633,6 +634,10 @@ test("slash command completion and hint helpers", () => {
   expect(completeCommand("/m")).toBe("/model ");
   expect(completeCommand("/mod")).toBe("/model ");
   expect(completeCommand("/s")).toBe("/status ");
+  expect(completeCommand("/p")).toBe("/provider ");
+  expect(completeCommand("/u")).toBe("/usage ");
+  expect(completeCommand("/ef")).toBe("/effort ");
+  expect(commandCompletions("/e")).toEqual(["/effort", "/exit"]);
   expect(completeCommand("/")).toBe("/help ");
   expect(completeCommand("hello")).toBeNull();
   expect(completeCommand("/zzz")).toBeNull();
@@ -738,14 +743,30 @@ test("renderTuiFrame shows active tool and retry wait status while busy", () => 
   expect(noHint.lines[15]).toContain("? /help for commands");
 });
 
-function makeCommandContext() {
+interface CommandContextOptions {
+  provider?: string;
+  model?: string;
+  effort?: Effort;
+  listProviders?: ReplRuntime["listProviders"];
+  switchProvider?: ReplRuntime["switchProvider"];
+  usage?: TuiCommandContext["usage"];
+}
+
+function makeCommandContext(options: CommandContextOptions = {}) {
   const model = new TuiModel();
-  const infoCopy = { ...info, model: "openai/m1" };
+  const providerName = options.provider ?? "openai";
+  const modelId = options.model ?? "m1";
+  const infoCopy = {
+    ...info,
+    model: `${providerName}/${modelId}`,
+    ...(options.effort ? { effort: options.effort } : {}),
+  };
   let modeState: { mode: Mode } = { mode: "auto" };
   let changes: AgentChange[] = [];
   let sessions: SessionSummary[] = [];
   const calls = {
     models: [] as string[],
+    efforts: [] as (Effort | undefined)[],
     allow: [] as boolean[],
     sandbox: [] as boolean[],
     finish: [] as number[],
@@ -754,8 +775,8 @@ function makeCommandContext() {
   };
   const runtime: ReplRuntime = {
     cwd: "/work",
-    provider: "openai",
-    model: "m1",
+    provider: providerName,
+    model: modelId,
     store: {
       list: async () => sessions,
       dir: "/tmp/sessions",
@@ -765,11 +786,15 @@ function makeCommandContext() {
     noSession: false,
     allowSensitive: false,
     bashSandbox: false,
+    ...(options.effort ? { effort: options.effort } : {}),
+    ...(options.listProviders ? { listProviders: options.listProviders } : {}),
+    ...(options.switchProvider ? { switchProvider: options.switchProvider } : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
     getMode: () => modeState.mode,
     setModel: (next) => calls.models.push(next),
+    setEffort: (next) => calls.efforts.push(next),
     getChanges: () => changes,
     setAllowSensitive: (allow) => calls.allow.push(allow),
     setBashSandbox: (enabled) => calls.sandbox.push(enabled),
@@ -786,6 +811,7 @@ function makeCommandContext() {
       model.clearConversation();
     },
     now: () => model.stats.startedAt + 1500,
+    ...(options.usage ? { usage: options.usage } : {}),
   };
   return {
     ctx,
@@ -946,6 +972,7 @@ test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async 
   expect(status).toContain("model: openai/m2");
   expect(status).toContain("session: current-session");
   expect(status).toContain("messages: 1");
+  expect(status).toContain("effort: off (provider default)");
   expect(status).toContain("usage: 1 turn · 10 in / 4 out · 2 cached · 1.5s elapsed");
   expect(status).toContain("sensitive paths: blocked (use /allow-sensitive)");
   expect(status).toContain("bash sandbox: off (use /sandbox on)");
@@ -1036,6 +1063,157 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
   expect(h.calls.finish).toEqual([0, 0]);
   await runTuiCommand("/nope", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("unknown command: /nope (try /help)");
+});
+
+test("renderTuiFrame displays effort and compact provider usage in the header", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      width: 100,
+      height: 24,
+      info: { ...info, effort: "high", usage: "Go 5h 2% · 7d 38% · 30d 55%" },
+    }),
+  );
+  expect(frame.lines[2]).toContain("effort high");
+  expect(frame.lines[5]).toContain("Go 5h 2% · 7d 38% · 30d 55%");
+  expect(frame.lines[23]).toContain("effort high");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(100);
+  const narrow = renderTuiFrame(
+    frameOptions(model, {
+      width: 30,
+      height: 24,
+      info: { ...info, effort: "medium", usage: "Go 5h 2% · 7d 38% · 30d 55%" },
+    }),
+  );
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(30);
+});
+
+test("runTuiCommand handles /effort and validates values", async () => {
+  const h = makeCommandContext();
+  await runTuiCommand("/effort", h.ctx);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Effort" });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("current: off (provider default)");
+
+  await runTuiCommand("/effort high", h.ctx);
+  expect(h.runtime.effort).toBe("high");
+  expect(h.info.effort).toBe("high");
+  expect(h.calls.efforts).toEqual(["high"]);
+  expect(lastNoticeLines(h.model).join("\n")).toContain("effort set to high for this run");
+
+  await runTuiCommand("/effort off", h.ctx);
+  expect(h.runtime.effort).toBeUndefined();
+  expect(h.info.effort).toBeUndefined();
+  expect(h.calls.efforts).toEqual(["high", undefined]);
+
+  await runTuiCommand("/effort bogus", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /effort [low|medium|high|off]");
+  await runTuiCommand("/effort low high", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /effort [low|medium|high|off]");
+  expect(h.calls.efforts).toEqual(["high", undefined]);
+});
+
+test("runTuiCommand lists and switches /provider", async () => {
+  const switches: Array<{ name: string; model?: string }> = [];
+  const h = makeCommandContext({
+    listProviders: () => [
+      { name: "openai", protocol: "openai", defaultModel: "gpt", available: true, custom: false },
+      { name: "anthropic", protocol: "anthropic", defaultModel: "claude", available: false, custom: false },
+      {
+        name: "acme",
+        protocol: "openai",
+        defaultModel: "acme-1",
+        available: true,
+        custom: true,
+      },
+    ],
+    switchProvider: async (name, model) => {
+      switches.push({ name, ...(model !== undefined ? { model } : {}) });
+      if (name === "bad") throw new Error("missing ACME_KEY for provider \"bad\"");
+      return { provider: name, model: model ?? "default-model" };
+    },
+  });
+  await runTuiCommand("/provider", h.ctx);
+  const list = lastNoticeLines(h.model).join("\n");
+  expect(list).toContain("* openai  gpt");
+  expect(list).toContain("acme  acme-1");
+  expect(list).not.toContain("anthropic");
+
+  await runTuiCommand("/provider acme acme-2", h.ctx);
+  expect(switches).toEqual([{ name: "acme", model: "acme-2" }]);
+  expect(h.runtime.provider).toBe("acme");
+  expect(h.runtime.model).toBe("acme-2");
+  expect(h.info.model).toBe("acme/acme-2");
+  expect(h.calls.models).toEqual(["acme-2"]);
+  expect(lastNoticeLines(h.model).join("\n")).toContain("switched to acme/acme-2");
+
+  await runTuiCommand("/provider bad", h.ctx);
+  expect(lastErrorMessage(h.model)).toContain("missing ACME_KEY");
+  expect(h.runtime.provider).toBe("acme");
+
+  await runTuiCommand("/provider a b c", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /provider <name> [model]");
+
+  const noSwitch = makeCommandContext();
+  await runTuiCommand("/provider", noSwitch.ctx);
+  expect(lastErrorMessage(noSwitch.model)).toBe("provider switching is not available");
+  await runTuiCommand("/provider openai", noSwitch.ctx);
+  expect(lastErrorMessage(noSwitch.model)).toBe("provider switching is not available");
+});
+
+test("runTuiCommand shows /usage detail, refresh, errors and availability", async () => {
+  const snapshot: UsageSnapshot = {
+    fetchedAt: 1000,
+    limited: false,
+    windows: [
+      { key: "rolling", label: "5h", usedPercent: 98, remainingPercent: 2, status: "ok", resetsAt: 1_000_000 },
+      { key: "weekly", label: "7d", usedPercent: 62, remainingPercent: 38, status: "ok", resetsAt: 2_000_000 },
+      { key: "monthly", label: "30d", usedPercent: 45, remainingPercent: 55, status: "ok", resetsAt: 3_000_000 },
+    ],
+  };
+  const h = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek",
+    usage: { snapshot },
+  });
+  await runTuiCommand("/usage", h.ctx);
+  const usageLines = lastNoticeLines(h.model);
+  expect(usageLines[0]).toContain("5h: 2% left");
+  expect(usageLines[1]).toContain("7d: 38% left");
+  expect(usageLines[2]).toContain("30d: 55% left");
+  const notice = h.model.items.at(-1);
+  expect(notice?.kind === "notice" ? notice.footer : "").toContain("Go 5h 2% · 7d 38% · 30d 55%");
+
+  let refreshed = 0;
+  let refreshedSnapshot: UsageSnapshot | undefined;
+  const lazy = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek",
+    usage: {
+      get snapshot() {
+        return refreshedSnapshot;
+      },
+      refresh: async () => {
+        refreshed++;
+        refreshedSnapshot = snapshot;
+      },
+    },
+  });
+  await runTuiCommand("/usage", lazy.ctx);
+  expect(refreshed).toBe(1);
+  expect(lastNoticeLines(lazy.model)[0]).toContain("5h: 2% left");
+
+  const failing = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek",
+    usage: { error: "OpenCode Go rejected the API key (401)" },
+  });
+  await runTuiCommand("/usage", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("usage: OpenCode Go rejected the API key (401)");
+
+  const unavailable = makeCommandContext();
+  await runTuiCommand("/usage", unavailable.ctx);
+  expect(lastNoticeLines(unavailable.model).join("\n")).toContain("available only for opencode-go");
 });
 
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {

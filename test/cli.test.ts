@@ -153,6 +153,9 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--no-tui");
     expect(help.stdout).toContain("--allow-sensitive");
     expect(help.stdout).toContain("--bash-sandbox");
+    expect(help.stdout).toContain("--effort");
+    expect(help.stdout).toContain("--no-usage");
+    expect(help.stdout).toContain("providers.json");
     expect(help.stdout).toContain("opencode-go");
     expect(help.stdout).toContain("KERN_TIMEOUT_MS");
     expect(help.stdout).toContain("KERN_HEADER_TIMEOUT_MS");
@@ -208,6 +211,40 @@ describe("CLI", () => {
     expect(result.stderr).toContain("note.txt");
     expect(await fs.readFile(path.join(workspace, "note.txt"), "utf8")).toBe("from model\n");
     expect(requests).toHaveLength(2);
+  });
+
+  test("headless -p sends --effort and resolves custom providers.json entries", async () => {
+    requests = [];
+    mode = "text";
+    const effortResult = await runCli(["-p", "hello", "--effort", "high", ...baseArgs()], {
+      env: { KERN_API_KEY: "kern-secret-key" },
+    });
+    expect(effortResult.code).toBe(0);
+    expect(effortResult.stdout).toBe("OK from mock\n");
+    expect(requests[0]?.body.reasoning_effort).toBe("high");
+
+    const configDir = path.join(tmpRoot, "config-custom-provider");
+    await fs.mkdir(configDir, { recursive: true });
+    await fs.writeFile(
+      path.join(configDir, "providers.json"),
+      JSON.stringify({
+        acme: {
+          protocol: "openai",
+          baseUrl,
+          apiKeyEnv: "ACME_KEY",
+          defaultModel: "mock-model",
+        },
+      }),
+    );
+    requests = [];
+    const customResult = await runCli(["-p", "hello", "--provider", "acme", "--no-session"], {
+      env: { ACME_KEY: "acme-secret-key", KERN_CONFIG_DIR: configDir },
+    });
+    expect(customResult.code).toBe(0);
+    expect(customResult.stdout).toBe("OK from mock\n");
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.auth).toBe("Bearer acme-secret-key");
+    expect(requests[0]?.body.model).toBe("mock-model");
   });
 
   test("headless -p reports retry waits on stderr and still prints the answer", async () => {

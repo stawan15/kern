@@ -1,7 +1,9 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
+import type { ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
+import type { Effort } from "../types.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -23,6 +25,9 @@ export interface ReplRuntime {
   noSession: boolean;
   allowSensitive: boolean;
   bashSandbox: boolean;
+  effort?: Effort;
+  listProviders?: () => ProviderChoice[];
+  switchProvider?: (name: string, model?: string) => Promise<{ provider: string; model: string }>;
 }
 
 export interface ReplOptions {

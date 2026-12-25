@@ -1,5 +1,7 @@
 export type Mode = "auto" | "plan";
 
+export type Effort = "low" | "medium" | "high";
+
 export interface ToolCall {
   id: string;
   name: string;
@@ -64,6 +66,8 @@ export interface ChatRequest {
   system: string;
   messages: Message[];
   tools: ToolSchema[];
+  /** Optional provider reasoning/effort level (basic low/medium/high mapping). */
+  effort?: Effort;
   /** Stable conversation id used by providers that route/cache by session. */
   sessionId?: string;
   /** Called before sleeping between transient provider retries. */

@@ -14,6 +14,8 @@ import {
 export interface AnthropicProviderOptions {
   baseUrl: string;
   apiKey: string;
+  /** Whether to send output_config.effort (default true; false for endpoints/models that reject it). */
+  effortEnabled?: boolean;
   /** Request timeout/retry overrides (defaults come from KERN_* env vars). */
   retry?: Partial<RetryConfig>;
 }
@@ -85,11 +87,13 @@ export class AnthropicProvider implements Provider {
   readonly id = "anthropic";
   private readonly baseUrl: string;
   private readonly apiKey: string;
+  private readonly effortEnabled: boolean;
   private readonly retry: RetryConfig;
 
   constructor(opts: AnthropicProviderOptions) {
     this.baseUrl = opts.baseUrl.replace(/\/+$/, "");
     this.apiKey = opts.apiKey;
+    this.effortEnabled = opts.effortEnabled ?? true;
     this.retry = retryConfigFromEnv(process.env, opts.retry);
   }
 
@@ -109,6 +113,7 @@ export class AnthropicProvider implements Provider {
         description: tool.description,
         input_schema: tool.parameters,
       })),
+      ...(req.effort && this.effortEnabled ? { output_config: { effort: req.effort } } : {}),
     };
 
     let result: FetchWithRetryResult;

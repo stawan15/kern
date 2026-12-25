@@ -1,9 +1,12 @@
+import fs from "node:fs";
+import path from "node:path";
 import type { Provider } from "../types.ts";
 import { AnthropicProvider } from "./anthropic.ts";
 import { ConfigError } from "./errors.ts";
 import { OpenAIProvider } from "./openai.ts";
 
 export type Protocol = "openai" | "anthropic";
+export type EffortFormat = "openai" | "anthropic" | "none";
 
 export interface ProviderPreset {
   id: string;
@@ -16,6 +19,24 @@ export interface ProviderPreset {
   requiresBaseUrl?: boolean;
   /** Header that receives the stable conversation id (ChatRequest.sessionId). */
   sessionHeader?: string;
+}
+
+export interface CustomProviderDef {
+  protocol?: Protocol;
+  baseUrl: string;
+  apiKeyEnv?: string;
+  defaultModel?: string;
+  sessionHeader?: string;
+  /** Override the effort mapping; "none" disables effort fields for this endpoint. */
+  effort?: EffortFormat;
+}
+
+export interface ProviderChoice {
+  name: string;
+  protocol: Protocol;
+  defaultModel: string;
+  available: boolean;
+  custom: boolean;
 }
 
 export const PRESETS: Record<string, ProviderPreset> = {
@@ -126,6 +147,7 @@ export interface ResolveOptions {
   model?: string;
   baseUrl?: string;
   env?: Record<string, string | undefined>;
+  customProviders?: Record<string, CustomProviderDef>;
 }
 
 export interface ResolvedProvider {
@@ -134,7 +156,126 @@ export interface ResolvedProvider {
   baseUrl: string;
   apiKey: string;
   model: string;
+  effortFormat: EffortFormat;
   sessionHeader?: string;
+}
+
+const CUSTOM_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+export function customKeyEnvName(name: string): string {
+  const normalized = name
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toUpperCase();
+  if (!normalized) return "CUSTOM_API_KEY";
+  return normalized.endsWith("_API") ? `${normalized}_KEY` : `${normalized}_API_KEY`;
+}
+
+export function customProvidersPath(configDir: string): string {
+  return path.join(configDir, "providers.json");
+}
+
+/** Loads optional user-defined provider definitions from providers.json. */
+export function loadCustomProviders(configDir: string): Record<string, CustomProviderDef> {
+  const file = customProvidersPath(configDir);
+  let text: string;
+  try {
+    text = fs.readFileSync(file, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new ConfigError(`could not read providers file ${file}: ${(error as Error).message}`);
+  }
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch (error) {
+    throw new ConfigError(
+      `invalid JSON in ${file}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+    throw new ConfigError(`${file} must contain a JSON object keyed by provider name`);
+  }
+  const out: Record<string, CustomProviderDef> = {};
+  for (const [name, raw] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!CUSTOM_NAME.test(name)) {
+      throw new ConfigError(`providers file: invalid provider name "${name}"`);
+    }
+    if (PRESETS[name]) {
+      throw new ConfigError(`providers file: "${name}" is a built-in provider name`);
+    }
+    if (raw === null || typeof raw !== "object" || Array.isArray(raw)) {
+      throw new ConfigError(`providers file: provider "${name}" must be an object`);
+    }
+    const value = raw as Record<string, unknown>;
+    const protocol = value.protocol ?? "openai";
+    if (protocol !== "openai" && protocol !== "anthropic") {
+      throw new ConfigError(`providers file: provider "${name}" protocol must be "openai" or "anthropic"`);
+    }
+    if (typeof value.baseUrl !== "string" || value.baseUrl.trim() === "") {
+      throw new ConfigError(`providers file: provider "${name}" needs a non-empty string "baseUrl"`);
+    }
+    const def: CustomProviderDef = {
+      protocol,
+      baseUrl: value.baseUrl.trim(),
+    };
+    if (value.apiKeyEnv !== undefined) {
+      if (typeof value.apiKeyEnv !== "string" || value.apiKeyEnv.trim() === "") {
+        throw new ConfigError(`providers file: provider "${name}" apiKeyEnv must be a non-empty string`);
+      }
+      def.apiKeyEnv = value.apiKeyEnv.trim();
+    }
+    if (value.defaultModel !== undefined) {
+      if (typeof value.defaultModel !== "string") {
+        throw new ConfigError(`providers file: provider "${name}" defaultModel must be a string`);
+      }
+      def.defaultModel = value.defaultModel.trim();
+    }
+    if (value.sessionHeader !== undefined) {
+      if (typeof value.sessionHeader !== "string" || value.sessionHeader.trim() === "") {
+        throw new ConfigError(`providers file: provider "${name}" sessionHeader must be a non-empty string`);
+      }
+      def.sessionHeader = value.sessionHeader.trim();
+    }
+    if (value.effort !== undefined) {
+      if (value.effort !== "openai" && value.effort !== "anthropic" && value.effort !== "none") {
+        throw new ConfigError(`providers file: provider "${name}" effort must be "openai", "anthropic" or "none"`);
+      }
+      if (value.effort !== "none" && value.effort !== protocol) {
+        throw new ConfigError(`providers file: provider "${name}" effort must match protocol "${protocol}" or be "none"`);
+      }
+      def.effort = value.effort;
+    }
+    out[name] = def;
+  }
+  return out;
+}
+
+export function listProviderChoices(opts: { env?: Record<string, string | undefined>; customProviders?: Record<string, CustomProviderDef> } = {}): ProviderChoice[] {
+  const env = opts.env ?? process.env;
+  const customProviders = opts.customProviders ?? {};
+  const choices: ProviderChoice[] = [];
+  for (const preset of Object.values(PRESETS)) {
+    choices.push({
+      name: preset.id,
+      protocol: preset.protocol,
+      defaultModel: preset.defaultModel,
+      available: Boolean(preset.keyless) || configuredKey(preset, env).length > 0,
+      custom: false,
+    });
+  }
+  for (const name of Object.keys(customProviders).sort((a, b) => a.localeCompare(b))) {
+    const def = customProviders[name]!;
+    const available = def.apiKeyEnv ? (env[def.apiKeyEnv]?.trim().length ?? 0) > 0 : true;
+    choices.push({
+      name,
+      protocol: def.protocol ?? "openai",
+      defaultModel: def.defaultModel ?? "",
+      available,
+      custom: true,
+    });
+  }
+  return choices;
 }
 
 function configuredKey(preset: ProviderPreset, env: Record<string, string | undefined>): string {
@@ -148,6 +289,7 @@ function configuredKey(preset: ProviderPreset, env: Record<string, string | unde
 
 export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
   const env = opts.env ?? process.env;
+  const customProviders = opts.customProviders ?? {};
   let name = (opts.provider ?? env.KERN_PROVIDER ?? "").trim();
   if (!name) {
     if (env.KERN_BASE_URL) {
@@ -167,40 +309,62 @@ export function resolveProvider(opts: ResolveOptions): ResolvedProvider {
   }
 
   const preset = PRESETS[name];
-  if (!preset) {
-    throw new ConfigError(`unknown provider "${name}". Choose one of: ${Object.keys(PRESETS).join(", ")}`);
+  const custom = preset ? undefined : customProviders[name];
+  if (!preset && !custom) {
+    const names = [...Object.keys(PRESETS), ...Object.keys(customProviders)];
+    throw new ConfigError(`unknown provider "${name}". Choose one of: ${names.join(", ")}`);
   }
 
-  const baseUrl = (opts.baseUrl ?? env.KERN_BASE_URL ?? preset.baseUrl).trim().replace(/\/+$/, "");
+  const protocol: Protocol = preset ? preset.protocol : (custom!.protocol ?? "openai");
+  const defaultBaseUrl = preset ? preset.baseUrl : custom!.baseUrl;
+  const defaultModel = preset ? preset.defaultModel : (custom!.defaultModel ?? "");
+  const baseUrl = (opts.baseUrl ?? env.KERN_BASE_URL ?? defaultBaseUrl).trim().replace(/\/+$/, "");
   if (!baseUrl) throw new ConfigError(`provider "${name}" needs --base-url or KERN_BASE_URL`);
 
-  const apiKey = configuredKey(preset, env);
-  if (!preset.keyless && !apiKey) {
-    const keyName = preset.apiKeyEnv ?? "API key";
-    const alternatives = preset.apiKeyEnvFallbacks ? ` (or ${preset.apiKeyEnvFallbacks.join(" / ")})` : "";
-    throw new ConfigError(`missing ${keyName}${alternatives} for provider "${name}"`);
+  let apiKey: string;
+  if (preset) {
+    apiKey = configuredKey(preset, env);
+    if (!preset.keyless && !apiKey) {
+      const keyName = preset.apiKeyEnv ?? "API key";
+      const alternatives = preset.apiKeyEnvFallbacks ? ` (or ${preset.apiKeyEnvFallbacks.join(" / ")})` : "";
+      throw new ConfigError(`missing ${keyName}${alternatives} for provider "${name}"`);
+    }
+  } else if (custom!.apiKeyEnv) {
+    apiKey = env[custom!.apiKeyEnv]?.trim() ?? "";
+    if (!apiKey) throw new ConfigError(`missing ${custom!.apiKeyEnv} for provider "${name}"`);
+  } else {
+    // Custom providers without apiKeyEnv may use <NAME>_API_KEY or be keyless local endpoints.
+    apiKey = env[customKeyEnvName(name)]?.trim() ?? "";
   }
 
-  const model = (opts.model ?? env.KERN_MODEL ?? preset.defaultModel).trim();
+  const model = (opts.model ?? env.KERN_MODEL ?? defaultModel).trim();
   if (!model) throw new ConfigError(`no model selected for provider "${name}"; pass --model`);
 
+  const sessionHeader = preset ? preset.sessionHeader : custom!.sessionHeader;
+  const effortFormat: EffortFormat = preset ? preset.protocol : (custom!.effort ?? protocol);
   return {
     name,
-    protocol: preset.protocol,
+    protocol,
     baseUrl,
     apiKey,
     model,
-    ...(preset.sessionHeader ? { sessionHeader: preset.sessionHeader } : {}),
+    effortFormat,
+    ...(sessionHeader ? { sessionHeader } : {}),
   };
 }
 
 export function createProvider(resolved: ResolvedProvider): Provider {
   if (resolved.protocol === "anthropic") {
-    return new AnthropicProvider({ baseUrl: resolved.baseUrl, apiKey: resolved.apiKey });
+    return new AnthropicProvider({
+      baseUrl: resolved.baseUrl,
+      apiKey: resolved.apiKey,
+      effortEnabled: resolved.effortFormat !== "none",
+    });
   }
   return new OpenAIProvider({
     baseUrl: resolved.baseUrl,
     apiKey: resolved.apiKey,
+    effortEnabled: resolved.effortFormat !== "none",
     ...(resolved.sessionHeader ? { sessionHeader: resolved.sessionHeader } : {}),
   });
 }

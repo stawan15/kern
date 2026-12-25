@@ -249,14 +249,16 @@ describe("agent loop", () => {
     expect(await fs.readFile(path.join(workspace, "a.txt"), "utf8")).toBe("x");
   });
 
-  test("forwards setModel, setOnRetry and bashSandbox settings to requests/tools", async () => {
+  test("forwards setModel, setEffort, setOnRetry and bashSandbox settings to requests/tools", async () => {
     const retries: Array<{ attempt: number; maxRetries: number; delayMs: number; reason: string; status?: number }> = [];
     let seenModel = "";
+    let seenEffort: string | undefined;
     let seenOnRetry = false;
     const provider: Provider = {
       id: "inspect",
       async *stream(request) {
         seenModel = request.model;
+        seenEffort = request.effort;
         seenOnRetry = typeof request.onRetry === "function";
         request.onRetry?.({ attempt: 1, maxRetries: 2, delayMs: 5, reason: "HTTP 429", status: 429 });
         yield { type: "text", text: "ok" };
@@ -264,16 +266,45 @@ describe("agent loop", () => {
     };
     const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
     agent.setModel("m2");
+    agent.setEffort("high");
     agent.setOnRetry((info) => retries.push(info));
     agent.setBashSandbox(true);
     expect(agent.getModel()).toBe("m2");
+    expect(agent.getEffort()).toBe("high");
     expect(agent.getBashSandbox()).toBe(true);
     const events = await collect(agent, "hi");
     expect(seenModel).toBe("m2");
+    expect(seenEffort).toBe("high");
     expect(seenOnRetry).toBe(true);
     expect(retries).toHaveLength(1);
     expect(retries[0]?.status).toBe(429);
     expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "ok" });
+    agent.setEffort(undefined);
+    expect(agent.getEffort()).toBeUndefined();
+  });
+
+  test("setProvider switches the provider used for later turns", async () => {
+    const seen: string[] = [];
+    const first: Provider = {
+      id: "first",
+      async *stream() {
+        seen.push("first");
+        yield { type: "text", text: "one" };
+      },
+    };
+    const second: Provider = {
+      id: "second",
+      async *stream() {
+        seen.push("second");
+        yield { type: "text", text: "two" };
+      },
+    };
+    const agent = new Agent({ provider: first, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "a");
+    agent.setProvider(second);
+    const events = await collect(agent, "b");
+    expect(seen).toEqual(["first", "second"]);
+    expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "two" });
   });
 
   test("sensitive credential paths are blocked by default and allowed after setAllowSensitive", async () => {

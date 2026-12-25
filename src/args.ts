@@ -1,4 +1,5 @@
-import type { Mode } from "./types.ts";
+import type { Effort, Mode } from "./types.ts";
+import { parseEffort } from "./util/effort.ts";
 
 export interface CliOptions {
   help: boolean;
@@ -6,12 +7,14 @@ export interface CliOptions {
   provider?: string;
   model?: string;
   baseUrl?: string;
+  effort?: Effort | "off";
   mode: Mode;
   print?: string;
   continueSession: boolean;
   session?: string;
   noSession: boolean;
   noTui: boolean;
+  noUsage: boolean;
   allowSensitive: boolean;
   bashSandbox?: boolean;
   maxSteps?: number;
@@ -39,6 +42,7 @@ export function parseArgs(argv: string[]): CliOptions {
     continueSession: false,
     noSession: false,
     noTui: false,
+    noUsage: false,
     allowSensitive: false,
   };
 
@@ -73,6 +77,16 @@ export function parseArgs(argv: string[]): CliOptions {
       case "--model": {
         const { value, next } = takeValue(argv, i, flag, inline);
         opts.model = value;
+        i = next;
+        break;
+      }
+      case "--effort": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        const parsed = value.trim() === "" ? undefined : parseEffort(value);
+        if (parsed === undefined) {
+          throw new ArgsError(`--effort must be low, medium, high or off (got "${value}")`);
+        }
+        opts.effort = parsed;
         i = next;
         break;
       }
@@ -116,6 +130,10 @@ export function parseArgs(argv: string[]): CliOptions {
       case "--no-tui":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.noTui = true;
+        break;
+      case "--no-usage":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.noUsage = true;
         break;
       case "--allow-sensitive":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
@@ -169,10 +187,9 @@ Examples:
   kern --provider opencode-go --model deepseek-v4.1-flash
 
 Options:
-  --provider <name>    provider preset: openai, anthropic, opencode-go,
-                       openrouter, groq, deepseek, xai, mistral, gemini,
-                       ollama, lmstudio, custom
+  --provider <name>    provider preset or custom provider name
   --model <id>         model id (default: provider default; env KERN_MODEL)
+  --effort <level>     low, medium, high or off (default: off; env KERN_EFFORT)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)
   -p, --print <text>   run one prompt without the interactive REPL
@@ -180,6 +197,7 @@ Options:
   --session <id>       resume a specific session id
   --no-session         do not save this conversation
   --no-tui             use the plain scrollback REPL instead of the full-screen TUI
+  --no-usage           disable OpenCode Go quota fetch in the TUI header
   --allow-sensitive    allow reading/editing credential-like paths such as .env or *.pem
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
   --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
@@ -193,13 +211,19 @@ Provider API keys come from environment variables:
   KERN_API_KEY for custom OpenAI-compatible endpoints
   OPENCODE_API_KEY (or OPENCODE_GO_API_KEY) for opencode-go
   ollama and lmstudio are keyless local presets.
+  Custom providers: add entries to <config>/providers.json
+  (default ~/.config/kern/providers.json). Example:
+  { "my-api": { "protocol": "openai", "baseUrl": "https://host/v1",
+    "apiKeyEnv": "MY_API_KEY", "defaultModel": "model-id" } }
 
 Runtime overrides:
   KERN_HEADER_TIMEOUT_MS, KERN_CHUNK_TIMEOUT_MS, KERN_TIMEOUT_MS (legacy fallback)
   KERN_MAX_RETRIES, KERN_RETRY_DELAY_MS
+  KERN_EFFORT=low|medium|high|off
   KERN_BASH_PASS_SECRETS=1 passes provider secrets into bash
   KERN_ALLOW_SENSITIVE=1 allows credential-like paths (same as --allow-sensitive)
   KERN_BASH_SANDBOX=1 runs bash in sandbox-exec/bwrap by default
+  KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 REPL commands: /help, /clear, /exit
 End a line with \\ to continue on the next line.

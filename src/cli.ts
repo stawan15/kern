@@ -3,15 +3,16 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig } from "./config.ts";
-import { createProvider, modelLabel } from "./providers/index.ts";
+import { createProvider, listProviderChoices, modelLabel, resolveProvider } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import { ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
-import { runRepl } from "./terminal/repl.ts";
+import { runRepl, type ReplRuntime } from "./terminal/repl.ts";
 import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
 import { formatBanner } from "./terminal/transcript.ts";
 import { runTui, shouldUseTui } from "./terminal/tui.ts";
 import type { Message } from "./types.ts";
+import { fetchOpenCodeGoUsage } from "./usage.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
 
@@ -80,6 +81,7 @@ export async function main(argv: string[]): Promise<number> {
       secrets,
       allowSensitive: cfg.allowSensitive,
       bashSandbox: cfg.bashSandbox,
+      ...(cfg.effort ? { effort: cfg.effort } : {}),
       ...(messages ? { messages } : {}),
       ...(session ? { session } : {}),
     });
@@ -98,7 +100,7 @@ export async function main(argv: string[]): Promise<number> {
       });
     }
 
-    const runtime = {
+    const runtime: ReplRuntime = {
       cwd: cfg.cwd,
       provider: cfg.provider.name,
       model: cfg.provider.model,
@@ -107,8 +109,36 @@ export async function main(argv: string[]): Promise<number> {
       noSession: cfg.noSession,
       allowSensitive: cfg.allowSensitive,
       bashSandbox: cfg.bashSandbox,
+      ...(cfg.effort ? { effort: cfg.effort } : {}),
+      listProviders: () =>
+        listProviderChoices({ env: process.env, customProviders: cfg.customProviders }),
+      switchProvider: async (name, model) => {
+        const resolved = resolveProvider({
+          provider: name,
+          ...(model ? { model } : {}),
+          env: process.env,
+          customProviders: cfg.customProviders,
+        });
+        const nextProvider = createProvider(resolved);
+        if (resolved.apiKey && !secrets.includes(resolved.apiKey)) secrets.push(resolved.apiKey);
+        agent.setProvider(nextProvider);
+        agent.setModel(resolved.model);
+        return { provider: resolved.name, model: resolved.model };
+      },
       ...(session ? { session } : {}),
     };
+
+    const usageSource =
+      cfg.usage && cfg.provider.name === "opencode-go" && cfg.provider.apiKey
+        ? {
+            fetch: (signal?: AbortSignal) =>
+              fetchOpenCodeGoUsage({
+                apiKey: cfg.provider.apiKey,
+                baseUrl: cfg.provider.baseUrl,
+                ...(signal ? { signal } : {}),
+              }),
+          }
+        : undefined;
 
     if (!cfg.noTui && shouldUseTui(process.env, process.stdin, process.stdout)) {
       return await runTui({
@@ -119,8 +149,10 @@ export async function main(argv: string[]): Promise<number> {
           model: modelLabel(cfg.provider),
           mode: cfg.mode,
           cwd: cfg.cwd,
+          ...(cfg.effort ? { effort: cfg.effort } : {}),
         },
         runtime,
+        ...(usageSource ? { usage: usageSource } : {}),
         ...(resumeNote ? { notes: [resumeNote] } : {}),
       });
     }
@@ -128,7 +160,7 @@ export async function main(argv: string[]): Promise<number> {
     const banner = formatBanner(
       {
         version: VERSION,
-        model: modelLabel(cfg.provider),
+        model: `${modelLabel(cfg.provider)}${cfg.effort ? ` · effort ${cfg.effort}` : ""}`,
         mode: cfg.mode,
         cwd: cfg.cwd,
       },
