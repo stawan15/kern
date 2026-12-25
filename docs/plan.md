@@ -78,6 +78,8 @@ src/terminal/
   transcript.ts            line-based clean markdown/answer renderer
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
   tui.ts                   full-screen TUI model, frame renderer, raw input
+  provider-menu.ts         interactive provider list + add-provider form
+  usage-poller.ts          provider-aware OpenCode Go quota polling
   headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
   sse.ts                   SSE line parser
@@ -119,8 +121,9 @@ User-defined providers live in `<config>/providers.json` (or
 optional `effort` (`openai`/`anthropic` must match `protocol`, or `none` to
 disable effort fields). API keys are only read from environment variables;
 all configured custom provider key values are added to the secret redaction
-and bash-stripping set even when another provider is active. `/provider` lists
-configured choices and switches at runtime.
+and bash-stripping set even when another provider is active. `/provider` opens
+a TUI menu to switch providers or add one via a form that validates and writes
+`providers.json` (`/provider add` opens the form directly).
 
 Effort is basic and best-effort: `--effort low|medium|high|off` /
 `KERN_EFFORT` / TUI `/effort`; OpenAI-compatible providers send
@@ -196,11 +199,18 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
     spinner plus active-tool/retry-wait status while busy; redraws on
     resize/tiling
-  - TUI commands: `/help`, `/provider [name] [model]`, `/model [id]` (this run),
-    `/effort [level]`, `/status` (mode/session/usage summary), `/usage`
-    (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
-    `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`, `/sandbox`,
-    `/exit`/`/quit`
+  - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
+    provider; `/provider add` form, `/provider <name> [model]` direct switch),
+    `/model [id]` (this run), `/effort [level]`, `/status` (mode/session/usage
+    summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
+    changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
+    `/sandbox`, `/exit`/`/quit`
+  - provider menu overlay: list of available providers + Add provider form;
+    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
+    errors shown in panel and kept visible on short terminals, saves merged
+    entry atomically to providers.json via env-only apiKeyEnv; Esc returns to
+    list from form, second Esc closes, Ctrl-C closes immediately; `add`
+    reserved for the add command
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
@@ -301,7 +311,7 @@ Role definitions live in `.opencode/agents/`:
 - [x] custom providers.json + `/provider` switching; basic effort mapping
   (`--effort`/`KERN_EFFORT`/`/effort`, OpenAI reasoning_effort, Anthropic
   output_config.effort); OpenCode Go quota compact header line + `/usage`
-  with opt-out.
+  with opt-out; interactive `/provider` menu with add-provider form.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.

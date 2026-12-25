@@ -6,6 +6,7 @@ import { AnthropicProvider, mapAnthropicMessages } from "../src/providers/anthro
 import {
   ConfigError,
   ProviderError,
+  addCustomProvider,
   createProvider,
   customKeyEnvName,
   customProviderSecrets,
@@ -46,6 +47,19 @@ async function collect(stream: AsyncIterable<StreamEvent>): Promise<StreamEvent[
   const out: StreamEvent[] = [];
   for await (const event of stream) out.push(event);
   return out;
+}
+
+function extractMessage(action: () => unknown): string {
+  try {
+    action();
+    throw new Error("expected action to throw");
+  } catch (error) {
+    return error instanceof Error ? error.message : String(error);
+  }
+}
+
+function resolveProviderError(action: () => unknown): string {
+  return extractMessage(action);
 }
 
 const servers: ReturnType<typeof Bun.serve>[] = [];
@@ -717,7 +731,9 @@ describe("custom providers", () => {
   test("loads and validates providers.json definitions", async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-providers-"));
     try {
-      expect(loadCustomProviders(dir)).toEqual({});
+      const empty = loadCustomProviders(dir);
+      expect(Object.keys(empty)).toEqual([]);
+      expect(Object.getPrototypeOf(empty)).toBeNull();
       await fs.writeFile(
         path.join(dir, "providers.json"),
         JSON.stringify({
@@ -764,6 +780,23 @@ describe("custom providers", () => {
       expect(() => loadCustomProviders(dir)).toThrow("match protocol");
       await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: "https://x", protocol: null } }));
       expect(() => loadCustomProviders(dir)).toThrow("protocol");
+      for (const badUrl of [
+        "https://",
+        "https://host with space/v1",
+        "https://user:super-secret-pass@host/v1",
+      ]) {
+        await fs.writeFile(file, JSON.stringify({ bad: { baseUrl: badUrl } }));
+        try {
+          loadCustomProviders(dir);
+          throw new Error("expected failure");
+        } catch (error) {
+          expect(error).toBeInstanceOf(ConfigError);
+          const message = String((error as Error).message);
+          expect(message).toContain("baseUrl");
+          expect(message).not.toContain("super-secret-pass");
+          if (badUrl.includes("user:")) expect(message).toContain("apiKeyEnv");
+        }
+      }
       await fs.writeFile(
         file,
         JSON.stringify({ bad: { baseUrl: "https://x", apiKey: "sk-never-store-this" } }),
@@ -849,7 +882,18 @@ describe("custom providers", () => {
         customProviders: { nodesc: { baseUrl: "https://x.test" } },
       }),
     ).toThrow("no model selected");
-    expect(() => resolveProvider({ provider: "missing", env: {}, customProviders })).toThrow("unknown provider");
+    expect(extractMessage(() => resolveProvider({ provider: "missing", env: {}, customProviders }))).toContain(
+      "unknown provider",
+    );
+    const badOverride = resolveProviderError(() =>
+      resolveProvider({
+        provider: "openai",
+        baseUrl: "https://user:override-secret@host/v1",
+        env: { OPENAI_API_KEY: "k" },
+      }),
+    );
+    expect(badOverride).toContain("credentials");
+    expect(badOverride).not.toContain("override-secret");
   });
 
   test("lists built-in and custom provider availability", () => {
@@ -879,6 +923,83 @@ describe("custom providers", () => {
       protocol: "openai",
     });
     expect(byName.local).toMatchObject({ available: true, custom: true });
+  });
+
+  test("addCustomProvider writes, merges and preserves existing definitions", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-providers-add-"));
+    try {
+      const saved = addCustomProvider(dir, "acme", {
+        protocol: "openai",
+        baseUrl: "https://api.acme.test/v1",
+        apiKeyEnv: "ACME_KEY",
+        defaultModel: "acme-1",
+      });
+      expect(saved).toEqual({
+        protocol: "openai",
+        baseUrl: "https://api.acme.test/v1",
+        apiKeyEnv: "ACME_KEY",
+        defaultModel: "acme-1",
+      });
+      const file = path.join(dir, "providers.json");
+      if (process.platform !== "win32") {
+        expect((await fs.stat(file)).mode & 0o777).toBe(0o600);
+      }
+      expect(loadCustomProviders(dir).acme).toEqual(saved);
+
+      addCustomProvider(dir, "local", {
+        baseUrl: "http://localhost:1234/v1",
+        defaultModel: "local-model",
+        effort: "none",
+      });
+      const merged = loadCustomProviders(dir);
+      expect(Object.keys(merged).sort()).toEqual(["acme", "local"]);
+      expect(merged.local).toMatchObject({
+        protocol: "openai",
+        baseUrl: "http://localhost:1234/v1",
+        defaultModel: "local-model",
+        effort: "none",
+      });
+
+      expect(() =>
+        addCustomProvider(dir, "acme", { baseUrl: "https://other.test", defaultModel: "x" }),
+      ).toThrow("already exists");
+      expect(Object.keys(loadCustomProviders(dir)).sort()).toEqual(["acme", "local"]);
+      expect(() => addCustomProvider(dir, "bad name", { baseUrl: "https://x" })).toThrow(
+        "invalid provider name",
+      );
+      expect(() => addCustomProvider(dir, "openai", { baseUrl: "https://x" })).toThrow(
+        "built-in provider name",
+      );
+      expect(() => addCustomProvider(dir, "newp", { baseUrl: "https://x", apiKey: "nope" })).toThrow(
+        "unknown field",
+      );
+      expect(() => addCustomProvider(dir, "add", { baseUrl: "https://x" })).toThrow("reserved");
+      expect(() => addCustomProvider(dir, "badurl", { baseUrl: "https://" })).toThrow("baseUrl");
+      expect(() =>
+        addCustomProvider(dir, "creds", { baseUrl: "https://user:top-secret@host/v1" }),
+      ).toThrow("credentials");
+      const inherited = Object.create({ baseUrl: "https://evil.test/v1", defaultModel: "evil" });
+      expect(() => addCustomProvider(dir, "inherited", inherited)).toThrow("baseUrl");
+
+      const original = await fs.readFile(file, "utf8");
+      if (process.platform !== "win32") {
+        await fs.chmod(dir, 0o500);
+        try {
+          expect(() => addCustomProvider(dir, "blocked", { baseUrl: "https://blocked.test" })).toThrow(
+            "could not write providers file",
+          );
+        } finally {
+          await fs.chmod(dir, 0o700);
+        }
+        expect(await fs.readFile(file, "utf8")).toBe(original);
+        expect((await fs.readdir(dir)).filter((name) => name.endsWith(".tmp"))).toEqual([]);
+      }
+
+      await fs.writeFile(file, "{broken");
+      expect(() => addCustomProvider(dir, "newp", { baseUrl: "https://x" })).toThrow("invalid JSON");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("handles prototype-like provider names safely and collects custom secrets", async () => {
