@@ -4,6 +4,7 @@ import {
   isBuiltInProviderName,
   normalizeBaseUrl,
   type Protocol,
+  type ResolvedProvider,
 } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import { sanitizeTerminalText, truncate } from "./util/format.ts";
@@ -27,6 +28,8 @@ export interface ModelListResult {
 export interface ListModelsOptions {
   protocol: Protocol;
   baseUrl: string;
+  /** Provider preset name (needed for provider-specific model list URLs). */
+  provider?: string;
   apiKey?: string;
   signal?: AbortSignal;
   timeoutMs?: number;
@@ -52,8 +55,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
-export function providerModelsUrl(protocol: Protocol, baseUrl: string): string {
+export function providerModelsUrl(protocol: Protocol, baseUrl: string, provider?: string): string {
   const base = normalizeBaseUrl(baseUrl).replace(/\/+$/, "");
+  if (provider === "opencode-go") {
+    // OpenCode Go serves chats under /openai/v1 but lists models under /v1.
+    if (base.endsWith("/openai/v1")) {
+      return `${base.slice(0, -"/openai/v1".length)}/v1/models`;
+    }
+    return `${base}/models`;
+  }
   if (protocol === "anthropic") {
     return base.endsWith("/v1") ? `${base}/models?limit=100` : `${base}/v1/models?limit=100`;
   }
@@ -69,6 +79,19 @@ function cleanModelId(rawId: string): string {
     .slice(0, 256)
     .join("");
 }
+
+const NON_CHAT_MODEL_TYPES = new Set([
+  "embedding",
+  "embeddings",
+  "decision",
+  "image",
+  "audio",
+  "moderation",
+  "rerank",
+  "speech",
+  "transcription",
+  "video",
+]);
 
 export function parseModelIds(payload: unknown): string[] {
   const list = Array.isArray(payload)
@@ -86,6 +109,9 @@ export function parseModelIds(payload: unknown): string[] {
       continue;
     }
     if (!isRecord(item)) continue;
+    if (typeof item.type === "string" && NON_CHAT_MODEL_TYPES.has(item.type.toLowerCase())) {
+      continue;
+    }
     const rawId = typeof item.id === "string" ? item.id : typeof item.name === "string" ? item.name : "";
     const id = cleanModelId(rawId);
     if (id) ids.add(id);
@@ -147,7 +173,7 @@ export async function listProviderModels(opts: ListModelsOptions): Promise<Model
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const maxBytes = opts.maxBytes ?? DEFAULT_MAX_BYTES;
   const maxModels = opts.maxModels ?? DEFAULT_MAX_MODELS;
-  const url = providerModelsUrl(opts.protocol, opts.baseUrl);
+  const url = providerModelsUrl(opts.protocol, opts.baseUrl, opts.provider);
   const headers: Record<string, string> = {
     Accept: "application/json",
     "User-Agent": `kern/${VERSION}`,
@@ -225,6 +251,7 @@ export class ModelCatalog {
   constructor(private readonly opts: ModelCatalogOptions = {}) {}
 
   async list(request: {
+    provider?: string;
     protocol: Protocol;
     baseUrl: string;
     apiKey?: string;
@@ -234,7 +261,7 @@ export class ModelCatalog {
     const baseUrl = normalizeBaseUrl(request.baseUrl).replace(/\/+$/, "");
     const key = crypto
       .createHash("sha256")
-      .update(`${request.protocol}\n${baseUrl}\n${request.apiKey ?? ""}`)
+      .update(`${request.provider ?? ""}\n${request.protocol}\n${baseUrl}\n${request.apiKey ?? ""}`)
       .digest("hex");
     const now = this.opts.now?.() ?? Date.now();
     const hit = this.cache.get(key);
@@ -248,6 +275,7 @@ export class ModelCatalog {
         promise: Promise.resolve({ models: [], total: 0, truncated: false }),
       };
       created.promise = listProviderModels({
+        ...(request.provider ? { provider: request.provider } : {}),
         protocol: request.protocol,
         baseUrl,
         ...(request.apiKey ? { apiKey: request.apiKey } : {}),
@@ -316,6 +344,24 @@ export class ModelCatalog {
   }
 }
 
+export function createProviderModelFetcher(
+  catalog: ModelCatalog,
+  resolveProvider: (
+    providerName: string,
+  ) => Pick<ResolvedProvider, "name" | "protocol" | "baseUrl" | "apiKey">,
+): (providerName: string, signal?: AbortSignal) => Promise<ModelListResult> {
+  return (providerName, signal) => {
+    const resolved = resolveProvider(providerName);
+    return catalog.list({
+      provider: resolved.name,
+      protocol: resolved.protocol,
+      baseUrl: resolved.baseUrl,
+      ...(resolved.apiKey ? { apiKey: resolved.apiKey } : {}),
+      ...(signal ? { signal } : {}),
+    });
+  };
+}
+
 export function createModelFetcher(
   catalog: ModelCatalog,
   envSource: Record<string, string | undefined> | (() => Record<string, string | undefined>) = process.env,
@@ -324,6 +370,7 @@ export function createModelFetcher(
     const explicitKey = request.apiKey?.trim();
     if (explicitKey) {
       return catalog.list({
+        provider: request.name,
         protocol: request.protocol,
         baseUrl: request.baseUrl,
         apiKey: explicitKey,
@@ -342,6 +389,7 @@ export function createModelFetcher(
       throw new ConfigError(`missing ${keyEnv} in environment`);
     }
     return catalog.list({
+      provider: request.name,
       protocol: request.protocol,
       baseUrl: request.baseUrl,
       ...(envValue ? { apiKey: envValue } : {}),

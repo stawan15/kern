@@ -156,10 +156,10 @@ Auto-detect picks the first configured provider key when `--provider` is
 omitted; `KERN_MODEL` or `--model` overrides the default model.
 Only provider API calls leave the machine — plus, for interactive TUI runs with
 `opencode-go`, the optional quota lookup (`GET .../inference/go/v1/usage`,
-disabled with `--no-usage`/`KERN_USAGE=0`), and the explicit user-initiated
-Fetch models request (`GET <baseUrl>/models` or Anthropic `/v1/models`) from
-the Add provider form. No telemetry, update checks or automatic model
-fetching.
+disabled with `--no-usage`/`KERN_USAGE=0`), and explicit user-initiated
+model-list requests (`GET <baseUrl>/models`, Anthropic `/v1/models`, OpenCode Go
+`/inference/go/v1/models`) from the Add provider form or TUI `/model` picker.
+No telemetry, update checks or automatic model fetching.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
@@ -225,7 +225,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     resize/tiling
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
-    `/model [id]` (this run), `/effort [level]`, `/status` (mode/session/usage
+    `/model` (interactive picker for the active provider's fetched model list;
+    `/model <id>` sets directly), `/effort [level]`, `/status` (mode/session/usage
     summary), `/usage` (OpenCode Go quota detail), `/diff` (tracked write/edit
     changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
     `/sandbox`, `/exit`/`/quit`
@@ -250,6 +251,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     timeout, 1 MB response cap, ≤200 sorted models with total count, no
     retry), abortable with Esc/Ctrl-C, never automatic, 5-minute in-memory
     ModelCatalog cache keyed by hashed protocol/endpoint/credential
+  - active-provider `/model` picker: explicit bounded fetch of the current
+    provider's model list (OpenAI-compatible `/models`, Anthropic
+    `/v1/models?limit=100`, OpenCode Go `/inference/go/v1/models`), filters
+    provider-tagged non-chat types, preselects current model, sets model for
+    this run, shares timeout/size/count/cache/abort limits; `/model <id>`
+    remains manual; errors stay visible in the picker
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
@@ -296,9 +303,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   explicit overrides; bash env strips secrets by default; bash sandbox is
   opt-in and can be turned off explicitly when allowed.
 - Session usage stats are local, in-memory and shown only via `/status`.
-- Model-list fetching happens only on explicit Enter in the Add provider form:
-  one request per endpoint with timeout/size/model caps, abort on cancel, no
-  automatic calls, and a short-lived hashed-key cache.
+- Model-list fetching happens only on explicit Enter/command in the Add
+  provider form or TUI `/model` picker: one request per endpoint with
+  timeout/size/model caps, abort on cancel, non-chat type filtering, no
+  automatic calls, and a short-lived hashed-key cache; OpenCode Go uses its
+  documented `/inference/go/v1/models` list endpoint.
 - OpenCode Go quota is fetched only for interactive TUI runs while the active
   provider is `opencode-go`, using the configured key; compact remaining
   percentages appear in the header, `/usage` shows detail, stale values are
@@ -359,7 +368,9 @@ Role definitions live in `.opencode/agents/`:
   with opt-out; interactive `/provider` menu with add-provider form and
   explicit bounded/cached Fetch models picker; broad built-in provider
   presets with quick select + session-only API key connect and first-run
-  locked provider setup menu.
+  locked provider setup menu; active-provider `/model` picker with explicit
+  bounded fetch (including OpenCode Go `/inference/go/v1/models`) and
+  non-chat model filtering.
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
@@ -375,7 +386,8 @@ Role definitions live in `.opencode/agents/`:
 3. File tools cannot touch paths outside the workspace; sensitive credential
    files are blocked by default unless explicitly allowed; secrets are never
    persisted; no network request happens except the chosen provider, the
-   opt-out OpenCode Go quota lookup, and an explicit Fetch models request.
+   opt-out OpenCode Go quota lookup, and an explicit Fetch models or `/model`
+   picker request.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.

@@ -6,6 +6,7 @@ import type { Agent } from "../src/agent/loop.ts";
 import { parseArgs } from "../src/args.ts";
 import { createCliRuntime } from "../src/cli.ts";
 import { buildRuntimeConfig } from "../src/config.ts";
+import { ModelCatalog } from "../src/models.ts";
 import { PRESETS } from "../src/providers/index.ts";
 import { SessionStore, type SessionWriter } from "../src/session.ts";
 
@@ -135,6 +136,111 @@ test("createCliRuntime applies pendingModel only to the requested provider and c
       model: PRESETS.anthropic!.defaultModel,
     });
     expect(await fs.readdir(path.join(dir, "sessions"))).toHaveLength(1);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("createCliRuntime fetches picker models for custom providers without defaultModel", async () => {
+  const seen: Array<{ url: string; auth: string | undefined }> = [];
+  const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    seen.push({ url: String(input), auth: headers.Authorization });
+    return new Response(JSON.stringify({ data: [{ id: "z-model" }, { id: "a-model" }] }), {
+      status: 200,
+    });
+  }) as unknown as typeof fetch;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-models-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--provider", "custom", "--base-url", "http://mock.local/v1", "--model", "mock-model"]),
+      { KERN_CONFIG_DIR: dir, KERN_API_KEY: "kern-key" },
+      dir,
+    );
+    expect(cfg.needsProviderSetup).toBe(false);
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: { KERN_API_KEY: "kern-key" },
+      modelCatalog: new ModelCatalog({ fetchImpl }),
+    });
+    const result = await runtime.fetchProviderModels!("custom");
+    expect(result.models).toEqual(["a-model", "z-model"]);
+    expect(seen).toEqual([{ url: "http://mock.local/v1/models", auth: "Bearer kern-key" }]);
+
+    await fs.writeFile(
+      path.join(dir, "providers.json"),
+      JSON.stringify({ acme: { baseUrl: "http://acme.local/v1", apiKeyEnv: "ACME_KEY" } }),
+    );
+    const cfg2 = buildRuntimeConfig(parseArgs([]), { KERN_CONFIG_DIR: dir }, dir, {
+      allowUnconfigured: true,
+    });
+    expect(cfg2.needsProviderSetup).toBe(true);
+    const secrets2: string[] = [];
+    const { runtime: runtime2 } = createCliRuntime({
+      cfg: cfg2,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: secrets2,
+      sessionBox: {},
+      env: {},
+      modelCatalog: new ModelCatalog({ fetchImpl }),
+    });
+    runtime2.setSessionKey!("ACME_KEY", "sk-acme");
+    await runtime2.switchProvider!("acme", "acme-model");
+    const result2 = await runtime2.fetchProviderModels!("acme");
+    expect(result2.models).toEqual(["a-model", "z-model"]);
+    expect(seen[1]).toEqual({ url: "http://acme.local/v1/models", auth: "Bearer sk-acme" });
+    expect(secrets2).toContain("sk-acme");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("createCliRuntime fetches OpenCode Go models with a session key at the documented endpoint", async () => {
+  const seen: Array<{ url: string; auth: string | undefined }> = [];
+  const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const headers = (init?.headers ?? {}) as Record<string, string>;
+    seen.push({ url: String(input), auth: headers.Authorization });
+    return new Response(
+      JSON.stringify({
+        data: [
+          { id: "deepseek-v4.1-flash", type: "chat" },
+          { id: "text-embedding-3-small", type: "embedding" },
+          { id: "kimi-k3", type: "chat" },
+        ],
+      }),
+      { status: 200 },
+    );
+  }) as unknown as typeof fetch;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-ocgo-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--provider", "opencode-go"]),
+      { KERN_CONFIG_DIR: dir },
+      dir,
+      { allowUnconfigured: true },
+    );
+    expect(cfg.needsProviderSetup).toBe(true);
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+      modelCatalog: new ModelCatalog({ fetchImpl }),
+    });
+    runtime.setSessionKey!("OPENCODE_API_KEY", "oc-session-key");
+    await runtime.switchProvider!("opencode-go");
+    const result = await runtime.fetchProviderModels!("opencode-go");
+    expect(result.models).toEqual(["deepseek-v4.1-flash", "kimi-k3"]);
+    expect(seen).toEqual([
+      { url: "https://opencode.ai/inference/go/v1/models", auth: "Bearer oc-session-key" },
+    ]);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
