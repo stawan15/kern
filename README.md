@@ -129,10 +129,13 @@ Add your own OpenAI-compatible or Anthropic-compatible providers in
 Fields:
 
 - `protocol`: `"openai"` (default) or `"anthropic"`.
-- `baseUrl`: required endpoint base URL.
+- `baseUrl`: required HTTP(S) endpoint URL (no embedded `user:pass@`
+  credentials; use `apiKeyEnv` instead).
 - `apiKeyEnv`: optional env var holding the key. If omitted, Kern checks
   `<NAME>_API_KEY` derived from the provider name and otherwise treats it as
   keyless (useful for local servers). Keys are never read from the JSON file.
+- Provider names starting with a letter or number and using letters, numbers,
+  `.`, `_` or `-` are valid; `add` is reserved for `/provider add`.
 - `defaultModel`: optional default model; otherwise pass `--model`/`KERN_MODEL`.
 - `sessionHeader`: optional header name that receives the stable session id.
 - `effort`: optional; must match `protocol` (`"openai"` or `"anthropic"`) or be
@@ -249,10 +252,14 @@ model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
 a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
 The transcript viewport streams markdown, tool lines and receipts; a
 full-width input box and status footer anchor the bottom. `/provider` opens a
-keyboard provider menu overlay (Up/Down + Enter; `+ Add provider` opens a form
-with Name, Protocol, Base URL, API key env, Default model, Effort, Save and
-Cancel — Tab/Up/Down moves fields, Enter toggles selects or saves, Esc goes
-back; saves to `providers.json`). It redraws on resize/tiling.
+keyboard provider menu overlay: Up/Down moves, Enter selects (or opens
+`+ Add provider`), Esc closes. The Add provider form has Name, Protocol, Base
+URL, API key env, Default model, Effort, Save and Cancel: Tab/Up/Down or
+Shift+Tab moves fields, typing edits text fields, Enter advances text fields,
+toggles the Protocol/Effort selectors, or activates Save/Cancel. Esc in the
+form returns to the list (a second Esc closes) and Ctrl-C closes immediately;
+saves validate the URL and merge into `providers.json`. The provider name
+`add` is reserved for `/provider add`. It redraws on resize/tiling.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,

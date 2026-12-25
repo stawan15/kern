@@ -206,8 +206,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     changes), `/sessions`, `/copy` (OSC 52), `/clear`, `/allow-sensitive`,
     `/sandbox`, `/exit`/`/quit`
   - provider menu overlay: list of available providers + Add provider form;
-    keyboard navigation (up/down/tab/enter/esc), validation errors shown in
-    panel, saves merged entry to providers.json via env-only apiKeyEnv
+    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c), validation
+    errors shown in panel and kept visible on short terminals, saves merged
+    entry atomically to providers.json via env-only apiKeyEnv; Esc returns to
+    list from form, second Esc closes, Ctrl-C closes immediately; `add`
+    reserved for the add command
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
   - palette: truecolor dark palette (Google-style blue/green/yellow/red/grey,
