@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { errorMessage } from "../util/format.ts";
+import { estimateContextTokens as estimateContextTokensFor } from "../context.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
@@ -155,6 +156,89 @@ export class Agent {
 
   getChanges(): AgentChange[] {
     return [...this.changes.values()].sort((a, b) => a.path.localeCompare(b.path));
+  }
+
+  estimateContextTokens(): number {
+    return estimateContextTokensFor(this.messages, this.systemPrompt, TOOL_SCHEMAS);
+  }
+
+  loadMessages(messages: readonly Message[]): void {
+    this.messages.length = 0;
+    this.messages.push(...messages);
+    this.changes.clear();
+  }
+
+  async compact(
+    signal?: AbortSignal,
+  ): Promise<{ before: number; after: number; summarized: number; kept: number }> {
+    if (signal?.aborted) throw new Error("compact aborted");
+    const userIndexes: number[] = [];
+    for (let index = 0; index < this.messages.length; index++) {
+      if (this.messages[index]?.role === "user") userIndexes.push(index);
+    }
+    if (userIndexes.length < 2) throw new Error("not enough conversation to compact");
+    const keepStart = userIndexes[userIndexes.length - 1]!;
+    const oldMessages = this.messages.slice(0, keepStart);
+    const kept = this.messages.slice(keepStart);
+    if (oldMessages.length === 0) throw new Error("not enough conversation to compact");
+    const before = this.estimateContextTokens();
+    const transcriptParts: string[] = [];
+    let transcriptLength = 0;
+    for (const message of oldMessages) {
+      let line: string;
+      if (message.role === "assistant") {
+        const calls = (message.toolCalls ?? [])
+          .map((call) => `${call.name}(${call.arguments})`)
+          .join("; ");
+        line = `assistant: ${message.content}${calls ? ` [tool calls: ${calls}]` : ""}`;
+      } else if (message.role === "tool") {
+        line = `tool ${message.toolName ?? "result"}: ${message.content}`;
+      } else {
+        line = `${message.role}: ${message.content}`;
+      }
+      const truncated = line.length > 4000 ? `${line.slice(0, 4000)}...` : line;
+      if (transcriptLength + truncated.length > 60_000) {
+        transcriptParts.push("[earlier transcript truncated]");
+        break;
+      }
+      transcriptParts.push(truncated);
+      transcriptLength += truncated.length;
+    }
+    const summarySystem =
+      "You compress conversation history for a coding agent. Produce a concise factual summary that preserves user goals, decisions, file paths, commands, errors, and open tasks. Do not call tools.";
+    const summaryMessages: Message[] = [
+      {
+        role: "user",
+        content: `Summarize this earlier conversation:
+
+${transcriptParts.join("\n")}`,
+      },
+    ];
+    let summary = "";
+    for await (const event of this.opts.provider.stream({
+      model: this.model,
+      system: summarySystem,
+      messages: summaryMessages,
+      tools: [],
+      ...(this.sessionId ? { sessionId: this.sessionId } : {}),
+      ...(signal ? { signal } : {}),
+    })) {
+      if (event.type === "text") summary += event.text;
+    }
+    if (signal?.aborted) throw new Error("compact aborted");
+    const trimmed = summary.trim();
+    if (!trimmed) throw new Error("compaction returned no summary");
+    const summaryText = `Summary of earlier conversation:\n${trimmed}`;
+    const firstKept = kept[0];
+    const nextMessages: Message[] =
+      firstKept?.role === "user"
+        ? [{ role: "user", content: `${summaryText}\n\n${firstKept.content}` }, ...kept.slice(1)]
+        : [{ role: "user", content: summaryText }, ...kept];
+    const after = estimateContextTokensFor(nextMessages, this.systemPrompt, TOOL_SCHEMAS);
+    if (this.session) await this.session.replace(nextMessages);
+    this.messages.length = 0;
+    this.messages.push(...nextMessages);
+    return { before, after, summarized: oldMessages.length, kept: kept.length };
   }
 
   clear(): void {

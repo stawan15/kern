@@ -763,6 +763,11 @@ interface CommandContextOptions {
   onProviderChanged?: TuiCommandContext["onProviderChanged"];
   openProviderMenu?: TuiCommandContext["openProviderMenu"];
   openModelMenu?: TuiCommandContext["openModelMenu"];
+  openSessionMenu?: TuiCommandContext["openSessionMenu"];
+  compactConversation?: TuiCommandContext["compactConversation"];
+  contextTokens?: number;
+  getContextLimit?: ReplRuntime["getContextLimit"];
+  autoCompact?: ReplRuntime["autoCompact"];
   fetchModels?: ReplRuntime["fetchModels"];
   fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
@@ -807,6 +812,8 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     allowSensitive: false,
     bashSandbox: false,
     ...(options.effort ? { effort: options.effort } : {}),
+    ...(options.getContextLimit ? { getContextLimit: options.getContextLimit } : {}),
+    ...(options.autoCompact !== undefined ? { autoCompact: options.autoCompact } : {}),
     ...(options.listProviders ? { listProviders: options.listProviders } : {}),
     ...(options.switchProvider ? { switchProvider: options.switchProvider } : {}),
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
@@ -827,6 +834,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     getChanges: () => changes,
     setAllowSensitive: (allow) => calls.allow.push(allow),
     setBashSandbox: (enabled) => calls.sandbox.push(enabled),
+    estimateContextTokens: () => options.contextTokens ?? 0,
   };
   const ctx: TuiCommandContext = {
     agent,
@@ -844,6 +852,8 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.onProviderChanged ? { onProviderChanged: options.onProviderChanged } : {}),
     ...(options.openProviderMenu ? { openProviderMenu: options.openProviderMenu } : {}),
     ...(options.openModelMenu ? { openModelMenu: options.openModelMenu } : {}),
+    ...(options.openSessionMenu ? { openSessionMenu: options.openSessionMenu } : {}),
+    ...(options.compactConversation ? { compactConversation: options.compactConversation } : {}),
   };
   return {
     ctx,
@@ -1674,6 +1684,58 @@ test("renderTuiFrame keeps menu validation errors visible on short terminals", (
     expect(text).toContain("already exists in providers.json");
     for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
   }
+});
+
+test("runTuiCommand shows context usage, compact command and sessions overlay", async () => {
+  const h = makeCommandContext({
+    contextTokens: 1234,
+    getContextLimit: () => 100_000,
+    compactConversation: async () => ({ before: 1000, after: 200, summarized: 4, kept: 2 }),
+  });
+  await runTuiCommand("/status", h.ctx);
+  const status = lastNoticeLines(h.model).join("\n");
+  expect(status).toContain("context: ~1,234 tokens / 100K (1%)");
+  await runTuiCommand("/compact", h.ctx);
+  const compact = lastNoticeLines(h.model).join("\n");
+  expect(compact).toContain("summarized 4 older messages · kept 2");
+  expect(compact).toContain("context: ~1,000 tokens / 100K (1%) -> ~200 tokens / 100K (0%)");
+  const noCompact = makeCommandContext();
+  await runTuiCommand("/compact", noCompact.ctx);
+  expect(lastErrorMessage(noCompact.model)).toBe("compacting is not available");
+  const failing = makeCommandContext({
+    compactConversation: async () => {
+      throw new Error("summary failed");
+    },
+  });
+  await runTuiCommand("/compact", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("compact failed: summary failed");
+
+  let opened = 0;
+  const overlay = makeCommandContext({ openSessionMenu: () => opened++ });
+  await runTuiCommand("/sessions", overlay.ctx);
+  expect(opened).toBe(1);
+  expect(overlay.model.items).toEqual([]);
+});
+
+test("TuiModel loadConversation rebuilds transcript from resumed messages", () => {
+  const model = new TuiModel();
+  model.loadConversation([
+    { role: "user", content: "hello" },
+    { role: "assistant", content: "hi there" },
+    { role: "assistant", content: "", toolCalls: [{ id: "1", name: "read", arguments: "{}" }] },
+    { role: "tool", toolCallId: "1", toolName: "read", content: "file contents" },
+    { role: "assistant", content: "", toolCalls: [{ id: "2", name: "edit", arguments: "{}" }] },
+    { role: "tool", toolCallId: "2", toolName: "edit", content: "failed", isError: true },
+  ]);
+  expect(model.welcome).toBe(false);
+  expect(model.items.map((item) => item.kind)).toEqual(["user", "assistant", "tool", "tool"]);
+  const tools = model.items.filter((item) => item.kind === "tool");
+  expect(tools[0]?.kind === "tool" ? tools[0].display : undefined).toMatchObject({
+    name: "read",
+    target: "file contents",
+    ok: true,
+  });
+  expect(tools[1]?.kind === "tool" ? tools[1].display.ok : true).toBe(false);
 });
 
 test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {

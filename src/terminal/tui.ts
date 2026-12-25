@@ -1,12 +1,22 @@
 import { StringDecoder } from "node:string_decoder";
 import type { Agent, AgentChange, AgentEvent } from "../agent/loop.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionWriter } from "../session.ts";
-import { errorMessage, formatDuration, formatRetryNotice, formatTokens, plural, sanitizeTerminalText } from "../util/format.ts";
+import {
+  errorMessage,
+  formatDuration,
+  formatRetryNotice,
+  formatTokens,
+  plural,
+  sanitizeTerminalText,
+  truncate,
+} from "../util/format.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
+import { formatContextUsage, shouldAutoCompact } from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
+import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
@@ -66,11 +76,13 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/clear", description: "clear conversation and start a new session" },
   { name: "/provider", description: "open provider menu or switch provider/model" },
   { name: "/model", description: "pick or set model id" },
+  { name: "/compact", description: "summarize older messages to free context" },
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
+  { name: "/compact", description: "summarize older messages to free context" },
   { name: "/diff", description: "show files changed in this session" },
-  { name: "/sessions", description: "list recent saved sessions" },
+  { name: "/sessions", description: "resume, rename or delete saved sessions" },
   { name: "/copy", description: "copy the last answer (OSC 52)" },
   { name: "/allow-sensitive", description: "allow credential-like paths this session" },
   { name: "/sandbox", description: "toggle bash filesystem sandbox" },
@@ -506,6 +518,30 @@ export class TuiModel {
     this.activeTool = undefined;
     this.retryInfo = undefined;
     this.stats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
+  }
+
+  /** Rebuilds the visible transcript from resumed session messages. */
+  loadConversation(messages: readonly Message[]): void {
+    this.clearConversation();
+    this.welcome = false;
+    for (const message of messages) {
+      if (message.role === "user") {
+        this.pushItem({ kind: "user", text: message.content });
+      } else if (message.role === "assistant") {
+        if (message.content.trim()) this.pushItem({ kind: "assistant", text: message.content });
+      } else if (message.role === "tool") {
+        const first = sanitizeTerminalText(message.content).split(/\r?\n/)[0] ?? "";
+        this.pushItem({
+          kind: "tool",
+          display: {
+            name: message.toolName ?? "tool",
+            target: truncate(first.trim() || "(no output)", 60),
+            ok: !message.isError,
+            durationMs: 0,
+          },
+        });
+      }
+    }
   }
 
   handleKey(key: TuiKey, pageSize = 10): TuiAction {
@@ -1229,11 +1265,13 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
       "/model [id]       pick/search models, S default, r refresh",
+      "/compact          summarize older messages to free context",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
-      "/status           mode, session and usage summary",
+      "/status           mode, session, context and usage summary",
+      "/compact          summarize older messages to free context",
       "/diff             files changed by write/edit this session",
-      "/sessions         list recent saved sessions",
+      "/sessions         resume, rename or delete saved sessions",
       "/copy             copy the last answer (OSC 52)",
       "/clear            clear conversation and start a new session",
       "/allow-sensitive  allow credential-like paths",
@@ -1259,6 +1297,7 @@ export interface TuiCommandAgent {
   getChanges(): AgentChange[];
   setAllowSensitive(allow: boolean): void;
   setBashSandbox(enabled: boolean): void;
+  estimateContextTokens(): number;
 }
 
 export interface TuiUsageContext {
@@ -1280,6 +1319,13 @@ export interface TuiCommandContext {
   onProviderChanged?: (provider: string) => void;
   openProviderMenu?: (startInForm?: boolean) => void;
   openModelMenu?: () => void;
+  openSessionMenu?: () => void;
+  compactConversation?: () => Promise<{
+    before: number;
+    after: number;
+    summarized: number;
+    kept: number;
+  }>;
 }
 
 function parseOnOff(arg: string): boolean | null {
@@ -1680,15 +1726,43 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       });
       return;
     }
+    case "/compact": {
+      if (!ctx.compactConversation) {
+        model.addError("compacting is not available");
+        return;
+      }
+      try {
+        const result = await ctx.compactConversation();
+        const context = formatContextUsage(
+          result.after,
+          ctx.runtime.getContextLimit?.(runtime.provider, runtime.model),
+        );
+        model.addNotice({
+          title: "Compact",
+          lines: [
+            `summarized ${plural(result.summarized, "older message")} · kept ${result.kept}`,
+            `context: ${formatContextUsage(result.before, ctx.runtime.getContextLimit?.(runtime.provider, runtime.model))} -> ${context}`,
+          ],
+          footer: "summary replaces older messages in this session",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`compact failed: ${errorMessage(error)}`);
+      }
+      return;
+    }
     case "/status": {
       const mode = agent.getMode();
       const session = runtime.noSession ? "disabled (--no-session)" : (runtime.session?.id ?? "none");
+      const tokens = agent.estimateContextTokens ? agent.estimateContextTokens() : 0;
+      const limit = runtime.getContextLimit?.(runtime.provider, runtime.model);
       const lines = [
         `mode: ${mode} (shift+tab toggles auto/plan)`,
         `model: ${info.model}`,
         `cwd: ${runtime.cwd}`,
         `session: ${session}`,
         `messages: ${agent.messages.length}`,
+        `context: ${formatContextUsage(tokens, limit)}`,
         `effort: ${runtime.effort ?? "off (provider default)"}`,
         `usage: ${formatUsageSummary(model.stats, ctx.now?.() ?? Date.now())}`,
         `sensitive paths: ${runtime.allowSensitive ? "allowed" : "blocked (use /allow-sensitive)"}`,
@@ -1714,6 +1788,10 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       return;
     }
     case "/sessions": {
+      if (ctx.openSessionMenu) {
+        ctx.openSessionMenu();
+        return;
+      }
       const sessions = await runtime.store.list(10);
       const currentId = runtime.session?.id;
       model.addNotice({
@@ -1871,6 +1949,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
+  let sessionMenu: SessionMenu | undefined;
+  let sessionBusy = false;
   let setupRequired = Boolean(opts.setupRequired);
   let switchingProvider = false;
   let fetchingModels = false;
@@ -1944,14 +2024,16 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   function render(): void {
     if (finished) return;
-    const menuPanel = providerMenu
-      ? providerMenu.renderPanel(
-          cols,
-          opts.style,
-          opts.runtime.listProviders?.() ?? [],
-          opts.runtime.provider,
-        )
-      : undefined;
+    const menuPanel = sessionMenu
+      ? sessionMenu.renderPanel(cols, opts.style)
+      : providerMenu
+        ? providerMenu.renderPanel(
+            cols,
+            opts.style,
+            opts.runtime.listProviders?.() ?? [],
+            opts.runtime.provider,
+          )
+        : undefined;
     const frame = renderTuiFrame(
       {
         width: cols,
@@ -2149,8 +2231,67 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       model.busy = false;
       controller = undefined;
       stopSpinner();
+      if (!finished) {
+        safeRender();
+        maybeAutoCompact();
+      }
+    }
+  }
+
+  async function compactConversation(): Promise<{
+    before: number;
+    after: number;
+    summarized: number;
+    kept: number;
+  }> {
+    if (model.busy) throw new Error("cannot compact while a turn is running");
+    model.busy = true;
+    model.spinner = 0;
+    controller = new AbortController();
+    startSpinner();
+    safeRender();
+    try {
+      return await opts.agent.compact(controller.signal);
+    } finally {
+      controller = undefined;
+      model.busy = false;
+      stopSpinner();
       if (!finished) safeRender();
     }
+  }
+
+  function maybeAutoCompact(): void {
+    if (!opts.runtime.autoCompact || model.busy || sessionMenu || providerMenu) return;
+    const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
+    if (
+      !shouldAutoCompact(
+        opts.agent.estimateContextTokens(),
+        limit,
+        opts.agent.messages.length,
+        true,
+      )
+    ) {
+      return;
+    }
+    void compactConversation()
+      .then((result) => {
+        if (finished) return;
+        model.addNotice({
+          title: "Auto-compact",
+          lines: [
+            `context neared ${formatContextUsage(result.before, limit)}; summarized ${plural(result.summarized, "message")}`,
+            `context: ${formatContextUsage(result.after, limit)}`,
+          ],
+          footer: "older messages replaced by a summary; /compact runs manually",
+          tone: "warn",
+        });
+      })
+      .catch((error: unknown) => {
+        if (!finished) model.addError(`auto-compact failed: ${errorMessage(error)}`);
+      })
+      .finally(() => {
+        if (!finished) safeRender();
+      });
   }
 
   function createSetupMenu(): ProviderMenu {
@@ -2169,6 +2310,61 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   function showProviderMenu(startInForm = false): void {
     providerMenu = new ProviderMenu(startInForm ? "form" : "list", { locked: setupRequired });
     model.scrollOffset = 0;
+    safeRender();
+  }
+
+  function showSessionMenu(): void {
+    if (setupRequired || model.busy) return;
+    const menu = new SessionMenu({ currentId: opts.runtime.session?.id, loading: true });
+    sessionMenu = menu;
+    model.scrollOffset = 0;
+    safeRender();
+    void opts.runtime.store
+      .list(50)
+      .then((sessions) => {
+        if (sessionMenu === menu && !finished) {
+          menu.setSessions(sessions);
+          safeRender();
+        }
+      })
+      .catch((error: unknown) => {
+        if (sessionMenu === menu && !finished) {
+          menu.setError(errorMessage(error));
+          safeRender();
+        }
+      });
+  }
+
+  async function refreshSessionMenu(menu: SessionMenu): Promise<void> {
+    try {
+      menu.setSessions(await opts.runtime.store.list(50));
+    } catch (error) {
+      menu.setError(errorMessage(error));
+    }
+    if (!finished) safeRender();
+  }
+
+  async function resumeSession(id: string): Promise<void> {
+    if (model.busy) throw new Error("cannot resume while a turn is running");
+    const loaded = await opts.runtime.store.load(id, opts.runtime.secrets);
+    if (!loaded) throw new Error(`session not found: ${id}`);
+    const writer = opts.runtime.store.attach(id, opts.runtime.secrets);
+    opts.agent.loadMessages(loaded.messages);
+    opts.agent.setSession(writer);
+    opts.agent.setSessionId(providerSessionId(id));
+    opts.runtime.session = writer;
+    model.loadConversation(loaded.messages);
+    sessionMenu = undefined;
+    model.addNotice({
+      title: "Session",
+      lines: [
+        `resumed ${id} (${plural(loaded.messages.length, "message")})`,
+        ...(loaded.meta.name ? [`name: ${loaded.meta.name}`] : []),
+        `conversation loaded; continuing with ${opts.runtime.provider}/${opts.runtime.model}`,
+      ],
+      footer: "session metadata keeps its original provider/model",
+      tone: "brand",
+    });
     safeRender();
   }
 
@@ -2210,6 +2406,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       now: () => Date.now(),
       openProviderMenu: showProviderMenu,
       openModelMenu: showModelMenu,
+      openSessionMenu: showSessionMenu,
+      compactConversation,
       ...(opts.usage
         ? {
             usage: {
@@ -2295,7 +2493,81 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         }
         continue;
       }
-      if (switchingProvider) continue;
+      if (switchingProvider || sessionBusy) continue;
+      if (sessionMenu) {
+        const result = sessionMenu.handleKey(key);
+        if (result?.action === "close") {
+          sessionMenu = undefined;
+          safeRender();
+          continue;
+        }
+        if (result?.action === "resume") {
+          sessionBusy = true;
+          const menu = sessionMenu;
+          void resumeSession(result.id)
+            .catch((error: unknown) => {
+              if (sessionMenu === menu) menu.setError(errorMessage(error));
+            })
+            .finally(() => {
+              sessionBusy = false;
+              if (!finished) safeRender();
+            });
+          safeRender();
+          continue;
+        }
+        if (result?.action === "rename") {
+          sessionBusy = true;
+          const menu = sessionMenu;
+          const id = result.id;
+          const name = result.name;
+          void opts.runtime.store
+            .rename(id, name)
+            .then(async (saved) => {
+              model.addNotice({
+                title: "Sessions",
+                lines: [`renamed ${id} to "${saved}"`],
+                tone: "brand",
+              });
+              await refreshSessionMenu(menu);
+            })
+            .catch((error: unknown) => menu.setError(errorMessage(error)))
+            .finally(() => {
+              sessionBusy = false;
+              if (!finished) safeRender();
+            });
+          safeRender();
+          continue;
+        }
+        if (result?.action === "delete") {
+          if (result.id === opts.runtime.session?.id) {
+            sessionMenu.setError("cannot delete the active session");
+            safeRender();
+            continue;
+          }
+          sessionBusy = true;
+          const menu = sessionMenu;
+          const id = result.id;
+          void opts.runtime.store
+            .delete(id)
+            .then(async () => {
+              model.addNotice({
+                title: "Sessions",
+                lines: [`deleted session ${id}`],
+                tone: "brand",
+              });
+              await refreshSessionMenu(menu);
+            })
+            .catch((error: unknown) => menu.setError(errorMessage(error)))
+            .finally(() => {
+              sessionBusy = false;
+              if (!finished) safeRender();
+            });
+          safeRender();
+          continue;
+        }
+        safeRender();
+        continue;
+      }
       if (providerMenu) {
         const result = providerMenu.handleKey(
           key,

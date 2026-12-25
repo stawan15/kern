@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { Agent, type AgentEvent } from "../src/agent/loop.ts";
 import { buildSystemPrompt, loadProjectInstructions } from "../src/agent/prompt.ts";
+import { SessionStore } from "../src/session.ts";
 import type { ChatRequest, Provider, StreamEvent } from "../src/types.ts";
 
 interface ScriptedTurn {
@@ -163,6 +164,66 @@ describe("agent loop", () => {
     const events = await collect(agent, "hi");
     expect(events).toEqual([{ type: "error", message: "boom" }]);
     expect(agent.messages.map((m) => m.role)).toEqual(["user"]);
+  });
+
+  test("compacts older messages via the provider and persists a compact snapshot", async () => {
+    const store = new SessionStore(workspace);
+    const writer = await store.create({ cwd: workspace, provider: "openai", model: "m" });
+    const provider = new ScriptedProvider([
+      { events: [{ type: "text", text: "Earlier: user edited a.txt." }] },
+    ]);
+    const agent = new Agent({
+      provider,
+      model: "m",
+      cwd: workspace,
+      mode: "auto",
+      session: writer,
+    });
+    agent.loadMessages([
+      { role: "user", content: "first request ".repeat(50) },
+      { role: "assistant", content: "first answer ".repeat(50) },
+      { role: "user", content: "recent request" },
+      { role: "assistant", content: "recent answer" },
+    ]);
+    const before = agent.estimateContextTokens();
+    const result = await agent.compact();
+    expect(result).toMatchObject({ summarized: 2, kept: 2 });
+    expect(result.after).toBeLessThan(before);
+    expect(agent.messages).toHaveLength(2);
+    const firstMessage = agent.messages[0];
+    expect(firstMessage?.role).toBe("user");
+    const firstContent = firstMessage?.role === "user" ? firstMessage.content : "";
+    expect(firstContent).toContain("Summary of earlier conversation");
+    expect(firstContent).toContain("recent request");
+    expect(agent.messages[1]).toEqual({ role: "assistant", content: "recent answer" });
+    expect(provider.requests.at(-1)?.tools).toEqual([]);
+    const summaryRequest = provider.requests.at(-1)?.messages[0];
+    expect(summaryRequest?.role === "user" ? summaryRequest.content : "").toContain("first request");
+    const loaded = await store.load(writer.id);
+    expect(loaded?.messages).toEqual(agent.messages);
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).toContain('"type":"compact"');
+  });
+
+  test("compact rejects short conversations and leaves messages intact on errors", async () => {
+    const shortProvider = new ScriptedProvider([]);
+    const shortAgent = new Agent({ provider: shortProvider, model: "m", cwd: workspace, mode: "auto" });
+    await expect(shortAgent.compact()).rejects.toThrow("not enough conversation");
+
+    const provider = new ScriptedProvider([{ events: [], error: "summary failed" }]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    agent.loadMessages([
+      { role: "user", content: "one" },
+      { role: "assistant", content: "two" },
+      { role: "user", content: "three" },
+      { role: "assistant", content: "four" },
+    ]);
+    const snapshot = [...agent.messages];
+    await expect(agent.compact()).rejects.toThrow("summary failed");
+    expect(agent.messages).toEqual(snapshot);
+    const abort = new AbortController();
+    abort.abort();
+    await expect(agent.compact(abort.signal)).rejects.toThrow("compact aborted");
   });
 
   test("stops after maxSteps without a final answer", async () => {

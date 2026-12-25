@@ -36,6 +36,7 @@ export interface RuntimeConfig {
   noTui: boolean;
   allowSensitive: boolean;
   bashSandbox: boolean;
+  autoCompact: boolean;
   maxSteps: number;
   print?: string;
 }
@@ -150,6 +151,7 @@ export function buildRuntimeConfig(
     bashSandbox:
       options.bashSandbox ??
       (env.KERN_BASH_SANDBOX === "1" || env.KERN_BASH_SANDBOX?.toLowerCase() === "true"),
+    autoCompact: !(env.KERN_AUTO_COMPACT === "0" || env.KERN_AUTO_COMPACT?.toLowerCase() === "false"),
     maxSteps: maxSteps ?? 40,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };

@@ -1,0 +1,32 @@
+import { expect, test } from "bun:test";
+import {
+  estimateContextTokens,
+  estimateTokens,
+  formatContextUsage,
+  shouldAutoCompact,
+} from "../src/context.ts";
+
+test("estimates tokens and formats context usage with or without limits", () => {
+  expect(estimateTokens("")).toBe(0);
+  expect(estimateTokens("abcd")).toBe(1);
+  expect(estimateTokens("a".repeat(40))).toBe(10);
+  expect(
+    estimateContextTokens(
+      [{ role: "user", content: "hello" }],
+      "system",
+      [{ name: "read", description: "read", parameters: {} }],
+    ),
+  ).toBeGreaterThan(0);
+  expect(formatContextUsage(1234)).toBe("~1,234 tokens (estimated)");
+  expect(formatContextUsage(1234, 100_000)).toBe("~1,234 tokens / 100K (1%)");
+  expect(formatContextUsage(500_000, 1_000_000)).toBe("~500,000 tokens / 1M (50%)");
+  expect(formatContextUsage(999, 0)).toBe("~999 tokens (estimated)");
+});
+
+test("auto-compact triggers only with a known limit, >4 messages and >=85% usage", () => {
+  expect(shouldAutoCompact(850, 1000, 5)).toBe(true);
+  expect(shouldAutoCompact(849, 1000, 5)).toBe(false);
+  expect(shouldAutoCompact(900, 1000, 4)).toBe(false);
+  expect(shouldAutoCompact(900, undefined, 10)).toBe(false);
+  expect(shouldAutoCompact(900, 1000, 10, false)).toBe(false);
+});

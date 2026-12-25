@@ -155,6 +155,46 @@ describe("session store", () => {
     expect(await store.list()).toEqual([]);
   });
 
+  test("compact snapshots replace loaded messages and update list counts", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "old one" });
+    await writer.append({ role: "assistant", content: "old two" });
+    await writer.replace([
+      { role: "user", content: "summary of earlier conversation" },
+      { role: "assistant", content: "kept answer" },
+    ]);
+    await writer.append({ role: "user", content: "new message" });
+    const loaded = await store.load(writer.id);
+    expect(loaded?.messages).toEqual([
+      { role: "user", content: "summary of earlier conversation" },
+      { role: "assistant", content: "kept answer" },
+      { role: "user", content: "new message" },
+    ]);
+    expect((await store.list(1))[0]?.messages).toBe(3);
+    const raw = await fs.readFile(writer.file, "utf8");
+    expect(raw).toContain('"type":"compact"');
+  });
+
+  test("renames and deletes sessions safely and lists names", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create(meta);
+    await writer.append({ role: "user", content: "hello" });
+    expect(await store.rename(writer.id, "  My   Session  ")).toBe("My Session");
+    expect((await store.load(writer.id))?.meta.name).toBe("My Session");
+    expect((await store.list())[0]?.name).toBe("My Session");
+    expect(await store.list(1)).toBeDefined();
+    await expect(store.rename("../bad", "x")).rejects.toThrow("invalid session id");
+    await expect(store.rename(writer.id, "   ")).rejects.toThrow("name must not be empty");
+    await expect(store.rename(writer.id, "x".repeat(61))).rejects.toThrow("too long");
+    await expect(store.rename("missing-id", "x")).rejects.toThrow("session not found");
+    await store.delete(writer.id);
+    expect(await store.load(writer.id)).toBeUndefined();
+    expect((await store.list()).length).toBe(0);
+    await expect(store.delete(writer.id)).rejects.toThrow("session not found");
+    await expect(store.delete("../bad")).rejects.toThrow("invalid session id");
+  });
+
   test("list returns recent sessions newest first with message counts", async () => {
     const store = new SessionStore(root);
     const first = await store.create({ ...meta, cwd: "/first" });
