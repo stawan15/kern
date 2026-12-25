@@ -120,7 +120,8 @@ API key from a workspace with Go enabled. Kern sends `User-Agent: kern/<version>
 and a stable `x-opencode-session` header (derived from the Kern session id, or
 random per run with `--no-session`) as required by OpenCode Go. The default
 model is `deepseek-v4.1-flash`; override it with `--model` (for example
-`kimi-k3`, `qwen3.8-max`).
+`kimi-k3`, `qwen3.8-max`) or open `/model` in the TUI to pick from the live
+OpenCode Go model list.
 
 ### Custom providers
 
@@ -234,7 +235,9 @@ Interactive TUI commands:
 - `/provider [name] [model]` — open the provider menu (select/connect a
   provider, or Add provider) or switch directly; `/provider add` opens the Add
   provider form
-- `/model [id]` — show or switch the model id for this run
+- `/model [id]` — open the interactive model picker for the current provider
+  (fetches its model list on explicit request) or set a model id directly for
+  this run
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages and local usage summary
 - `/usage` — show OpenCode Go quota windows and reset countdowns
@@ -313,6 +316,18 @@ response cap, at most 200 models kept (sorted, with a total count shown),
 single request with no retry loops, cancelable with `Esc`/`Ctrl-C`, and a
 5-minute in-memory cache keyed by a hash of endpoint/protocol/credential.
 It redraws on resize/tiling.
+
+In the TUI, `/model` with no argument opens a `Models · <provider>` picker
+for the active provider and makes one explicit bounded model-list request
+(OpenAI-compatible `GET <baseUrl>/models`, Anthropic
+`GET <baseUrl>/v1/models?limit=100`, OpenCode Go
+`GET https://opencode.ai/inference/go/v1/models`). Provider-tagged non-chat
+models (embeddings, decisions, etc.) are filtered out, the current model is
+marked and preselected, and `Up`/`Down`/`Home`/`End` + `Enter` switches the
+model for this run (`Esc` cancels/closes). It shares the 8s timeout, 1 MB
+response cap, 200-model cap, no-retry, abort and 5-minute cache limits above;
+errors stay visible in the picker and manual `/model <id>` always works.
+Model lists are never fetched automatically.
 
 Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
@@ -471,8 +486,8 @@ written (regardless of key length).
 - No telemetry, no update checks, no hidden background network calls. The only
   outbound HTTP requests are chat completion requests to the provider you
   configure, the optional OpenCode Go quota lookup (disable with `--no-usage`
-  or `KERN_USAGE=0`), and an explicit **Fetch models** request from the Add
-  provider menu (bounded timeout/size/count, cached, never automatic).
+  or `KERN_USAGE=0`), and an explicit **Fetch models** or `/model` picker
+  model-list request (bounded timeout/size/count, cached, never automatic).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt.
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by
