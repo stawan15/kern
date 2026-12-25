@@ -79,7 +79,7 @@ src/terminal/
   transcript.ts            line-based clean markdown/answer renderer
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
   tui.ts                   full-screen TUI model, frame renderer, raw input
-  provider-menu.ts         interactive provider list + add-provider form
+  provider-menu.ts         provider list + add-provider form + model picker
   usage-poller.ts          provider-aware OpenCode Go quota polling
   headless.ts              -p mode: final answer on stdout, tools on stderr
 src/util/
@@ -136,7 +136,10 @@ Auto-detect picks the first configured provider key when `--provider` is
 omitted; `KERN_MODEL` or `--model` overrides the default model.
 Only provider API calls leave the machine — plus, for interactive TUI runs with
 `opencode-go`, the optional quota lookup (`GET .../inference/go/v1/usage`,
-disabled with `--no-usage`/`KERN_USAGE=0`). No telemetry or update checks.
+disabled with `--no-usage`/`KERN_USAGE=0`), and the explicit user-initiated
+Fetch models request (`GET <baseUrl>/models` or Anthropic `/v1/models`) from
+the Add provider form. No telemetry, update checks or automatic model
+fetching.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
@@ -335,8 +338,8 @@ Role definitions live in `.opencode/agents/`:
    `bash`), reports clear errors, and is read-only in `plan` mode.
 3. File tools cannot touch paths outside the workspace; sensitive credential
    files are blocked by default unless explicitly allowed; secrets are never
-   persisted; no network request happens except the chosen provider and the
-   opt-out OpenCode Go quota lookup.
+   persisted; no network request happens except the chosen provider, the
+   opt-out OpenCode Go quota lookup, and an explicit Fetch models request.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.

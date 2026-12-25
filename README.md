@@ -266,8 +266,10 @@ closes) and Ctrl-C closes immediately; saves validate the URL and merge into
 **Fetch models** is explicit (pressing Enter on that field, or Enter on the
 Default model text field to advance to it): Kern sends one request to the
 provider's model-list endpoint (`GET <baseUrl>/models` for OpenAI-compatible,
-`GET <baseUrl>/v1/models?limit=100` for Anthropic) using the configured key
-env, then shows a picker (`Up`/`Down`, `Home`/`End`, `Enter` chooses, `Esc`
+`GET <baseUrl>/v1/models?limit=100` for Anthropic) using `apiKeyEnv` (or the
+derived `<NAME>_API_KEY` when `apiKeyEnv` is blank; keyless sends no auth
+header, and an explicit missing env key shows an error), then shows a picker
+(`Up`/`Down`, `Home`/`End`, `Enter` chooses, `Esc`
 returns). Manual model typing still works. To keep listing light on providers:
 no automatic fetching on menu open or provider switch, 8s timeout, 1 MB
 response cap, at most 200 models kept (sorted, with a total count shown),
