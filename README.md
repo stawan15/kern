@@ -135,11 +135,14 @@ Fields:
   keyless (useful for local servers). Keys are never read from the JSON file.
 - `defaultModel`: optional default model; otherwise pass `--model`/`KERN_MODEL`.
 - `sessionHeader`: optional header name that receives the stable session id.
-- `effort`: optional `"openai"`, `"anthropic"` or `"none"` (default matches the
-  protocol; `"none"` stops sending effort fields for endpoints that reject them).
+- `effort`: optional; must match `protocol` (`"openai"` or `"anthropic"`) or be
+  `"none"` to stop sending effort fields for endpoints that reject them.
+  Defaults to matching the protocol.
 
 Built-in provider names cannot be redefined. Use `--provider <custom-name>` at
-startup or `/provider <custom-name> [model]` inside the TUI.
+startup or `/provider <custom-name> [model]` inside the TUI. All custom
+provider key env values are treated as secrets for bash env stripping and
+session redaction, even when that provider is not currently active.
 
 ### Model effort
 
@@ -164,9 +167,12 @@ header:
 
 Percentages are the remaining quota for the rolling 5-hour, weekly and monthly
 windows. `/usage` shows each window with its reset countdown; the header
-refreshes about once a minute. This is the only additional network request:
-it uses the configured `opencode-go` key, starts only in the interactive TUI,
-and can be disabled with `--no-usage` or `KERN_USAGE=0`.
+refreshes about once a minute. Polling runs only while the active provider is
+`opencode-go`, starts automatically when you switch to it with `/provider`,
+stops and clears when you switch away, and marks values stale if a later
+refresh fails. This is the only additional network request: it uses the
+configured `opencode-go` key and can be disabled with `--no-usage` or
+`KERN_USAGE=0`.
 
 ## CLI
 
@@ -413,8 +419,10 @@ messages are written (regardless of key length).
   bounded backoff/Retry-After retries; retries never duplicate already-streamed
   output, and waits are surfaced to the UI.
 - Custom providers are defined in `<config>/providers.json` with API keys read
-  from environment variables only; effort is mapped per protocol (OpenAI
-  `reasoning_effort`, Anthropic `output_config.effort`) and can be disabled.
+  from environment variables only (all configured custom key values are added
+  to the redaction/bash-stripping secret set, even inactive providers); effort
+  is mapped per protocol (OpenAI `reasoning_effort`, Anthropic
+  `output_config.effort`) and can be disabled.
 - Session usage statistics (`/status`) are computed locally in memory; nothing
   is sent anywhere. OpenCode Go quota percentages come from the provider's
   usage endpoint and are displayed only when enabled.

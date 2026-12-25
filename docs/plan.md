@@ -116,9 +116,11 @@ User-defined providers live in `<config>/providers.json` (or
 `$KERN_CONFIG_DIR/providers.json`) as a JSON object keyed by provider name:
 `protocol` (`openai`/`anthropic`), `baseUrl`, optional `apiKeyEnv` (or derived
 `<NAME>_API_KEY`, else keyless), `defaultModel`, optional `sessionHeader`, and
-optional `effort` (`openai`/`anthropic`/`none`). API keys are only read from
-environment variables. `/provider` lists configured choices and switches at
-runtime.
+optional `effort` (`openai`/`anthropic` must match `protocol`, or `none` to
+disable effort fields). API keys are only read from environment variables;
+all configured custom provider key values are added to the secret redaction
+and bash-stripping set even when another provider is active. `/provider` lists
+configured choices and switches at runtime.
 
 Effort is basic and best-effort: `--effort low|medium|high|off` /
 `KERN_EFFORT` / TUI `/effort`; OpenAI-compatible providers send
@@ -176,8 +178,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - header: 5-row block `>_` mark beside brand/version, tagline, model (plus
     effort when set) and mode/cwd (`assets/logo.svg` / `logo-mark.svg` are the
     matching assets); optional 6th-row compact OpenCode Go quota line such as
-    `Go 5h 2% · 7d 38% · 30d 55%` (remaining percentages), refreshed about once
-    a minute with `/usage` for reset details
+    `Go 5h 2% · 7d 38% · 30d 55%` (remaining percentages), polling while the
+    active provider is opencode-go (~60s refresh) with `/usage` for reset
+    details and stale/error marking
   - welcome notice card with vertical accent bar and `esc to dismiss`, or a
     resumed-session notice; transcript viewport with markdown answers, user
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
@@ -241,9 +244,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   explicit overrides; bash env strips secrets by default; bash sandbox is
   opt-in and can be turned off explicitly when allowed.
 - Session usage stats are local, in-memory and shown only via `/status`.
-- OpenCode Go quota is fetched only in interactive TUI runs for `opencode-go`
-  using the configured key; compact remaining percentages appear in the header,
-  `/usage` shows detail, and `--no-usage`/`KERN_USAGE=0` disables the lookup.
+- OpenCode Go quota is fetched only for interactive TUI runs while the active
+  provider is `opencode-go`, using the configured key; compact remaining
+  percentages appear in the header, `/usage` shows detail, stale values are
+  marked if a refresh fails, polling stops/clears when switching away, and
+  `--no-usage`/`KERN_USAGE=0` disables the lookup.
 
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
