@@ -65,7 +65,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/help", description: "show commands" },
   { name: "/clear", description: "clear conversation and start a new session" },
   { name: "/provider", description: "open provider menu or switch provider/model" },
-  { name: "/model", description: "show or set the model id for this run" },
+  { name: "/model", description: "pick or set model id" },
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
@@ -1228,7 +1228,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/help             show this panel",
       "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
-      "/model [id]       show or set model id for this run",
+      "/model [id]       pick from provider models or set id",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
       "/status           mode, session and usage summary",
@@ -1279,6 +1279,7 @@ export interface TuiCommandContext {
   usage?: TuiUsageContext;
   onProviderChanged?: (provider: string) => void;
   openProviderMenu?: (startInForm?: boolean) => void;
+  openModelMenu?: () => void;
 }
 
 function parseOnOff(arg: string): boolean | null {
@@ -1345,6 +1346,18 @@ export async function switchProviderFromMenu(
   }
 }
 
+/** Applies a model id to the current provider and updates the header. */
+export function setTuiModel(
+  ctx: Pick<TuiCommandContext, "agent" | "runtime" | "info">,
+  modelId: string,
+): string {
+  const next = modelId.trim();
+  ctx.agent.setModel(next);
+  ctx.runtime.model = next;
+  ctx.info.model = `${ctx.runtime.provider}/${next}`;
+  return ctx.info.model;
+}
+
 /**
  * Connects a provider with an API key entered from the menu. The key is kept
  * in memory for this session only (via runtime.setSessionKey), then the
@@ -1407,6 +1420,39 @@ export async function fetchModelsFromMenu(
       return "aborted";
     }
     menu.setModels(result.models, result.total, result.truncated);
+    return "loaded";
+  } catch (error) {
+    if (signal?.aborted) {
+      menu.cancelModelFetch();
+      return "aborted";
+    }
+    menu.setModelError(errorMessage(error));
+    return "error";
+  }
+}
+
+export async function fetchProviderModelsForMenu(
+  menu: ProviderMenu,
+  ctx: TuiCommandContext,
+  providerName: string,
+  signal?: AbortSignal,
+): Promise<"loaded" | "error" | "unavailable" | "aborted"> {
+  if (signal?.aborted) {
+    menu.cancelModelFetch();
+    return "aborted";
+  }
+  if (!ctx.runtime.fetchProviderModels) {
+    menu.setModelError("fetching models is not available");
+    return "unavailable";
+  }
+  menu.beginModelFetch();
+  try {
+    const result = await ctx.runtime.fetchProviderModels(providerName, signal);
+    if (signal?.aborted) {
+      menu.cancelModelFetch();
+      return "aborted";
+    }
+    menu.setPickerModels(result.models, result.total, result.truncated);
     return "loaded";
   } catch (error) {
     if (signal?.aborted) {
@@ -1590,6 +1636,10 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
     }
     case "/model": {
       if (!arg) {
+        if (ctx.openModelMenu) {
+          ctx.openModelMenu();
+          return;
+        }
         model.addNotice({
           title: "Model",
           lines: [
@@ -1612,12 +1662,10 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         model.addError("usage: /model [model id]");
         return;
       }
-      agent.setModel(nextModel);
-      runtime.model = nextModel;
-      info.model = `${runtime.provider}/${nextModel}`;
+      const label = setTuiModel(ctx, nextModel);
       model.addNotice({
         title: "Model",
-        lines: [`model set to ${info.model} for this run`],
+        lines: [`model set to ${label} for this run`],
         footer: "saved session metadata keeps its original model",
         tone: "brand",
       });
@@ -2104,6 +2152,32 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     safeRender();
   }
 
+  function showModelMenu(): void {
+    if (setupRequired || !opts.runtime.provider) return;
+    const menu = new ProviderMenu("picker", {
+      currentModel: opts.runtime.model,
+      providerName: opts.runtime.provider,
+    });
+    providerMenu = menu;
+    model.scrollOffset = 0;
+    const controller = new AbortController();
+    modelFetchController = controller;
+    fetchingModels = true;
+    void fetchProviderModelsForMenu(
+      menu,
+      commandContext(),
+      opts.runtime.provider,
+      controller.signal,
+    ).finally(() => {
+      if (modelFetchController === controller) {
+        modelFetchController = undefined;
+        fetchingModels = false;
+      }
+      if (!finished) safeRender();
+    });
+    safeRender();
+  }
+
   function commandContext(): TuiCommandContext {
     return {
       agent: opts.agent,
@@ -2115,6 +2189,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearConversation,
       now: () => Date.now(),
       openProviderMenu: showProviderMenu,
+      openModelMenu: showModelMenu,
       ...(opts.usage
         ? {
             usage: {
@@ -2185,8 +2260,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
             finish(0);
             return;
           }
-          if (cancel === "close") providerMenu = undefined;
-          else providerMenu?.cancelModelFetch();
+          if (providerMenu?.mode === "picker" || cancel === "close") {
+            providerMenu = undefined;
+          } else {
+            providerMenu?.cancelModelFetch();
+          }
           safeRender();
         }
         continue;
@@ -2249,6 +2327,21 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               switchingProvider = false;
               if (!finished) safeRender();
             });
+          safeRender();
+          continue;
+        }
+        if (result?.action === "set-model") {
+          providerMenu = undefined;
+          const label = setTuiModel(
+            { agent: opts.agent, runtime: opts.runtime, info: opts.info },
+            result.model,
+          );
+          model.addNotice({
+            title: "Model",
+            lines: [`model set to ${label} for this run`],
+            footer: "saved session metadata keeps its original model",
+            tone: "brand",
+          });
           safeRender();
           continue;
         }

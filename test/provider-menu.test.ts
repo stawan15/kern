@@ -459,6 +459,64 @@ test("ProviderMenu fetches models on request and lets the user pick one", () => 
   expect(badFetch.modelLoading).toBe(false);
 });
 
+test("ProviderMenu picker lists active-provider models and returns the chosen model", () => {
+  const menu = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  expect(menu.mode).toBe("picker");
+  expect(menu.modelLoading).toBe(true);
+  expect(menu.hint()).toContain("fetching models");
+  const loadingPanel = menu.renderPanel(70, plain, choices, "opencode-go");
+  const loadingText = loadingPanel.lines.join("\n");
+  expect(loadingText).toContain("Models · opencode-go");
+  expect(loadingText).toContain("current: deepseek-v4.1-flash");
+  expect(loadingText).toContain("fetching models...");
+  expect(menu.handleKey({ name: "down" }, choices, "opencode-go")).toBeNull();
+
+  menu.setPickerModels(["deepseek-v4.1-flash", "kimi-k3", "qwen3.8-max"], 32, true);
+  expect(menu.mode).toBe("picker");
+  expect(menu.modelLoading).toBe(false);
+  expect(menu.modelSelected).toBe(0);
+  expect(menu.hint()).toContain("showing 3 of 32 models");
+  const panel = menu.renderPanel(70, plain, choices, "opencode-go");
+  const text = panel.lines.join("\n");
+  expect(text).toContain("> deepseek-v4.1-flash *");
+  expect(text).toContain("kimi-k3");
+  expect(text).toContain("qwen3.8-max");
+  expect(panel.lines[panel.focus]).toContain("deepseek-v4.1-flash");
+  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
+
+  expect(menu.handleKey({ name: "down" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelSelected).toBe(1);
+  expect(menu.handleKey({ name: "end" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(menu.handleKey({ name: "enter" }, choices, "opencode-go")).toEqual({
+    action: "set-model",
+    model: "qwen3.8-max",
+  });
+  expect(menu.mode).toBe("picker");
+  expect(menu.handleKey({ name: "home" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelSelected).toBe(0);
+  expect(menu.handleKey({ name: "up" }, choices, "opencode-go")).toBeNull();
+  expect(menu.modelSelected).toBe(2);
+  expect(menu.handleKey({ name: "esc" }, choices, "opencode-go")).toEqual({ action: "close" });
+
+  const failed = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  failed.setModelError("model list endpoint not found (404)");
+  expect(failed.mode).toBe("picker");
+  expect(failed.modelLoading).toBe(false);
+  expect(failed.hint()).toContain("esc close");
+  const errorPanel = failed.renderPanel(60, plain, choices, "opencode-go");
+  expect(errorPanel.errorLine).toBeDefined();
+  expect(errorPanel.lines[errorPanel.errorLine!]).toContain("404");
+  expect(failed.handleKey({ name: "enter" }, choices, "opencode-go")).toBeNull();
+  expect(failed.handleKey({ name: "esc" }, choices, "opencode-go")).toEqual({ action: "close" });
+});
+
 test("ProviderMenu panel rendering stays within narrow widths and shows errors/focus", () => {
   const menu = new ProviderMenu();
   menu.setError("provider already exists");

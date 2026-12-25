@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   createModelFetcher,
+  createProviderModelFetcher,
   listProviderModels,
   ModelCatalog,
   parseModelIds,
@@ -42,6 +43,15 @@ describe("provider model listing", () => {
     expect(providerModelsUrl("anthropic", "https://proxy.test/v1/")).toBe(
       "https://proxy.test/v1/models?limit=100",
     );
+    expect(
+      providerModelsUrl("openai", "https://opencode.ai/inference/go/openai/v1", "opencode-go"),
+    ).toBe("https://opencode.ai/inference/go/v1/models");
+    expect(providerModelsUrl("openai", "http://127.0.0.1:9/v1", "opencode-go")).toBe(
+      "http://127.0.0.1:9/v1/models",
+    );
+    expect(
+      providerModelsUrl("openai", "http://127.0.0.1:9/inference/go/openai/v1", "opencode-go"),
+    ).toBe("http://127.0.0.1:9/inference/go/v1/models");
   });
 
   test("parses payload shapes, trims, sanitizes, caps, deduplicates and sorts ids", () => {
@@ -50,6 +60,17 @@ describe("provider model listing", () => {
     ).toEqual(["a-model", "b", "z-model"]);
     expect(parseModelIds({ models: ["m2", "m1", "m2"] })).toEqual(["m1", "m2"]);
     expect(parseModelIds(["s2", "s1"])).toEqual(["s1", "s2"]);
+    expect(
+      parseModelIds({
+        data: [
+          { id: "chat-model", type: "chat" },
+          { id: "embed-model", type: "embedding" },
+          { id: "decision-model", type: "decision" },
+          { id: "typed-model", type: "model" },
+          { id: "plain-model" },
+        ],
+      }),
+    ).toEqual(["chat-model", "plain-model", "typed-model"]);
     expect(parseModelIds({ nope: true })).toEqual([]);
     expect(parseModelIds(null)).toEqual([]);
     const sanitized = parseModelIds({
@@ -85,6 +106,40 @@ describe("provider model listing", () => {
     expect(seenAuth).toBe("Bearer secret-key");
     expect(seenUserAgent).toMatch(/^kern\//);
     expect(result).toEqual({ models: ["a-model", "m-model"], total: 3, truncated: true });
+  });
+
+  test("lists OpenCode Go models from its /v1/models endpoint", async () => {
+    let seenUrl = "";
+    let seenAuth = "";
+    const fetchImpl = fakeFetch((url, init) => {
+      seenUrl = url;
+      seenAuth = (init?.headers as Record<string, string>).Authorization ?? "";
+      return new Response(
+        JSON.stringify({
+          data: [
+            { id: "kimi-k3", type: "chat" },
+            { id: "text-embedding-3-small", type: "embedding" },
+            { id: "jev-1.16", type: "decision" },
+            { id: "deepseek-v4.1-flash", type: "chat" },
+          ],
+        }),
+        { status: 200 },
+      );
+    });
+    const result = await listProviderModels({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl: "https://opencode.ai/inference/go/openai/v1",
+      apiKey: "oc-key",
+      fetchImpl,
+    });
+    expect(seenUrl).toBe("https://opencode.ai/inference/go/v1/models");
+    expect(seenAuth).toBe("Bearer oc-key");
+    expect(result).toEqual({
+      models: ["deepseek-v4.1-flash", "kimi-k3"],
+      total: 2,
+      truncated: false,
+    });
   });
 
   test("lists Anthropic models with x-api-key and anthropic-version headers", async () => {
@@ -252,6 +307,33 @@ describe("provider model listing", () => {
     expect(calls).toBe(5);
   });
 
+  test("ModelCatalog keeps provider-specific model-list URLs separate in its cache", async () => {
+    const urls: string[] = [];
+    const fetchImpl = fakeFetch((url) => {
+      urls.push(url);
+      return new Response(JSON.stringify({ data: [{ id: `id-${urls.length}` }] }), { status: 200 });
+    });
+    const catalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    const docsBase = "https://opencode.ai/inference/go/openai/v1";
+    const go = await catalog.list({
+      provider: "opencode-go",
+      protocol: "openai",
+      baseUrl: docsBase,
+      apiKey: "same-key",
+    });
+    const generic = await catalog.list({
+      protocol: "openai",
+      baseUrl: docsBase,
+      apiKey: "same-key",
+    });
+    expect(urls).toEqual([
+      "https://opencode.ai/inference/go/v1/models",
+      "https://opencode.ai/inference/go/openai/v1/models",
+    ]);
+    expect(go.models).toEqual(["id-1"]);
+    expect(generic.models).toEqual(["id-2"]);
+  });
+
   test("ModelCatalog deduplicates concurrent fetches for the same key", async () => {
     let calls = 0;
     let resolveFetch: ((response: Response) => void) | undefined;
@@ -327,6 +409,43 @@ describe("provider model listing", () => {
       }),
     ).rejects.toThrow("model list request aborted");
     expect(calls).toBe(3);
+  });
+
+  test("createProviderModelFetcher resolves the active profile and passes provider/key", async () => {
+    const seen: Array<{ url: string; auth: string | undefined }> = [];
+    const fetchImpl = fakeFetch((url, init) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>;
+      seen.push({ url, auth: headers.Authorization });
+      return new Response(
+        JSON.stringify({ data: [{ id: "kimi-k3" }, { id: "deepseek-v4.1-flash" }] }),
+        { status: 200 },
+      );
+    });
+    const catalog = new ModelCatalog({ fetchImpl, ttlMs: 60_000 });
+    const fetchModels = createProviderModelFetcher(catalog, (providerName) => {
+      if (providerName === "opencode-go") {
+        return {
+          name: "opencode-go",
+          protocol: "openai" as const,
+          baseUrl: "https://opencode.ai/inference/go/openai/v1",
+          apiKey: "oc-key",
+        };
+      }
+      return {
+        name: providerName,
+        protocol: "openai" as const,
+        baseUrl: "http://localhost:1234/v1",
+        apiKey: "",
+      };
+    });
+    const result = await fetchModels("opencode-go");
+    expect(result.models).toEqual(["deepseek-v4.1-flash", "kimi-k3"]);
+    expect(seen).toEqual([
+      { url: "https://opencode.ai/inference/go/v1/models", auth: "Bearer oc-key" },
+    ]);
+    const keyless = await fetchModels("local");
+    expect(keyless.models).toEqual(["deepseek-v4.1-flash", "kimi-k3"]);
+    expect(seen[1]).toEqual({ url: "http://localhost:1234/v1/models", auth: undefined });
   });
 
   test("ModelCatalog bounds cache entries and createModelFetcher resolves env keys safely", async () => {

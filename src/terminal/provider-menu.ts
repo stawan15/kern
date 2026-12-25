@@ -21,6 +21,7 @@ export type ProviderMenuAction =
   | { action: "save"; name: string; def: CustomProviderDef }
   | { action: "fetch-models"; request: ModelFetchRequest }
   | { action: "connect"; name: string; apiKeyEnv: string; apiKey: string; model?: string }
+  | { action: "set-model"; model: string }
   | null;
 
 export interface ProviderMenuForm {
@@ -94,7 +95,7 @@ function emptyForm(): ProviderMenuForm {
  * a provider with a session-only API key when none is configured.
  */
 export class ProviderMenu {
-  mode: "list" | "form" | "models" | "key";
+  mode: "list" | "form" | "models" | "key" | "picker";
   selected = 0;
   field = 0;
   form: ProviderMenuForm = emptyForm();
@@ -108,11 +109,19 @@ export class ProviderMenu {
   modelTotal = 0;
   modelTruncated = false;
   modelSelected = 0;
+  currentModel = "";
+  pickerProvider = "";
   private readonly locked: boolean;
 
-  constructor(mode: "list" | "form" = "list", opts: { locked?: boolean } = {}) {
+  constructor(
+    mode: "list" | "form" | "picker" = "list",
+    opts: { locked?: boolean; currentModel?: string; providerName?: string } = {},
+  ) {
     this.mode = mode;
     this.locked = Boolean(opts.locked);
+    this.currentModel = opts.currentModel ?? "";
+    this.pickerProvider = opts.providerName ?? "";
+    if (mode === "picker") this.modelLoading = true;
   }
 
   setError(message: string): void {
@@ -144,15 +153,26 @@ export class ProviderMenu {
     this.setError(message);
   }
 
-  setModels(models: string[], total = models.length, truncated = false): void {
+  private applyModels(models: string[], total: number, truncated: boolean): void {
     this.modelLoading = false;
     this.error = undefined;
     this.models = [...models];
     this.modelTotal = total;
     this.modelTruncated = truncated || total > models.length;
+  }
+
+  setModels(models: string[], total = models.length, truncated = false): void {
+    this.applyModels(models, total, truncated);
     const current = models.indexOf(this.form.defaultModel);
     this.modelSelected = current >= 0 ? current : 0;
     this.mode = "models";
+  }
+
+  setPickerModels(models: string[], total = models.length, truncated = false): void {
+    this.applyModels(models, total, truncated);
+    const current = models.indexOf(this.currentModel);
+    this.modelSelected = current >= 0 ? current : 0;
+    this.mode = "picker";
   }
 
   hint(): string {
@@ -165,6 +185,15 @@ export class ProviderMenu {
       return this.pendingProvider?.available
         ? "type model · enter connect · esc back"
         : "tab field · enter connect · memory only · esc back";
+    }
+    if (this.mode === "picker") {
+      if (this.modelLoading) return "fetching models... esc cancel";
+      if (this.error) return "esc close · /model to retry";
+      const controls = "up/down move · enter choose · esc close";
+      if (this.modelTruncated || this.modelTotal > this.models.length) {
+        return `showing ${this.models.length} of ${this.modelTotal} models · ${controls}`;
+      }
+      return `${this.models.length} ${this.models.length === 1 ? "model" : "models"} · ${controls}`;
     }
     if (this.mode === "models") {
       const controls = "up/down move · enter choose · esc back";
@@ -369,8 +398,42 @@ export class ProviderMenu {
     return null;
   }
 
+  private moveModelSelection(key: ProviderMenuKey): boolean {
+    const count = this.models.length;
+    if (count === 0) return false;
+    if (key.name === "up") {
+      this.modelSelected = (this.modelSelected - 1 + count) % count;
+      return true;
+    }
+    if (key.name === "down") {
+      this.modelSelected = (this.modelSelected + 1) % count;
+      return true;
+    }
+    if (key.name === "home") {
+      this.modelSelected = 0;
+      return true;
+    }
+    if (key.name === "end") {
+      this.modelSelected = count - 1;
+      return true;
+    }
+    return false;
+  }
+
   handleKey(key: ProviderMenuKey, choices: ProviderChoice[], currentProvider: string): ProviderMenuAction {
     if (key.name === "ctrl-c") return { action: "close" };
+
+    if (this.mode === "picker") {
+      if (key.name === "esc") return { action: "close" };
+      if (this.modelLoading) return null;
+      this.moveModelSelection(key);
+      if (key.name === "enter") {
+        const model = this.models[this.modelSelected];
+        if (!model) return null;
+        return { action: "set-model", model };
+      }
+      return null;
+    }
 
     if (this.mode === "models") {
       if (key.name === "esc") {
@@ -378,25 +441,7 @@ export class ProviderMenu {
         this.error = undefined;
         return null;
       }
-      const count = this.models.length;
-      if (count > 0) {
-        if (key.name === "up") {
-          this.modelSelected = (this.modelSelected - 1 + count) % count;
-          return null;
-        }
-        if (key.name === "down") {
-          this.modelSelected = (this.modelSelected + 1) % count;
-          return null;
-        }
-        if (key.name === "home") {
-          this.modelSelected = 0;
-          return null;
-        }
-        if (key.name === "end") {
-          this.modelSelected = count - 1;
-          return null;
-        }
-      }
+      this.moveModelSelection(key);
       if (key.name === "enter") {
         const model = this.models[this.modelSelected];
         if (!model) return null;
@@ -592,7 +637,11 @@ export class ProviderMenu {
           ? "Add provider"
           : this.mode === "key"
             ? "Connect provider"
-            : "Select model";
+            : this.mode === "picker"
+              ? this.pickerProvider
+                ? `Models · ${sanitizeTerminalText(this.pickerProvider)}`
+                : "Models"
+              : "Select model";
     const titleText = truncateToWidth(title, Math.max(1, panelWidth - 5));
     const topDashes = Math.max(0, panelWidth - displayWidth(titleText) - 5);
     const lines: string[] = [
@@ -676,6 +725,25 @@ export class ProviderMenu {
         this.keyField === 1,
       );
       if (needsKey) addRow("  key stays in memory for this session only", "muted");
+      if (this.error) addRow(this.error, "error");
+    } else if (this.mode === "picker") {
+      if (this.currentModel) addRow(`current: ${this.currentModel}`, "muted");
+      if (this.modelLoading) {
+        addRow("fetching models...", "muted");
+      } else if (this.models.length === 0) {
+        if (!this.error) addRow("(no models)", "muted");
+      } else {
+        this.modelSelected = Math.max(0, Math.min(this.modelSelected, this.models.length - 1));
+        this.models.forEach((model, index) => {
+          const selected = index === this.modelSelected;
+          const currentMark = model === this.currentModel ? " *" : "";
+          addRow(
+            `${selected ? ">" : " "} ${model}${currentMark}`,
+            selected ? "selected" : "normal",
+            selected,
+          );
+        });
+      }
       if (this.error) addRow(this.error, "error");
     } else if (this.mode === "models") {
       if (this.modelTruncated || this.modelTotal > this.models.length) {

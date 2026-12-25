@@ -11,12 +11,14 @@ import {
   connectProviderFromMenu,
   createTuiRenderCache,
   fetchModelsFromMenu,
+  fetchProviderModelsForMenu,
   formatUsageSummary,
   modelFetchCancelAction,
   osc52Copy,
   providerMenuCloseAction,
   renderTuiFrame,
   runTuiCommand,
+  setTuiModel,
   setupBlocksTurn,
   shouldUseTui,
   switchProviderFromMenu,
@@ -744,7 +746,7 @@ test("renderTuiFrame shows active tool and retry wait status while busy", () => 
   model.activeTool = undefined;
   model.setInput("/m");
   const hint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
-  expect(hint.lines[15]).toContain("/model - show or set the model");
+  expect(hint.lines[15]).toContain("/model - pick or set model id");
   model.setInput("/zzz");
   const noHint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
   expect(noHint.lines[15]).toContain("? /help for commands");
@@ -759,7 +761,9 @@ interface CommandContextOptions {
   usage?: TuiCommandContext["usage"];
   onProviderChanged?: TuiCommandContext["onProviderChanged"];
   openProviderMenu?: TuiCommandContext["openProviderMenu"];
+  openModelMenu?: TuiCommandContext["openModelMenu"];
   fetchModels?: ReplRuntime["fetchModels"];
+  fetchProviderModels?: ReplRuntime["fetchProviderModels"];
   setSessionKey?: ReplRuntime["setSessionKey"];
 }
 
@@ -801,6 +805,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.listProviders ? { listProviders: options.listProviders } : {}),
     ...(options.switchProvider ? { switchProvider: options.switchProvider } : {}),
     ...(options.fetchModels ? { fetchModels: options.fetchModels } : {}),
+    ...(options.fetchProviderModels ? { fetchProviderModels: options.fetchProviderModels } : {}),
     ...(options.setSessionKey ? { setSessionKey: options.setSessionKey } : {}),
   };
   const agent: TuiCommandAgent = {
@@ -827,6 +832,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.usage ? { usage: options.usage } : {}),
     ...(options.onProviderChanged ? { onProviderChanged: options.onProviderChanged } : {}),
     ...(options.openProviderMenu ? { openProviderMenu: options.openProviderMenu } : {}),
+    ...(options.openModelMenu ? { openModelMenu: options.openModelMenu } : {}),
   };
   return {
     ctx,
@@ -965,12 +971,21 @@ test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async 
   await runTuiCommand("/model", h.ctx);
   expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Model" });
   expect(lastNoticeLines(h.model).join("\n")).toContain("current: openai/m1");
+  let modelMenus = 0;
+  const withMenu = makeCommandContext({ openModelMenu: () => modelMenus++ });
+  await runTuiCommand("/model", withMenu.ctx);
+  expect(modelMenus).toBe(1);
+  expect(withMenu.model.items).toEqual([]);
 
   await runTuiCommand("/model openai/m2", h.ctx);
   expect(h.calls.models).toEqual(["m2"]);
   expect(h.runtime.model).toBe("m2");
   expect(h.info.model).toBe("openai/m2");
   expect(lastNoticeLines(h.model).join("\n")).toContain("model set to openai/m2 for this run");
+  const direct = makeCommandContext();
+  expect(setTuiModel(direct.ctx, "m3")).toBe("openai/m3");
+  expect(direct.calls.models).toEqual(["m3"]);
+  expect(direct.runtime.model).toBe("m3");
 
   await runTuiCommand("/model bad model", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("usage: /model [model id]");
@@ -1360,6 +1375,78 @@ test("connectProviderFromMenu stores the key in memory and switches provider", a
     "unavailable",
   );
   expect(unavailableMenu.error).toBe("connecting providers is not available");
+});
+
+test("fetchProviderModelsForMenu loads picker models and handles errors and aborts", async () => {
+  const h = makeCommandContext({
+    provider: "opencode-go",
+    model: "deepseek-v4.1-flash",
+    fetchProviderModels: async (providerName) => {
+      expect(providerName).toBe("opencode-go");
+      return { models: ["deepseek-v4.1-flash", "kimi-k3", "qwen3.8-max"], total: 32, truncated: true };
+    },
+  });
+  const menu = new ProviderMenu("picker", {
+    currentModel: "deepseek-v4.1-flash",
+    providerName: "opencode-go",
+  });
+  expect(menu.modelLoading).toBe(true);
+  expect(await fetchProviderModelsForMenu(menu, h.ctx, "opencode-go")).toBe("loaded");
+  expect(menu.mode).toBe("picker");
+  expect(menu.modelLoading).toBe(false);
+  expect(menu.models).toEqual(["deepseek-v4.1-flash", "kimi-k3", "qwen3.8-max"]);
+  expect(menu.modelTotal).toBe(32);
+  expect(menu.modelTruncated).toBe(true);
+  expect(menu.modelSelected).toBe(0);
+  expect(menu.handleKey({ name: "down" }, [], "opencode-go")).toBeNull();
+  expect(menu.handleKey({ name: "enter" }, [], "opencode-go")).toEqual({
+    action: "set-model",
+    model: "kimi-k3",
+  });
+
+  const failing = makeCommandContext({
+    fetchProviderModels: async () => {
+      throw new Error("model list endpoint not found (404)");
+    },
+  });
+  const failMenu = new ProviderMenu("picker", { currentModel: "m1", providerName: "openai" });
+  expect(await fetchProviderModelsForMenu(failMenu, failing.ctx, "openai")).toBe("error");
+  expect(failMenu.mode).toBe("picker");
+  expect(failMenu.modelLoading).toBe(false);
+  expect(failMenu.error).toContain("404");
+
+  const unavailable = makeCommandContext();
+  const noFetch = new ProviderMenu("picker", { currentModel: "m1", providerName: "openai" });
+  expect(await fetchProviderModelsForMenu(noFetch, unavailable.ctx, "openai")).toBe("unavailable");
+  expect(noFetch.error).toBe("fetching models is not available");
+  expect(noFetch.modelLoading).toBe(false);
+
+  const preAborted = new AbortController();
+  preAborted.abort();
+  const preMenu = new ProviderMenu("picker", { currentModel: "m1", providerName: "openai" });
+  expect(
+    await fetchProviderModelsForMenu(preMenu, h.ctx, "opencode-go", preAborted.signal),
+  ).toBe("aborted");
+  expect(preMenu.modelLoading).toBe(false);
+
+  const controller = new AbortController();
+  let resolveFetch: ((result: { models: string[]; total: number; truncated: boolean }) => void) | undefined;
+  const pending = makeCommandContext({
+    fetchProviderModels: (_name, signal) => {
+      expect(signal).toBe(controller.signal);
+      return new Promise((resolve) => {
+        resolveFetch = resolve;
+      });
+    },
+  });
+  const abortMenu = new ProviderMenu("picker", { currentModel: "m1", providerName: "openai" });
+  const promise = fetchProviderModelsForMenu(abortMenu, pending.ctx, "openai", controller.signal);
+  expect(abortMenu.modelLoading).toBe(true);
+  controller.abort();
+  resolveFetch?.({ models: ["late"], total: 1, truncated: false });
+  expect(await promise).toBe("aborted");
+  expect(abortMenu.modelLoading).toBe(false);
+  expect(abortMenu.mode).toBe("picker");
 });
 
 test("fetchModelsFromMenu loads picker state, handles errors and aborts", async () => {

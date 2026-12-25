@@ -5,6 +5,7 @@ import { loadProjectInstructions } from "./agent/prompt.ts";
 import { buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import {
   createModelFetcher,
+  createProviderModelFetcher,
   ModelCatalog,
 } from "./models.ts";
 import {
@@ -116,6 +117,14 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
     },
     fetchModels: createModelFetcher(modelCatalog, effectiveEnv),
+    fetchProviderModels: createProviderModelFetcher(modelCatalog, (providerName) =>
+      resolveProviderSwitch({
+        name: providerName,
+        ...(cfg.baseUrl ? { baseUrl: cfg.baseUrl } : {}),
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+      }),
+    ),
     ...(sessionBox.session ? { session: sessionBox.session } : {}),
   };
   return { runtime, effectiveEnv, sessionKeys };
