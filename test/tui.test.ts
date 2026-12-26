@@ -21,6 +21,7 @@ import {
   renderTuiFrame,
   parseTuiModeArg,
   runTuiCommand,
+  UndoAbortGuard,
   setTuiMode,
   setTuiModel,
   setupBlocksTurn,
@@ -959,6 +960,29 @@ test("toggleTuiMode flips only auto/plan and updates agent, header and notice", 
   expect(parseTuiModeArg("PLAN")).toBe("plan");
   expect(parseTuiModeArg("auto")).toBe("auto");
   expect(parseTuiModeArg("other")).toBeNull();
+});
+
+test("UndoAbortGuard aborts in-flight undo on Ctrl-C/cleanup and resets after finish", () => {
+  const guard = new UndoAbortGuard();
+  const first = guard.begin();
+  expect(first.aborted).toBe(false);
+  guard.abort();
+  expect(first.aborted).toBe(true);
+
+  const second = guard.begin();
+  guard.finish(first);
+  expect(second.aborted).toBe(false);
+  guard.abort();
+  expect(second.aborted).toBe(true);
+
+  const third = guard.begin();
+  guard.finish(third);
+  let aborted = false;
+  third.addEventListener("abort", () => {
+    aborted = true;
+  });
+  guard.abort();
+  expect(aborted).toBe(false);
 });
 
 test("applyTurnEvent reduces streamed text, tool status, receipts and errors", () => {

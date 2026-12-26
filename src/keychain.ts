@@ -96,12 +96,14 @@ public static class KernCredential {
 '@`;
   if (mode === "get") {
     return `${type}
+$service = [Console]::In.ReadLine()
 $account = [Console]::In.ReadLine()
-if (-not $account) { exit 2 }
-[Console]::Out.Write([KernCredential]::Get("kern:" + $account))`;
+if (-not $service -or -not $account) { exit 2 }
+[Console]::Out.Write([KernCredential]::Get($service + ":" + $account))`;
   }
   if (mode === "getMany") {
     return `${type}
+$service = [Console]::In.ReadLine()
 $accounts = New-Object System.Collections.Generic.List[string]
 while ($true) {
   $line = [Console]::In.ReadLine()
@@ -109,15 +111,16 @@ while ($true) {
   if ($line.Length -gt 0) { $accounts.Add($line) }
 }
 foreach ($account in $accounts) {
-  $value = [KernCredential]::Get("kern:" + $account)
+  $value = [KernCredential]::Get($service + ":" + $account)
   [Console]::Out.WriteLine([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($value)))
 }`;
   }
   return `${type}
+$service = [Console]::In.ReadLine()
 $account = [Console]::In.ReadLine()
 $secret = [Console]::In.ReadToEnd()
-if (-not $account -or -not $secret) { exit 2 }
-[KernCredential]::Set("kern:" + $account, $account, $secret)`;
+if (-not $service -or -not $account -or -not $secret) { exit 2 }
+[KernCredential]::Set($service + ":" + $account, $account, $secret)`;
 }
 
 /** OS keychain backed by macOS security, Linux libsecret, or Windows Credential Manager. */
@@ -178,7 +181,7 @@ export class SystemKeychain implements KeychainBackend {
     }
     if (this.platform === "win32") {
       return this.readResult(
-        this.run("powershell.exe", powershellArgs(windowsScript("get")), `${name}\n`),
+        this.run("powershell.exe", powershellArgs(windowsScript("get")), `${service}\n${name}\n`),
         "Windows Credential Manager",
       );
     }
@@ -186,7 +189,7 @@ export class SystemKeychain implements KeychainBackend {
   }
 
   getMany(accounts: readonly string[]): Record<string, string | undefined> {
-    validateService(this.service);
+    const service = validateService(this.service);
     const names = [...new Set(accounts)].map(validateAccount);
     const values: Record<string, string | undefined> = Object.create(null);
     if (names.length === 0) return values;
@@ -194,12 +197,12 @@ export class SystemKeychain implements KeychainBackend {
       const result = this.run(
         "powershell.exe",
         powershellArgs(windowsScript("getMany")),
-        `${names.join("\n")}\n`,
+        `${service}\n${names.join("\n")}\n`,
       );
       if (result.error || result.status === null) {
         throw new ConfigError("Windows Credential Manager command is not available");
       }
-      if (result.status !== 0) {
+      if (result.status !== 0 || result.stdout.length === 0) {
         throw new ConfigError("could not read API key from Windows Credential Manager");
       }
       const lines = result.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
@@ -210,7 +213,14 @@ export class SystemKeychain implements KeychainBackend {
         const name = names[index]!;
         const line = lines[index] ?? "";
         if (!line) continue;
-        const value = Buffer.from(line, "base64").toString("utf8");
+        if (line.length % 4 !== 0 || !/^[A-Za-z0-9+/]*={0,2}$/.test(line)) {
+          throw new ConfigError("could not read API key from Windows Credential Manager");
+        }
+        const decoded = Buffer.from(line, "base64");
+        if (decoded.toString("base64") !== line) {
+          throw new ConfigError("could not read API key from Windows Credential Manager");
+        }
+        const value = decoded.toString("utf8");
         if (value.length > 0) values[name] = value;
       }
       return values;
@@ -248,7 +258,11 @@ export class SystemKeychain implements KeychainBackend {
     }
     if (this.platform === "win32") {
       this.saveResult(
-        this.run("powershell.exe", powershellArgs(windowsScript("set")), `${name}\n${secret}`),
+        this.run(
+          "powershell.exe",
+          powershellArgs(windowsScript("set")),
+          `${service}\n${name}\n${secret}`,
+        ),
         "Windows Credential Manager",
       );
       return;

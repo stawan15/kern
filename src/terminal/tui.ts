@@ -2051,6 +2051,26 @@ export function cancelClosesProviderMenu(
   return mode === "picker" && modelCount === 0;
 }
 
+/** Aborts an in-flight /undo prevalidation on Ctrl-C or TUI cleanup. */
+export class UndoAbortGuard {
+  private controller: AbortController | undefined;
+
+  begin(): AbortSignal {
+    this.controller = new AbortController();
+    return this.controller.signal;
+  }
+
+  abort(): void {
+    const controller = this.controller;
+    this.controller = undefined;
+    controller?.abort();
+  }
+
+  finish(signal: AbortSignal): void {
+    if (this.controller?.signal === signal) this.controller = undefined;
+  }
+}
+
 export async function runTui(opts: TuiOptions): Promise<number> {
   const stdin = process.stdin;
   const stdout = process.stdout;
@@ -2083,7 +2103,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let restored = false;
   let clearing = false;
   let undoing = false;
-  let undoController: AbortController | undefined;
+  const undoGuard = new UndoAbortGuard();
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
   const exitPromise = new Promise<number>((resolve) => {
@@ -2248,8 +2268,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
-    undoController?.abort();
-    undoController = undefined;
+    undoGuard.abort();
     usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
@@ -2528,15 +2547,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   async function undoConversation(count?: number): Promise<{ restored: string[]; remaining: number }> {
     if (undoing) throw new Error("undo already in progress");
     if (clearing || model.busy) throw new Error("cannot undo while a turn or operation is running");
-    const controller = new AbortController();
+    const signal = undoGuard.begin();
     undoing = true;
-    undoController = controller;
     model.busy = true;
     safeRender();
     try {
-      return await opts.agent.undo(count, controller.signal);
+      return await opts.agent.undo(count, signal);
     } finally {
-      if (undoController === controller) undoController = undefined;
+      undoGuard.finish(signal);
       undoing = false;
       model.busy = false;
       if (!finished) safeRender();
@@ -2644,7 +2662,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         continue;
       }
       if (undoing) {
-        if (key.name === "ctrl-c") undoController?.abort();
+        if (key.name === "ctrl-c") undoGuard.abort();
         continue;
       }
       if (switchingProvider || sessionBusy) continue;
