@@ -496,7 +496,8 @@ every turn ends with a quiet receipt:
 ```
 
 Scrollback commands cover `/mode`, `/status`, `/diff`, `/undo`, `/compact`,
-`/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII.
+`/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII and
+dynamic values sanitized; `Ctrl-C` aborts a running `/compact` or `/undo`.
 Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
 `assets/`:
 

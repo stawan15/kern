@@ -78,6 +78,8 @@ export async function clearReplConversation(opts: {
     opts.agent.setSession(next);
     opts.agent.setSessionId(providerSessionId(next.id));
   } else {
+    opts.runtime.session = undefined;
+    opts.agent.setSession(undefined);
     opts.agent.setSessionId(ephemeralProviderSessionId());
   }
 }
@@ -111,6 +113,10 @@ export async function handleReplCommand(
   const { agent, runtime, style, out, err } = ctx;
   const errorStyle = ctx.errorStyle ?? style;
   const reportError = (message: string) => err(formatError(message, errorStyle) + "\n");
+  const clean = (value: string) =>
+    sanitizeTerminalText(value)
+      .replace(/[\r\n\t]+/g, " ")
+      .trim();
 
   switch (command) {
     case "/exit":
@@ -155,9 +161,9 @@ export async function handleReplCommand(
       const limit = runtime.getContextLimit?.(runtime.provider, runtime.model);
       const lines = [
         `mode: ${agent.getMode()} (use /mode auto|plan)`,
-        `model: ${runtime.provider}/${runtime.model}`,
-        `cwd: ${runtime.cwd}`,
-        `session: ${session}`,
+        `model: ${clean(runtime.provider)}/${clean(runtime.model)}`,
+        `cwd: ${clean(runtime.cwd)}`,
+        `session: ${clean(session)}`,
         `messages: ${agent.messages.length}`,
         `context: ${formatContextUsage(agent.estimateContextTokens(), limit)}`,
         `effort: ${runtime.effort ?? "off (provider default)"}`,
@@ -170,7 +176,9 @@ export async function handleReplCommand(
       const changes = agent.getChanges();
       out(
         changes.length > 0
-          ? changes.map((change) => `${change.path}  +${change.added} -${change.removed}`).join("\n") + "\n"
+          ? changes
+              .map((change) => `${clean(change.path)}  +${change.added} -${change.removed}`)
+              .join("\n") + "\n"
           : "No files changed in this session yet.\n",
       );
       return "handled";
@@ -186,7 +194,9 @@ export async function handleReplCommand(
       }
       try {
         const result = await agent.undo(count, ctx.signal);
-        out(`restored ${plural(result.restored.length, "file")}: ${result.restored.join(", ")}\n`);
+        out(
+          `restored ${plural(result.restored.length, "file")}: ${result.restored.map(clean).join(", ")}\n`,
+        );
         out(
           `${result.remaining} undoable change${result.remaining === 1 ? "" : "s"} left in this session\n`,
         );
@@ -199,7 +209,7 @@ export async function handleReplCommand(
       try {
         const result = await agent.compact(ctx.signal);
         out(
-          `compacted ${plural(result.summarized, "older message")} (kept ${plural(result.kept, "message")}) · ~${result.before} -> ~${result.after} tokens\n`,
+          `compacted ${plural(result.summarized, "older message")} (kept ${plural(result.kept, "message")}) | ~${result.before} -> ~${result.after} tokens\n`,
         );
       } catch (error) {
         reportError(`compact failed: ${errorMessage(error)}`);
@@ -209,6 +219,26 @@ export async function handleReplCommand(
     default:
       return "not-command";
   }
+}
+
+export type ReplSigintAction = "abort" | "close" | "hint";
+
+/** Decides what a plain-REPL SIGINT does: abort busy work or double-press exit. */
+export function replSigintAction(opts: {
+  busy: boolean;
+  now: number;
+  lastSigint: number;
+  abort: () => void;
+  doublePressMs?: number;
+}): { action: ReplSigintAction; lastSigint: number } {
+  if (opts.busy) {
+    opts.abort();
+    return { action: "abort", lastSigint: 0 };
+  }
+  if (opts.now - opts.lastSigint <= (opts.doublePressMs ?? 1500)) {
+    return { action: "close", lastSigint: 0 };
+  }
+  return { action: "hint", lastSigint: opts.now };
 }
 
 export async function runRepl(opts: ReplOptions): Promise<number> {
@@ -229,19 +259,22 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     closed = true;
   });
   rl.on("SIGINT", () => {
-    if (busy) {
-      lastSigint = 0;
-      controller?.abort();
+    const result = replSigintAction({
+      busy,
+      now: Date.now(),
+      lastSigint,
+      abort: () => controller?.abort(),
+    });
+    lastSigint = result.lastSigint;
+    if (result.action === "abort") {
       process.stdout.write("\n");
       return;
     }
-    const now = Date.now();
-    if (now - lastSigint <= 1500) {
+    if (result.action === "close") {
       process.stdout.write("\n");
       rl.close();
       return;
     }
-    lastSigint = now;
     process.stdout.write("\n" + opts.style.muted("Press Ctrl-C again to exit, or type /exit.") + "\n");
     prompt();
   });

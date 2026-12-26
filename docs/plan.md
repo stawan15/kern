@@ -283,7 +283,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
     `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
-    `/diff`, `/undo [n]`, `/compact` local commands; retry waits visible
+    `/diff`, `/undo [n]`, `/compact` local commands (sanitized dynamic values,
+    Ctrl-C aborts a running compact/undo); retry waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
     tool activity and turn receipt lines; `NO_COLOR` respected

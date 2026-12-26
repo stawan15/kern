@@ -4,6 +4,7 @@ import { createStyle } from "../src/terminal/style.ts";
 import {
   clearReplConversation,
   handleReplCommand,
+  replSigintAction,
   type ReplCommandContext,
   type ReplRuntime,
 } from "../src/terminal/repl.ts";
@@ -67,11 +68,14 @@ describe("clearReplConversation", () => {
     runtime.noSession = true;
     const agent = {
       clear: () => events.push("clear"),
-      setSession: () => events.push("setSession"),
-      setSessionId: (id?: string) => events.push(`setSessionId:${id?.startsWith("ses_") ? "ephemeral" : id}`),
+      setSession: (session?: SessionWriter) =>
+        events.push(`setSession:${session?.id ?? "undefined"}`),
+      setSessionId: (id?: string) =>
+        events.push(`setSessionId:${id?.startsWith("ses_") ? "ephemeral" : id}`),
     };
     await clearReplConversation({ runtime, agent });
-    expect(events).toEqual(["clear", "setSessionId:ephemeral"]);
+    expect(events).toEqual(["clear", "setSession:undefined", "setSessionId:ephemeral"]);
+    expect(runtime.session).toBeUndefined();
   });
 });
 
@@ -193,7 +197,8 @@ describe("handleReplCommand", () => {
     expect(h.errors()).toContain("usage: /undo [count 1..50]");
     await handleReplCommand("/compact", h.ctx);
     expect(h.calls.compacts).toBe(0);
-    expect(h.text()).toContain("compacted 2 older messages (kept 1 message) · ~1000 -> ~250 tokens");
+    expect(h.text()).toContain("compacted 2 older messages (kept 1 message) | ~1000 -> ~250 tokens");
+    expect(h.text()).not.toMatch(/[^\x20-\x7e\n]/);
 
     const failing = makeCommandContext();
     failing.ctx.agent.undo = async () => {
@@ -206,6 +211,92 @@ describe("handleReplCommand", () => {
     expect(failing.errors()).toContain("undo failed: nothing to undo");
     await handleReplCommand("/compact", failing.ctx);
     expect(failing.errors()).toContain("compact failed: not enough conversation to compact");
+  });
+
+  test("sanitizes dynamic values in plain command output", async () => {
+    const h = makeCommandContext({
+      changes: [{ path: "bad\x1b[31m\npath", added: 1, removed: 0, tool: "write" }],
+    });
+    h.ctx.runtime.cwd = "/work\x1b]52;c;Zg==\x07\nforged";
+    h.ctx.runtime.provider = "pro\x1b[2Jv";
+    h.ctx.runtime.model = "m\nnext";
+    h.ctx.agent.undo = async () => ({
+      restored: ["a\x1b[31m.txt\nnext"],
+      remaining: 0,
+    });
+    await handleReplCommand("/status", h.ctx);
+    await handleReplCommand("/diff", h.ctx);
+    await handleReplCommand("/undo", h.ctx);
+    const text = h.text();
+    expect(text).not.toContain("\x1b");
+    expect(text).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+    const lines = text.split("\n");
+    expect(lines).toContain("cwd: /work forged");
+    expect(lines).toContain("model: prov/m next");
+    expect(lines).toContain("bad path  +1 -0");
+    expect(lines).toContain("restored 1 file: a.txt next");
+  });
+
+  test("forwards abort signals to undo and compact operations", async () => {
+    const h = makeCommandContext();
+    const undoController = new AbortController();
+    let undoSignal: AbortSignal | undefined;
+    h.ctx.signal = undoController.signal;
+    h.ctx.agent.undo = (_count, signal) => {
+      undoSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("undo cancelled")), { once: true });
+      });
+    };
+    const pendingUndo = handleReplCommand("/undo", h.ctx);
+    await Promise.resolve();
+    undoController.abort();
+    await pendingUndo;
+    expect(undoSignal).toBe(undoController.signal);
+    expect(undoSignal?.aborted).toBe(true);
+    expect(h.errors()).toContain("undo failed: undo cancelled");
+
+    const compactController = new AbortController();
+    let compactSignal: AbortSignal | undefined;
+    h.ctx.signal = compactController.signal;
+    h.ctx.agent.compact = (signal) => {
+      compactSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener(
+          "abort",
+          () => reject(new Error("compact aborted")),
+          { once: true },
+        );
+      });
+    };
+    const pendingCompact = handleReplCommand("/compact", h.ctx);
+    await Promise.resolve();
+    compactController.abort();
+    await pendingCompact;
+    expect(compactSignal).toBe(compactController.signal);
+    expect(h.errors()).toContain("compact failed: compact aborted");
+  });
+
+  test("replSigintAction aborts busy work and closes on double press", () => {
+    let aborts = 0;
+    const abort = () => {
+      aborts++;
+    };
+    expect(
+      replSigintAction({ busy: true, now: 5000, lastSigint: 4999, abort }),
+    ).toEqual({ action: "abort", lastSigint: 0 });
+    expect(aborts).toBe(1);
+    const now = 1_000_000;
+    const first = replSigintAction({ busy: false, now, lastSigint: 0, abort });
+    expect(first).toEqual({ action: "hint", lastSigint: now });
+    expect(aborts).toBe(1);
+    expect(
+      replSigintAction({ busy: false, now: now + 1000, lastSigint: first.lastSigint, abort }),
+    ).toEqual({ action: "close", lastSigint: 0 });
+    expect(
+      replSigintAction({ busy: false, now: now + 3000, lastSigint: first.lastSigint, abort }),
+    ).toEqual({ action: "hint", lastSigint: now + 3000 });
+    expect(aborts).toBe(1);
   });
 
   test("handles /help, /clear, /exit and non-commands", async () => {

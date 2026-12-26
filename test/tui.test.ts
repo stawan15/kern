@@ -966,13 +966,17 @@ test("UndoAbortGuard aborts in-flight undo on Ctrl-C/cleanup and resets after fi
   const guard = new UndoAbortGuard();
   const first = guard.begin();
   expect(first.aborted).toBe(false);
-  guard.abort();
+  expect(guard.handleKey("x", true)).toBe("skip");
+  expect(first.aborted).toBe(false);
+  expect(guard.handleKey("ctrl-c", false)).toBeNull();
+  expect(first.aborted).toBe(false);
+  expect(guard.handleKey("ctrl-c", true)).toBe("abort");
   expect(first.aborted).toBe(true);
 
   const second = guard.begin();
   guard.finish(first);
   expect(second.aborted).toBe(false);
-  guard.abort();
+  guard.cleanup();
   expect(second.aborted).toBe(true);
 
   const third = guard.begin();
@@ -981,7 +985,7 @@ test("UndoAbortGuard aborts in-flight undo on Ctrl-C/cleanup and resets after fi
   third.addEventListener("abort", () => {
     aborted = true;
   });
-  guard.abort();
+  guard.cleanup();
   expect(aborted).toBe(false);
 });
 

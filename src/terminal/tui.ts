@@ -2066,6 +2066,21 @@ export class UndoAbortGuard {
     controller?.abort();
   }
 
+  /** Handles keys while undoing: Ctrl-C aborts, all other keys are ignored. */
+  handleKey(keyName: string, undoing: boolean): "abort" | "skip" | null {
+    if (!undoing) return null;
+    if (keyName === "ctrl-c") {
+      this.abort();
+      return "abort";
+    }
+    return "skip";
+  }
+
+  /** Aborts any in-flight undo during terminal cleanup/exit. */
+  cleanup(): void {
+    this.abort();
+  }
+
   finish(signal: AbortSignal): void {
     if (this.controller?.signal === signal) this.controller = undefined;
   }
@@ -2268,7 +2283,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
-    undoGuard.abort();
+    undoGuard.cleanup();
     usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
@@ -2661,10 +2676,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         }
         continue;
       }
-      if (undoing) {
-        if (key.name === "ctrl-c") undoGuard.abort();
-        continue;
-      }
+      if (undoGuard.handleKey(key.name, undoing) !== null) continue;
       if (switchingProvider || sessionBusy) continue;
       if (sessionMenu) {
         const result = sessionMenu.handleKey(key);
