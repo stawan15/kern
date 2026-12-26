@@ -377,7 +377,9 @@ for the current process/session, are cleared by `/clear`, resume, or
 `--continue`, and never record `bash` mutations. Sensitive paths still require
 `--allow-sensitive`/`/allow-sensitive` at both edit and undo time. Undo is
 rejected in `plan` mode (switch back to `auto`), prevalidates all selected
-entries before changing files, and rejects concurrent undo/clear races.
+entries before changing files, cancels on `Ctrl-C` during prevalidation, and
+rejects concurrent undo/clear races. The stack keeps the newest 50 checkpoints;
+files larger than 2 MB are not snapshotted.
 
 ### OS keychain (opt-in)
 
@@ -392,8 +394,9 @@ With `--keychain` (or `KERN_KEYCHAIN=1`), Kern:
 
 Backends: macOS Keychain via `security` (secrets are sent over stdin, never in
 process arguments), Linux Secret Service/libsecret via `secret-tool` (stdin),
-Windows Credential Manager via encoded PowerShell scripts (stdin). Keychain
-secrets are sent over stdin, so they do not appear in process arguments.
+Windows Credential Manager via encoded PowerShell scripts (stdin; startup
+lookups are batched into one PowerShell call). Keychain secrets are sent over
+stdin, so they do not appear in process arguments.
 `--no-keychain` disables the env fallback for that run. Keychain entries use
 service `kern` and the env var name (for example `OPENAI_API_KEY`) as account,
 are never written to `providers.json`/`config.json`/session files, and secrets

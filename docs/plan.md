@@ -328,7 +328,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 - Undo checkpoints stay in memory for the current session only (no disk
   copies), cap snapshots at 2MB, keep exact bytes and modes, respect
   sensitive-path blocking, are rejected in plan mode, prevalidate selected
-  entries before mutating, guard concurrent undo/clear races, and are cleared on
+  entries before mutating, cancel on `Ctrl-C` during prevalidation, guard
+  concurrent undo/clear races, cap the stack at 50, and are cleared on
   `/clear`/resume/load.
 - File tools reject paths escaping the workspace; plan mode is read-only,
   including `/undo`.
@@ -421,7 +422,8 @@ Role definitions live in `.opencode/agents/`:
   resume/rename/delete, in-memory write/edit checkpoints with `/undo [n]`,
   and opt-in OS keychain fallback/save (`--keychain`/`KERN_KEYCHAIN=1`,
   macOS security / Linux secret-tool / Windows PowerShell Credential Manager,
-  env precedence, `--no-keychain`). Doctor with keychain enabled loads missing
+  env precedence, `--no-keychain`; Windows startup keychain lookups are batched
+  into one encoded PowerShell call). Doctor with keychain enabled loads missing
   keys for provider resolution/model-list auth/redaction and reports lookup
   failures; macOS secrets travel via `security -i` stdin and provider-menu key
   persistence happens only after the provider switch succeeds.

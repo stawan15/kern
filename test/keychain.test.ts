@@ -130,6 +130,127 @@ test("Windows keychain uses encoded PowerShell scripts and stdin for secrets", (
   expect(() => failedGet.get("OPENAI_API_KEY")).toThrow("could not read API key");
 });
 
+test("Windows keychain batches lookups in one encoded PowerShell call", () => {
+  const accounts = ["OPENAI_API_KEY", "ANTHROPIC_API_KEY", "EMPTY_KEY"];
+  const values = new Map([
+    ["OPENAI_API_KEY", "sk-batch-a"],
+    ["ANTHROPIC_API_KEY", "sk-batch-b"],
+  ]);
+  const fake = runner((_command, _args, input) => {
+    const lines = (input ?? "").trimEnd().split(/\r?\n/);
+    const out = lines
+      .map((account) => {
+        const value = values.get(account);
+        return value ? Buffer.from(value, "utf8").toString("base64") : "";
+      })
+      .join("\n");
+    return { status: 0, stdout: out.length > 0 ? `${out}\n` : "", stderr: "" };
+  });
+  const keychain = new SystemKeychain({ platform: "win32", run: fake.run });
+  const got = keychain.getMany([...accounts, "OPENAI_API_KEY"]);
+  expect(fake.calls).toHaveLength(1);
+  expect(fake.calls[0]?.command).toBe("powershell.exe");
+  expect(fake.calls[0]?.input).toBe(`${accounts.join("\n")}\n`);
+  const args = fake.calls[0]?.args ?? [];
+  const encoded = args[args.indexOf("-EncodedCommand") + 1] ?? "";
+  const script = Buffer.from(encoded, "base64").toString("utf16le");
+  expect(script).toContain("ToBase64String");
+  expect(script).toContain("CredReadW");
+  expect(args.join(" ")).not.toContain("sk-batch-a");
+  expect(got.OPENAI_API_KEY).toBe("sk-batch-a");
+  expect(got.ANTHROPIC_API_KEY).toBe("sk-batch-b");
+  expect(got.EMPTY_KEY).toBeUndefined();
+  expect(Object.hasOwn(got, "EMPTY_KEY")).toBe(false);
+
+  const noCalls = runner(() => {
+    throw new Error("should not spawn");
+  });
+  expect(new SystemKeychain({ platform: "win32", run: noCalls.run }).getMany([])).toEqual({});
+  expect(noCalls.calls).toHaveLength(0);
+
+  const failed = new SystemKeychain({
+    platform: "win32",
+    run: () => ({ status: 1, stdout: "", stderr: "failed" }),
+  });
+  expect(() => failed.getMany(["OPENAI_API_KEY"])).toThrow("could not read API key");
+  const mismatch = new SystemKeychain({
+    platform: "win32",
+    run: () => ({ status: 0, stdout: "c2stYQ==\n", stderr: "" }),
+  });
+  expect(() => mismatch.getMany(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])).toThrow(
+    "could not read API key",
+  );
+});
+
+test("macOS and Linux getMany fall back to per-account lookups", () => {
+  const fake = runner((_command, args) => {
+    const account =
+      args[0] === "find-generic-password"
+        ? args[args.indexOf("-a") + 1]
+        : args[args.indexOf("account") + 1];
+    if (args[0] === "find-generic-password" || args[0] === "lookup") {
+      return { status: 0, stdout: account === "OPENAI_API_KEY" ? "sk-one\n" : "", stderr: "" };
+    }
+    return { status: 0, stdout: "", stderr: "" };
+  });
+  const mac = new SystemKeychain({ platform: "darwin", run: fake.run });
+  expect(mac.getMany(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])).toEqual({
+    OPENAI_API_KEY: "sk-one",
+    ANTHROPIC_API_KEY: undefined,
+  });
+  expect(JSON.stringify(mac.getMany(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]))).toContain(
+    "OPENAI_API_KEY",
+  );
+  const linux = new SystemKeychain({
+    platform: "linux",
+    run: (command, args, input) => {
+      if (args[0] === "lookup" && args.includes("OPENAI_API_KEY")) {
+        return { status: 0, stdout: "sk-linux\n", stderr: "" };
+      }
+      return { status: 1, stdout: "", stderr: "" };
+    },
+  });
+  const values = linux.getMany(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"]);
+  expect(values.OPENAI_API_KEY).toBe("sk-linux");
+  expect(values.ANTHROPIC_API_KEY).toBeUndefined();
+});
+
+test("withKeychainEnv batches missing key lookups with getMany", () => {
+  let singleCalls = 0;
+  const batchCalls: string[][] = [];
+  const fake = {
+    get() {
+      singleCalls++;
+      return undefined;
+    },
+    set() {},
+    getMany(accounts: readonly string[]) {
+      batchCalls.push([...accounts]);
+      const values: Record<string, string | undefined> = Object.create(null);
+      for (const account of accounts) {
+        if (account === "ANTHROPIC_API_KEY") values[account] = "  ak-batch  ";
+        if (account === "ACME_KEY") values[account] = "ak-acme";
+      }
+      return values;
+    },
+  };
+  const base = { OPENAI_API_KEY: "env-openai" };
+  const custom = {
+    acme: { baseUrl: "https://acme.test/v1", apiKeyEnv: "ACME_KEY", defaultModel: "m" },
+  };
+  const loaded = withKeychainEnv(base, fake, custom);
+  expect(singleCalls).toBe(0);
+  expect(batchCalls).toHaveLength(1);
+  expect(batchCalls[0]).not.toContain("OPENAI_API_KEY");
+  expect(batchCalls[0]).toContain("ANTHROPIC_API_KEY");
+  expect(batchCalls[0]).toContain("ACME_KEY");
+  expect(loaded.env.OPENAI_API_KEY).toBe("env-openai");
+  expect(loaded.env.ANTHROPIC_API_KEY).toBe("ak-batch");
+  expect(loaded.env.ACME_KEY).toBe("ak-acme");
+  expect(loaded.secrets).toEqual(["ak-batch", "ak-acme"]);
+  expect(base).toEqual({ OPENAI_API_KEY: "env-openai" });
+});
+
 test("SystemKeychain validates accounts and unsupported platforms", () => {
   const keychain = new SystemKeychain({ platform: "darwin", run: () => ({ status: 0, stdout: "", stderr: "" }) });
   expect(() => keychain.get("__proto__")).toThrow("invalid keychain account");
