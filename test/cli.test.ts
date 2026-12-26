@@ -585,6 +585,28 @@ describe("CLI", () => {
     expect(second).not.toBe(first);
   });
 
+  test("plain REPL supports mode/status/diff/undo/compact commands", async () => {
+    requests = [];
+    mode = "text";
+    const workspace = path.join(tmpRoot, "ws-repl-commands");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(baseArgs(), {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1", KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl-commands") },
+      stdin: "/status\n/diff\n/mode plan\n/mode\n/undo 0\n/undo\n/compact\n/exit\n",
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("mode: auto (use /mode auto|plan)");
+    expect(result.stdout).toContain("model: custom/mock-model");
+    expect(result.stdout).toContain("No files changed in this session yet.");
+    expect(result.stdout).toContain("mode set to plan (read-only: read, grep and glob)");
+    expect(result.stdout).toContain("mode: plan (use /mode auto|plan)");
+    expect(result.stderr).toContain("usage: /undo [count 1..50]");
+    expect(result.stderr).toContain("undo failed: undo is not available in plan mode");
+    expect(result.stderr).toContain("compact failed: not enough conversation to compact");
+    expect(requests).toHaveLength(0);
+  });
+
   test("interactive REPL handles /help, a prompt, /clear and /exit", async () => {
     requests = [];
     mode = "text";

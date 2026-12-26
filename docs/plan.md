@@ -232,7 +232,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
     `/model` (interactive picker for the active provider's fetched model list;
-    `/model <id>` sets directly), `/compact` (summarize older turns via the
+    `/model <id>` sets directly), `/mode [auto|plan]` (show/set mode directly),
+    `/compact` (summarize older turns via the
     current model, compact snapshot persisted; auto-compacts at 85% of a known
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
     `/status` (mode/session/context estimate/usage summary), `/usage`
@@ -281,7 +282,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help` local commands; retry waits visible
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
+    `/diff`, `/undo [n]`, `/compact` local commands (sanitized dynamic values,
+    Ctrl-C aborts a running compact/undo); retry waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
     tool activity and turn receipt lines; `NO_COLOR` respected
@@ -389,7 +392,8 @@ Role definitions live in `.opencode/agents/`:
 - [x] tests for every tool, path escape, plan mode, mock agent turns.
 ### Phase 4 — UI & sessions
 - [x] transcripts renderer (clean CLI markdown, NO_COLOR).
-- [x] readline REPL with history, `/help`, `/clear`, `/exit`, continuation.
+- [x] readline REPL with history, `/help`, `/clear`, `/exit`, `/mode`,
+  `/status`, `/diff`, `/undo`, `/compact`, continuation.
 - [x] headless `-p` output; JSONL sessions + `--continue`/`--session`.
 - [x] CLI integration test against a local mock provider server.
 - [x] full-screen alt-screen TUI (header, welcome, transcript viewport, input
@@ -397,7 +401,8 @@ Role definitions live in `.opencode/agents/`:
 - [x] provider timeouts/retries with backoff; bash child env secret stripping;
   mouse wheel transcript scroll + scroll indicator; bounded malformed-markup
   parsing.
-- [x] Shift+Tab auto/plan toggle; instruction-following prompt; grep/glob
+- [x] Shift+Tab auto/plan toggle + `/mode [auto|plan]`; instruction-following
+  prompt; grep/glob
   workspace search tools; TUI multiline input, slash autocomplete, /model,
   /status, /diff, /sessions, /compact, /undo, /copy, active tool/retry
   status; local usage

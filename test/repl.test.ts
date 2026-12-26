@@ -1,6 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import type { SessionStore, SessionWriter } from "../src/session.ts";
-import { clearReplConversation, type ReplRuntime } from "../src/terminal/repl.ts";
+import { createStyle } from "../src/terminal/style.ts";
+import {
+  clearReplConversation,
+  handleReplCommand,
+  replSigintAction,
+  type ReplCommandContext,
+  type ReplRuntime,
+} from "../src/terminal/repl.ts";
+import type { Message, Mode } from "../src/types.ts";
 
 function makeRuntime(create: SessionStore["create"]): ReplRuntime {
   return {
@@ -60,10 +68,247 @@ describe("clearReplConversation", () => {
     runtime.noSession = true;
     const agent = {
       clear: () => events.push("clear"),
-      setSession: () => events.push("setSession"),
-      setSessionId: (id?: string) => events.push(`setSessionId:${id?.startsWith("ses_") ? "ephemeral" : id}`),
+      setSession: (session?: SessionWriter) =>
+        events.push(`setSession:${session?.id ?? "undefined"}`),
+      setSessionId: (id?: string) =>
+        events.push(`setSessionId:${id?.startsWith("ses_") ? "ephemeral" : id}`),
     };
     await clearReplConversation({ runtime, agent });
-    expect(events).toEqual(["clear", "setSessionId:ephemeral"]);
+    expect(events).toEqual(["clear", "setSession:undefined", "setSessionId:ephemeral"]);
+    expect(runtime.session).toBeUndefined();
+  });
+});
+
+function makeCommandContext(options: { mode?: Mode; messages?: number; changes?: Array<{ path: string; added: number; removed: number; tool: "write" | "edit" }> } = {}) {
+  let mode: Mode = options.mode ?? "auto";
+  const out: string[] = [];
+  const err: string[] = [];
+  const calls = {
+    modes: [] as Mode[],
+    undos: [] as Array<number | undefined>,
+    compacts: 0,
+    cleared: 0,
+  };
+  let changes = options.changes ?? [];
+  const messages: Message[] = Array.from({ length: options.messages ?? 2 }, () => ({
+    role: "user" as const,
+    content: "hi",
+  }));
+  const style = createStyle(false);
+  const ctx: ReplCommandContext = {
+    agent: {
+      get messages() {
+        return messages;
+      },
+      getMode: () => mode,
+      setMode: (next: Mode) => {
+        mode = next;
+        calls.modes.push(next);
+      },
+      getChanges: () => changes,
+      estimateContextTokens: () => 1000,
+      compact: async () => ({
+        before: 1000,
+        after: 250,
+        summarized: 2,
+        kept: 1,
+      }),
+      undo: async (count) => {
+        calls.undos.push(count);
+        return { restored: ["a.txt"], remaining: 1 };
+      },
+    },
+    runtime: {
+      cwd: "/work",
+      provider: "openai",
+      model: "m1",
+      store: {} as SessionStore,
+      secrets: [],
+      noSession: false,
+      allowSensitive: false,
+      bashSandbox: false,
+      getContextLimit: () => 10_000,
+    },
+    style,
+    out: (data) => out.push(data),
+    err: (data) => err.push(data),
+    clearConversation: () => {
+      calls.cleared++;
+    },
+  };
+  return {
+    ctx,
+    style,
+    out,
+    err,
+    calls,
+    text: () => out.join(""),
+    errors: () => err.join(""),
+    setChanges: (value: typeof changes) => {
+      changes = value;
+    },
+  };
+}
+
+describe("handleReplCommand", () => {
+  test("handles /mode with validation and current mode output", async () => {
+    const h = makeCommandContext();
+    expect(await handleReplCommand("/mode", h.ctx)).toBe("handled");
+    expect(h.text()).toContain("mode: auto (use /mode auto|plan)");
+    expect(await handleReplCommand("/mode plan", h.ctx)).toBe("handled");
+    expect(h.calls.modes).toEqual(["plan"]);
+    expect(h.text()).toContain("mode set to plan (read-only: read, grep and glob)");
+    expect(await handleReplCommand("/mode AUTO", h.ctx)).toBe("handled");
+    expect(h.calls.modes).toEqual(["plan", "auto"]);
+    await handleReplCommand("/mode invalid", h.ctx);
+    expect(h.errors()).toContain("usage: /mode [auto|plan]");
+  });
+
+  test("handles /status and /diff output", async () => {
+    const h = makeCommandContext({
+      messages: 3,
+      changes: [{ path: "src/a.ts", added: 2, removed: 1, tool: "edit" }],
+    });
+    await handleReplCommand("/status", h.ctx);
+    const status = h.text();
+    expect(status).toContain("mode: auto (use /mode auto|plan)");
+    expect(status).toContain("model: openai/m1");
+    expect(status).toContain("cwd: /work");
+    expect(status).toContain("messages: 3");
+    expect(status).toContain("context:");
+    expect(status).toContain("changed files: 1");
+    expect(status).not.toMatch(/[^\x20-\x7e\n]/);
+    await handleReplCommand("/diff", h.ctx);
+    expect(h.text()).toContain("src/a.ts  +2 -1");
+    h.setChanges([]);
+    await handleReplCommand("/diff", h.ctx);
+    expect(h.text()).toContain("No files changed in this session yet.");
+  });
+
+  test("handles /undo and /compact including errors", async () => {
+    const h = makeCommandContext();
+    expect(await handleReplCommand("/undo", h.ctx)).toBe("handled");
+    expect(h.calls.undos).toEqual([1]);
+    expect(h.text()).toContain("restored 1 file: a.txt");
+    expect(h.text()).toContain("1 undoable change left in this session");
+    await handleReplCommand("/undo 2", h.ctx);
+    expect(h.calls.undos).toEqual([1, 2]);
+    await handleReplCommand("/undo 0", h.ctx);
+    expect(h.errors()).toContain("usage: /undo [count 1..50]");
+    await handleReplCommand("/compact", h.ctx);
+    expect(h.calls.compacts).toBe(0);
+    expect(h.text()).toContain("compacted 2 older messages (kept 1 message) | ~1000 -> ~250 tokens");
+    expect(h.text()).not.toMatch(/[^\x20-\x7e\n]/);
+
+    const failing = makeCommandContext();
+    failing.ctx.agent.undo = async () => {
+      throw new Error("nothing to undo");
+    };
+    failing.ctx.agent.compact = async () => {
+      throw new Error("not enough conversation to compact");
+    };
+    await handleReplCommand("/undo", failing.ctx);
+    expect(failing.errors()).toContain("undo failed: nothing to undo");
+    await handleReplCommand("/compact", failing.ctx);
+    expect(failing.errors()).toContain("compact failed: not enough conversation to compact");
+  });
+
+  test("sanitizes dynamic values in plain command output", async () => {
+    const h = makeCommandContext({
+      changes: [{ path: "bad\x1b[31m\npath", added: 1, removed: 0, tool: "write" }],
+    });
+    h.ctx.runtime.cwd = "/work\x1b]52;c;Zg==\x07\nforged";
+    h.ctx.runtime.provider = "pro\x1b[2Jv";
+    h.ctx.runtime.model = "m\nnext";
+    h.ctx.agent.undo = async () => ({
+      restored: ["a\x1b[31m.txt\nnext"],
+      remaining: 0,
+    });
+    await handleReplCommand("/status", h.ctx);
+    await handleReplCommand("/diff", h.ctx);
+    await handleReplCommand("/undo", h.ctx);
+    const text = h.text();
+    expect(text).not.toContain("\x1b");
+    expect(text).not.toMatch(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/);
+    const lines = text.split("\n");
+    expect(lines).toContain("cwd: /work forged");
+    expect(lines).toContain("model: prov/m next");
+    expect(lines).toContain("bad path  +1 -0");
+    expect(lines).toContain("restored 1 file: a.txt next");
+  });
+
+  test("forwards abort signals to undo and compact operations", async () => {
+    const h = makeCommandContext();
+    const undoController = new AbortController();
+    let undoSignal: AbortSignal | undefined;
+    h.ctx.signal = undoController.signal;
+    h.ctx.agent.undo = (_count, signal) => {
+      undoSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new Error("undo cancelled")), { once: true });
+      });
+    };
+    const pendingUndo = handleReplCommand("/undo", h.ctx);
+    await Promise.resolve();
+    undoController.abort();
+    await pendingUndo;
+    expect(undoSignal).toBe(undoController.signal);
+    expect(undoSignal?.aborted).toBe(true);
+    expect(h.errors()).toContain("undo failed: undo cancelled");
+
+    const compactController = new AbortController();
+    let compactSignal: AbortSignal | undefined;
+    h.ctx.signal = compactController.signal;
+    h.ctx.agent.compact = (signal) => {
+      compactSignal = signal;
+      return new Promise((_resolve, reject) => {
+        signal?.addEventListener(
+          "abort",
+          () => reject(new Error("compact aborted")),
+          { once: true },
+        );
+      });
+    };
+    const pendingCompact = handleReplCommand("/compact", h.ctx);
+    await Promise.resolve();
+    compactController.abort();
+    await pendingCompact;
+    expect(compactSignal).toBe(compactController.signal);
+    expect(h.errors()).toContain("compact failed: compact aborted");
+  });
+
+  test("replSigintAction aborts busy work and closes on double press", () => {
+    let aborts = 0;
+    const abort = () => {
+      aborts++;
+    };
+    expect(
+      replSigintAction({ busy: true, now: 5000, lastSigint: 4999, abort }),
+    ).toEqual({ action: "abort", lastSigint: 0 });
+    expect(aborts).toBe(1);
+    const now = 1_000_000;
+    const first = replSigintAction({ busy: false, now, lastSigint: 0, abort });
+    expect(first).toEqual({ action: "hint", lastSigint: now });
+    expect(aborts).toBe(1);
+    expect(
+      replSigintAction({ busy: false, now: now + 1000, lastSigint: first.lastSigint, abort }),
+    ).toEqual({ action: "close", lastSigint: 0 });
+    expect(
+      replSigintAction({ busy: false, now: now + 3000, lastSigint: first.lastSigint, abort }),
+    ).toEqual({ action: "hint", lastSigint: now + 3000 });
+    expect(aborts).toBe(1);
+  });
+
+  test("handles /help, /clear, /exit and non-commands", async () => {
+    const h = makeCommandContext();
+    expect(await handleReplCommand("/help", h.ctx)).toBe("handled");
+    expect(h.text()).toContain("Commands:");
+    expect(await handleReplCommand("/clear", h.ctx)).toBe("handled");
+    expect(h.calls.cleared).toBe(1);
+    expect(h.text()).toContain("conversation cleared");
+    expect(await handleReplCommand("/exit", h.ctx)).toBe("exit");
+    expect(await handleReplCommand("/quit", h.ctx)).toBe("exit");
+    expect(await handleReplCommand("/nope", h.ctx)).toBe("not-command");
+    expect(await handleReplCommand("hello", h.ctx)).toBe("not-command");
   });
 });

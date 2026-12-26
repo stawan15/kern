@@ -1,10 +1,11 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
+import { formatContextUsage } from "../context.ts";
 import type { ModelFetchRequest, ModelListResult } from "../models.ts";
 import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
-import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
-import type { Effort } from "../types.ts";
+import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
+import type { Effort, Mode } from "../types.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -77,8 +78,167 @@ export async function clearReplConversation(opts: {
     opts.agent.setSession(next);
     opts.agent.setSessionId(providerSessionId(next.id));
   } else {
+    opts.runtime.session = undefined;
+    opts.agent.setSession(undefined);
     opts.agent.setSessionId(ephemeralProviderSessionId());
   }
+}
+
+export interface ReplCommandContext {
+  agent: Pick<
+    Agent,
+    "messages" | "getMode" | "setMode" | "getChanges" | "estimateContextTokens" | "compact" | "undo"
+  >;
+  runtime: ReplRuntime;
+  style: Style;
+  errorStyle?: Style;
+  out: (data: string) => void;
+  err: (data: string) => void;
+  clearConversation: () => Promise<void> | void;
+  signal?: AbortSignal;
+}
+
+export type ReplCommandResult = "handled" | "exit" | "not-command";
+
+/** Handles slash commands for the plain scrollback fallback. */
+export async function handleReplCommand(
+  input: string,
+  ctx: ReplCommandContext,
+): Promise<ReplCommandResult> {
+  const trimmed = input.trim();
+  if (!trimmed.startsWith("/")) return "not-command";
+  const space = trimmed.search(/\s/);
+  const command = space < 0 ? trimmed : trimmed.slice(0, space);
+  const arg = space < 0 ? "" : trimmed.slice(space + 1).trim();
+  const { agent, runtime, style, out, err } = ctx;
+  const errorStyle = ctx.errorStyle ?? style;
+  const reportError = (message: string) => err(formatError(message, errorStyle) + "\n");
+  const clean = (value: string) =>
+    sanitizeTerminalText(value)
+      .replace(/[\r\n\t]+/g, " ")
+      .trim();
+
+  switch (command) {
+    case "/exit":
+    case "/quit":
+      return "exit";
+    case "/help":
+      out(formatReplHelp(style));
+      return "handled";
+    case "/clear":
+      try {
+        await ctx.clearConversation();
+        out(style.muted("conversation cleared") + "\n");
+      } catch (error) {
+        reportError(errorMessage(error));
+      }
+      return "handled";
+    case "/mode": {
+      const value = arg.toLowerCase();
+      if (!value) {
+        out(style.muted(`mode: ${agent.getMode()} (use /mode auto|plan)`) + "\n");
+        return "handled";
+      }
+      if (value !== "auto" && value !== "plan") {
+        reportError("usage: /mode [auto|plan]");
+        return "handled";
+      }
+      agent.setMode(value as Mode);
+      out(
+        style.muted(
+          value === "plan"
+            ? "mode set to plan (read-only: read, grep and glob)"
+            : "mode set to auto (read, write, edit, bash, grep and glob)",
+        ) + "\n",
+      );
+      return "handled";
+    }
+    case "/status": {
+      const session = runtime.noSession
+        ? "disabled (--no-session)"
+        : (runtime.session?.id ?? "none");
+      const changes = agent.getChanges();
+      const limit = runtime.getContextLimit?.(runtime.provider, runtime.model);
+      const lines = [
+        `mode: ${agent.getMode()} (use /mode auto|plan)`,
+        `model: ${clean(runtime.provider)}/${clean(runtime.model)}`,
+        `cwd: ${clean(runtime.cwd)}`,
+        `session: ${clean(session)}`,
+        `messages: ${agent.messages.length}`,
+        `context: ${formatContextUsage(agent.estimateContextTokens(), limit)}`,
+        `effort: ${runtime.effort ?? "off (provider default)"}`,
+        `changed files: ${changes.length}`,
+      ];
+      out(lines.join("\n") + "\n");
+      return "handled";
+    }
+    case "/diff": {
+      const changes = agent.getChanges();
+      out(
+        changes.length > 0
+          ? changes
+              .map((change) => `${clean(change.path)}  +${change.added} -${change.removed}`)
+              .join("\n") + "\n"
+          : "No files changed in this session yet.\n",
+      );
+      return "handled";
+    }
+    case "/undo": {
+      let count = 1;
+      if (arg) {
+        if (!/^\d+$/.test(arg) || Number(arg) < 1 || Number(arg) > 50) {
+          reportError("usage: /undo [count 1..50]");
+          return "handled";
+        }
+        count = Number(arg);
+      }
+      try {
+        const result = await agent.undo(count, ctx.signal);
+        out(
+          `restored ${plural(result.restored.length, "file")}: ${result.restored.map(clean).join(", ")}\n`,
+        );
+        out(
+          `${result.remaining} undoable change${result.remaining === 1 ? "" : "s"} left in this session\n`,
+        );
+      } catch (error) {
+        reportError(`undo failed: ${errorMessage(error)}`);
+      }
+      return "handled";
+    }
+    case "/compact": {
+      try {
+        const result = await agent.compact(ctx.signal);
+        out(
+          `compacted ${plural(result.summarized, "older message")} (kept ${plural(result.kept, "message")}) | ~${result.before} -> ~${result.after} tokens\n`,
+        );
+      } catch (error) {
+        reportError(`compact failed: ${errorMessage(error)}`);
+      }
+      return "handled";
+    }
+    default:
+      return "not-command";
+  }
+}
+
+export type ReplSigintAction = "abort" | "close" | "hint";
+
+/** Decides what a plain-REPL SIGINT does: abort busy work or double-press exit. */
+export function replSigintAction(opts: {
+  busy: boolean;
+  now: number;
+  lastSigint: number;
+  abort: () => void;
+  doublePressMs?: number;
+}): { action: ReplSigintAction; lastSigint: number } {
+  if (opts.busy) {
+    opts.abort();
+    return { action: "abort", lastSigint: 0 };
+  }
+  if (opts.now - opts.lastSigint <= (opts.doublePressMs ?? 1500)) {
+    return { action: "close", lastSigint: 0 };
+  }
+  return { action: "hint", lastSigint: opts.now };
 }
 
 export async function runRepl(opts: ReplOptions): Promise<number> {
@@ -99,19 +259,22 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     closed = true;
   });
   rl.on("SIGINT", () => {
-    if (busy) {
-      lastSigint = 0;
-      controller?.abort();
+    const result = replSigintAction({
+      busy,
+      now: Date.now(),
+      lastSigint,
+      abort: () => controller?.abort(),
+    });
+    lastSigint = result.lastSigint;
+    if (result.action === "abort") {
       process.stdout.write("\n");
       return;
     }
-    const now = Date.now();
-    if (now - lastSigint <= 1500) {
+    if (result.action === "close") {
       process.stdout.write("\n");
       rl.close();
       return;
     }
-    lastSigint = now;
     process.stdout.write("\n" + opts.style.muted("Press Ctrl-C again to exit, or type /exit.") + "\n");
     prompt();
   });
@@ -151,28 +314,33 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       continue;
     }
     lastSigint = 0;
-    if (trimmed === "/exit" || trimmed === "/quit") {
-      rl.close();
-      break;
-    }
-    if (trimmed === "/help") {
-      process.stdout.write(formatReplHelp(opts.style));
-      prompt();
-      continue;
-    }
-    if (trimmed === "/clear") {
-      try {
-        await clearReplConversation({ runtime: opts.runtime, agent: opts.agent });
-        process.stdout.write(opts.style.muted("conversation cleared") + "\n");
-      } catch (error) {
-        process.stderr.write(formatError(errorMessage(error), errorStyle) + "\n");
-      }
-      prompt();
-      continue;
-    }
     if (trimmed.startsWith("/")) {
-      const command = sanitizeTerminalText(trimmed.split(/\s/)[0] ?? trimmed);
-      process.stdout.write(`${opts.style.warn("unknown command:")} ${command} (try /help)\n`);
+      busy = true;
+      controller = new AbortController();
+      let result: ReplCommandResult;
+      try {
+        result = await handleReplCommand(trimmed, {
+          agent: opts.agent,
+          runtime: opts.runtime,
+          style: opts.style,
+          errorStyle,
+          out: (data) => process.stdout.write(data),
+          err: (data) => process.stderr.write(data),
+          clearConversation: () => clearReplConversation({ runtime: opts.runtime, agent: opts.agent }),
+          signal: controller.signal,
+        });
+      } finally {
+        busy = false;
+        controller = undefined;
+      }
+      if (result === "exit") {
+        rl.close();
+        break;
+      }
+      if (result === "not-command") {
+        const command = sanitizeTerminalText(trimmed.split(/\s/)[0] ?? trimmed);
+        process.stdout.write(`${opts.style.warn("unknown command:")} ${command} (try /help)\n`);
+      }
       prompt();
       continue;
     }

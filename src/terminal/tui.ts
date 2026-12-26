@@ -76,6 +76,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/clear", description: "clear conversation and start a new session" },
   { name: "/provider", description: "open provider menu or switch provider/model" },
   { name: "/model", description: "pick or set model id" },
+  { name: "/mode", description: "show or set mode: auto or plan" },
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
@@ -101,6 +102,8 @@ export function commandCompletions(input: string): string[] {
 export function completeCommand(input: string): string | null {
   const matches = commandCompletions(input);
   if (matches.length === 0) return null;
+  const trimmedInput = input.trim();
+  if (matches.includes(trimmedInput)) return `${trimmedInput} `;
   if (matches.length === 1) return `${matches[0]} `;
   let prefix = matches[0] ?? "";
   for (const match of matches.slice(1)) {
@@ -657,26 +660,44 @@ export class TuiModel {
   }
 }
 
+export function setTuiMode(
+  ctx: {
+    agent: Pick<Agent, "getMode" | "setMode">;
+    info: TuiHeaderInfo;
+    model: TuiModel;
+  },
+  mode: Mode,
+): Mode {
+  ctx.agent.setMode(mode);
+  ctx.info.mode = mode;
+  ctx.model.addNotice({
+    title: `Mode: ${mode}`,
+    lines: [
+      mode === "plan"
+        ? "plan is read-only: read, grep and glob are available"
+        : "auto mode: read, write, edit, bash, grep and glob are available",
+      "shift+tab toggles auto/plan · /mode <auto|plan> sets it directly",
+    ],
+    footer: "esc to dismiss",
+    tone: mode === "plan" ? "warn" : "brand",
+  });
+  return mode;
+}
+
 export function toggleTuiMode(ctx: {
   agent: Pick<Agent, "getMode" | "setMode">;
   info: TuiHeaderInfo;
   model: TuiModel;
 }): Mode {
-  const next: Mode = ctx.agent.getMode() === "plan" ? "auto" : "plan";
-  ctx.agent.setMode(next);
-  ctx.info.mode = next;
-  ctx.model.addNotice({
-    title: `Mode: ${next}`,
-    lines: [
-      next === "plan"
-        ? "plan is read-only: read, grep and glob are available"
-        : "auto mode: read, write, edit, bash, grep and glob are available",
-      "shift+tab toggles auto/plan",
-    ],
-    footer: "esc to dismiss",
-    tone: next === "plan" ? "warn" : "brand",
-  });
-  return next;
+  return setTuiMode(ctx, ctx.agent.getMode() === "plan" ? "auto" : "plan");
+}
+
+/** Validates a /mode argument (empty means show current mode). */
+export function parseTuiModeArg(arg: string): Mode | null | undefined {
+  const value = arg.trim().toLowerCase();
+  if (!value) return undefined;
+  if (value === "auto" || value === "plan") return value;
+  return null;
 }
 
 export function applyTurnEvent(
@@ -1265,6 +1286,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/provider [name] [model]  connect/switch provider (menu)",
       "/provider add      open add-provider form",
       "/model [id]       pick/search models, S default, r refresh",
+      "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
       "/compact          summarize older messages to free context",
@@ -1292,6 +1314,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
 export interface TuiCommandAgent {
   readonly messages: readonly Message[];
   getMode(): Mode;
+  setMode(mode: Mode): void;
   setModel(model: string): void;
   setEffort(effort?: Effort): void;
   getChanges(): AgentChange[];
@@ -1643,6 +1666,30 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       } catch (error) {
         model.addError(errorMessage(error));
       }
+      return;
+    }
+    case "/mode": {
+      const next = parseTuiModeArg(arg);
+      if (next === null) {
+        model.addError("usage: /mode [auto|plan]");
+        return;
+      }
+      if (next === undefined) {
+        const current = agent.getMode();
+        model.addNotice({
+          title: `Mode: ${current}`,
+          lines: [
+            current === "plan"
+              ? "plan is read-only: read, grep and glob are available"
+              : "auto mode: read, write, edit, bash, grep and glob are available",
+            "use /mode auto or /mode plan",
+          ],
+          footer: "esc to dismiss",
+          tone: current === "plan" ? "warn" : "brand",
+        });
+        return;
+      }
+      setTuiMode({ agent, info, model }, next);
       return;
     }
     case "/effort": {
@@ -2004,6 +2051,41 @@ export function cancelClosesProviderMenu(
   return mode === "picker" && modelCount === 0;
 }
 
+/** Aborts an in-flight /undo prevalidation on Ctrl-C or TUI cleanup. */
+export class UndoAbortGuard {
+  private controller: AbortController | undefined;
+
+  begin(): AbortSignal {
+    this.controller = new AbortController();
+    return this.controller.signal;
+  }
+
+  abort(): void {
+    const controller = this.controller;
+    this.controller = undefined;
+    controller?.abort();
+  }
+
+  /** Handles keys while undoing: Ctrl-C aborts, all other keys are ignored. */
+  handleKey(keyName: string, undoing: boolean): "abort" | "skip" | null {
+    if (!undoing) return null;
+    if (keyName === "ctrl-c") {
+      this.abort();
+      return "abort";
+    }
+    return "skip";
+  }
+
+  /** Aborts any in-flight undo during terminal cleanup/exit. */
+  cleanup(): void {
+    this.abort();
+  }
+
+  finish(signal: AbortSignal): void {
+    if (this.controller?.signal === signal) this.controller = undefined;
+  }
+}
+
 export async function runTui(opts: TuiOptions): Promise<number> {
   const stdin = process.stdin;
   const stdout = process.stdout;
@@ -2036,7 +2118,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let restored = false;
   let clearing = false;
   let undoing = false;
-  let undoController: AbortController | undefined;
+  const undoGuard = new UndoAbortGuard();
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
   const exitPromise = new Promise<number>((resolve) => {
@@ -2201,8 +2283,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
-    undoController?.abort();
-    undoController = undefined;
+    undoGuard.cleanup();
     usagePoller?.dispose();
     stdin.off("data", onData);
     stdin.off("end", onEnd);
@@ -2481,15 +2562,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   async function undoConversation(count?: number): Promise<{ restored: string[]; remaining: number }> {
     if (undoing) throw new Error("undo already in progress");
     if (clearing || model.busy) throw new Error("cannot undo while a turn or operation is running");
-    const controller = new AbortController();
+    const signal = undoGuard.begin();
     undoing = true;
-    undoController = controller;
     model.busy = true;
     safeRender();
     try {
-      return await opts.agent.undo(count, controller.signal);
+      return await opts.agent.undo(count, signal);
     } finally {
-      if (undoController === controller) undoController = undefined;
+      undoGuard.finish(signal);
       undoing = false;
       model.busy = false;
       if (!finished) safeRender();
@@ -2596,10 +2676,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         }
         continue;
       }
-      if (undoing) {
-        if (key.name === "ctrl-c") undoController?.abort();
-        continue;
-      }
+      if (undoGuard.handleKey(key.name, undoing) !== null) continue;
       if (switchingProvider || sessionBusy) continue;
       if (sessionMenu) {
         const result = sessionMenu.handleKey(key);

@@ -117,10 +117,13 @@ test("Windows keychain uses encoded PowerShell scripts and stdin for secrets", (
     return Buffer.from(args[index + 1] ?? "", "base64").toString("utf16le");
   };
   expect(fake.calls[0]?.command).toBe("powershell.exe");
-  expect(fake.calls[0]?.input).toBe("OPENAI_API_KEY\n");
-  expect(decode(fake.calls[0]?.args ?? [])).toContain("CredReadW");
+  expect(fake.calls[0]?.input).toBe("kern\nOPENAI_API_KEY\n");
+  const getScript = decode(fake.calls[0]?.args ?? []);
+  expect(getScript).toContain("CredReadW");
+  expect(getScript).toContain("$service + \":\" + $account");
+  expect(getScript).not.toContain("\"kern:\"");
   expect(decode(fake.calls[1]?.args ?? [])).toContain("CredWriteW");
-  expect(fake.calls[1]?.input).toBe(`OPENAI_API_KEY\n${secret}`);
+  expect(fake.calls[1]?.input).toBe(`kern\nOPENAI_API_KEY\n${secret}`);
   expect(fake.calls[1]?.args.join(" ")).not.toContain(secret);
   expect(fake.calls[1]?.args.join(" ")).not.toContain("-Command");
   const failedGet = new SystemKeychain({
@@ -137,7 +140,7 @@ test("Windows keychain batches lookups in one encoded PowerShell call", () => {
     ["ANTHROPIC_API_KEY", "sk-batch-b"],
   ]);
   const fake = runner((_command, _args, input) => {
-    const lines = (input ?? "").trimEnd().split(/\r?\n/);
+    const lines = (input ?? "").trimEnd().split(/\r?\n/).slice(1);
     const out = lines
       .map((account) => {
         const value = values.get(account);
@@ -150,12 +153,13 @@ test("Windows keychain batches lookups in one encoded PowerShell call", () => {
   const got = keychain.getMany([...accounts, "OPENAI_API_KEY"]);
   expect(fake.calls).toHaveLength(1);
   expect(fake.calls[0]?.command).toBe("powershell.exe");
-  expect(fake.calls[0]?.input).toBe(`${accounts.join("\n")}\n`);
+  expect(fake.calls[0]?.input).toBe(`kern\n${accounts.join("\n")}\n`);
   const args = fake.calls[0]?.args ?? [];
   const encoded = args[args.indexOf("-EncodedCommand") + 1] ?? "";
   const script = Buffer.from(encoded, "base64").toString("utf16le");
   expect(script).toContain("ToBase64String");
   expect(script).toContain("CredReadW");
+  expect(script).toContain("$service + \":\" + $account");
   expect(args.join(" ")).not.toContain("sk-batch-a");
   expect(got.OPENAI_API_KEY).toBe("sk-batch-a");
   expect(got.ANTHROPIC_API_KEY).toBe("sk-batch-b");
@@ -180,6 +184,43 @@ test("Windows keychain batches lookups in one encoded PowerShell call", () => {
   expect(() => mismatch.getMany(["OPENAI_API_KEY", "ANTHROPIC_API_KEY"])).toThrow(
     "could not read API key",
   );
+  const emptyStdout = new SystemKeychain({
+    platform: "win32",
+    run: () => ({ status: 0, stdout: "", stderr: "" }),
+  });
+  expect(() => emptyStdout.getMany(["OPENAI_API_KEY"])).toThrow("could not read API key");
+  const invalidBase64 = new SystemKeychain({
+    platform: "win32",
+    run: () => ({ status: 0, stdout: "not valid!!\n", stderr: "" }),
+  });
+  expect(() => invalidBase64.getMany(["OPENAI_API_KEY"])).toThrow("could not read API key");
+  const nonCanonical = new SystemKeychain({
+    platform: "win32",
+    run: () => ({ status: 0, stdout: "AB==\n", stderr: "" }),
+  });
+  expect(() => nonCanonical.getMany(["OPENAI_API_KEY"])).toThrow("could not read API key");
+
+  const customFake = runner((_command, args, input) => {
+    if (!input?.startsWith("other\n")) return { status: 0, stdout: "", stderr: "" };
+    const index = args.indexOf("-EncodedCommand");
+    const script = Buffer.from(args[index + 1] ?? "", "base64").toString("utf16le");
+    if (script.includes("ToBase64String")) {
+      return {
+        status: 0,
+        stdout: Buffer.from("sk-custom", "utf8").toString("base64") + "\n",
+        stderr: "",
+      };
+    }
+    if (input.endsWith("sk-custom")) return { status: 0, stdout: "", stderr: "" };
+    return { status: 0, stdout: "sk-custom", stderr: "" };
+  });
+  const custom = new SystemKeychain({ platform: "win32", run: customFake.run, service: "other" });
+  expect(custom.get("OPENAI_API_KEY")).toBe("sk-custom");
+  expect(customFake.calls[0]?.input).toBe("other\nOPENAI_API_KEY\n");
+  custom.set("OPENAI_API_KEY", "sk-custom");
+  expect(customFake.calls[1]?.input).toBe("other\nOPENAI_API_KEY\nsk-custom");
+  expect(custom.getMany(["OPENAI_API_KEY"])).toEqual({ OPENAI_API_KEY: "sk-custom" });
+  expect(customFake.calls[2]?.input).toBe("other\nOPENAI_API_KEY\n");
 });
 
 test("macOS and Linux getMany fall back to per-account lookups", () => {
