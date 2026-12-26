@@ -19,7 +19,9 @@ import {
   osc52Copy,
   providerMenuCloseAction,
   renderTuiFrame,
+  parseTuiModeArg,
   runTuiCommand,
+  setTuiMode,
   setTuiModel,
   setupBlocksTurn,
   shouldUseTui,
@@ -639,12 +641,14 @@ test("TuiModel switches modes with shift-tab and supports multiline entry", () =
 });
 
 test("slash command completion and hint helpers", () => {
-  expect(commandCompletions("/m")).toEqual(["/model"]);
+  expect(commandCompletions("/m")).toEqual(["/model", "/mode"]);
   expect(commandCompletions("/s")).toEqual(["/status", "/sessions", "/sandbox"]);
   expect(commandCompletions("hello")).toEqual([]);
   expect(commandCompletions("/model x")).toEqual([]);
-  expect(completeCommand("/m")).toBe("/model ");
-  expect(completeCommand("/mod")).toBe("/model ");
+  expect(completeCommand("/m")).toBe("/mode");
+  expect(completeCommand("/mod")).toBe("/mode");
+  expect(completeCommand("/mode")).toBe("/mode ");
+  expect(completeCommand("/model")).toBe("/model ");
   expect(completeCommand("/s")).toBe("/status ");
   expect(completeCommand("/p")).toBe("/provider ");
   expect(completeCommand("/u")).toBe("/usage ");
@@ -749,7 +753,7 @@ test("renderTuiFrame shows active tool and retry wait status while busy", () => 
   model.activeTool = undefined;
   model.setInput("/m");
   const hint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
-  expect(hint.lines[15]).toContain("/model - pick or set model id");
+  expect(hint.lines[15]).toContain("/model /mode");
   model.setInput("/zzz");
   const noHint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
   expect(noHint.lines[15]).toContain("? /help for commands");
@@ -801,6 +805,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     finish: [] as number[],
     cleared: 0,
     written: [] as string[],
+    modes: [] as Mode[],
   };
   const runtime: ReplRuntime = {
     cwd: "/work",
@@ -834,6 +839,10 @@ function makeCommandContext(options: CommandContextOptions = {}) {
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
     getMode: () => modeState.mode,
+    setMode: (next) => {
+      modeState.mode = next;
+      calls.modes.push(next);
+    },
     setModel: (next) => calls.models.push(next),
     setEffort: (next) => calls.efforts.push(next),
     getChanges: () => changes,
@@ -939,6 +948,17 @@ test("toggleTuiMode flips only auto/plan and updates agent, header and notice", 
   expect(modeState.mode).toBe("auto");
   expect(infoCopy.mode).toBe("auto");
   expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: auto" });
+
+  expect(setTuiMode({ agent, info: infoCopy, model }, "plan")).toBe("plan");
+  expect(modeState.mode).toBe("plan");
+  expect(infoCopy.mode).toBe("plan");
+  expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: plan" });
+  expect(setTuiMode({ agent, info: infoCopy, model }, "auto")).toBe("auto");
+  expect(modeState.mode).toBe("auto");
+  expect(parseTuiModeArg("")).toBeUndefined();
+  expect(parseTuiModeArg("PLAN")).toBe("plan");
+  expect(parseTuiModeArg("auto")).toBe("auto");
+  expect(parseTuiModeArg("other")).toBeNull();
 });
 
 test("applyTurnEvent reduces streamed text, tool status, receipts and errors", () => {
@@ -1110,6 +1130,20 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
   await runTuiCommand("/sandbox off", h.ctx);
   expect(h.runtime.bashSandbox).toBe(false);
   expect(h.calls.sandbox).toEqual([true, false]);
+
+  await runTuiCommand("/mode", h.ctx);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: auto" });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("use /mode auto or /mode plan");
+  await runTuiCommand("/mode plan", h.ctx);
+  expect(h.calls.modes).toEqual(["plan"]);
+  expect(h.info.mode).toBe("plan");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("plan is read-only");
+  await runTuiCommand("/mode AUTO", h.ctx);
+  expect(h.calls.modes).toEqual(["plan", "auto"]);
+  expect(h.info.mode).toBe("auto");
+  await runTuiCommand("/mode other", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /mode [auto|plan]");
+  expect(h.calls.modes).toEqual(["plan", "auto"]);
 
   await runTuiCommand("/clear", h.ctx);
   expect(h.calls.cleared).toBe(1);
@@ -1905,10 +1939,12 @@ test("TUI commands are unique and /help lists /compact once", async () => {
   const names = TUI_COMMANDS.map((command) => command.name);
   expect(new Set(names).size).toBe(names.length);
   expect(TUI_COMMANDS.filter((command) => command.name === "/compact")).toHaveLength(1);
+  expect(TUI_COMMANDS.filter((command) => command.name === "/mode")).toHaveLength(1);
   const h = makeCommandContext();
   await runTuiCommand("/help", h.ctx);
   const lines = lastNoticeLines(h.model);
   expect(lines.filter((line) => line.includes("/compact"))).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("/mode "))).toHaveLength(1);
 });
 
 test("TuiModel loadConversation rebuilds transcript from resumed messages", () => {

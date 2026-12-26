@@ -429,6 +429,11 @@ export function formatReplHelp(style: Style): string {
     [
       style.bold(style.brand("Commands:")),
       row("/help", "show this help"),
+      row("/mode", "show or set mode: auto or plan"),
+      row("/status", "show mode, model, session, messages and context estimate"),
+      row("/diff", "show files changed by write/edit this session"),
+      row("/undo", "restore files from checkpoints before write/edit"),
+      row("/compact", "summarize older messages to free context"),
       row("/clear", "clear the conversation and start a new session"),
       row("/exit", "quit (also /quit)"),
       style.muted("End a line with \\ to continue on the next line."),

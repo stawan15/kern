@@ -243,6 +243,8 @@ Interactive TUI commands:
   (fetches its model list on explicit request; type to filter, `r` refreshes
   bypassing cache, `S` saves the selected model as the provider default) or
   set a model id directly for this run
+- `/mode [auto|plan]` — show the current mode or set `auto`/`plan` directly
+  (same two modes as `Shift+Tab`)
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
 - `/status` — mode, model, session, messages, context estimate and local usage
   summary
@@ -260,11 +262,15 @@ Interactive TUI commands:
 - `/sandbox [on|off]` — toggle the bash filesystem sandbox
 - `/exit`, `/quit` — leave Kern
 
-The plain scrollback fallback keeps `/help`, `/clear`, `/exit` and `/quit`.
+The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
+`/diff`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit` (interactive
+overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
+`/sandbox` remain full-screen TUI commands).
 
 Full-screen TUI keys:
 
-- `Shift+Tab` toggles between only two modes: `auto` and `plan`
+- `Shift+Tab` toggles between only two modes: `auto` and `plan`; `/mode
+  [auto|plan]` shows or sets the mode directly
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
 - `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit by grapheme cluster
@@ -489,6 +495,8 @@ every turn ends with a quiet receipt:
   ok  3.2s  3 tools  2.4k in / 412 out
 ```
 
+Scrollback commands cover `/mode`, `/status`, `/diff`, `/undo`, `/compact`,
+`/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII.
 Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
 `assets/`:
 
@@ -505,7 +513,8 @@ Only two modes exist:
   message and the model is told to produce a plan instead. `read`, `grep` and
   `glob` still work.
 
-In the TUI, `Shift+Tab` switches between them. The system prompt follows the
+In the TUI, `Shift+Tab` (or `/mode [auto|plan]`) switches between them; the
+plain scrollback fallback uses `/mode [auto|plan]`. The system prompt follows the
 user's instructions: changes happen when asked; questions, reviews and advice
 get recommendations instead of unrequested edits or mutating commands.
 
