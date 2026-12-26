@@ -488,6 +488,85 @@ describe("agent loop", () => {
     expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("S=0\n");
   });
 
+  test("undo can be aborted during prevalidation without changing files", async () => {
+    const file = path.join(workspace, "a.txt");
+    await fs.writeFile(file, "old\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "new\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "edit");
+    const controller = new AbortController();
+    const pending = agent.undo(1, controller.signal);
+    controller.abort();
+    await expect(pending).rejects.toThrow("undo cancelled");
+    expect(await fs.readFile(file, "utf8")).toBe("new\n");
+    expect(agent.getUndoCount()).toBe(1);
+    await agent.undo();
+    expect(await fs.readFile(file, "utf8")).toBe("old\n");
+    const aborted = new AbortController();
+    aborted.abort();
+    await expect(agent.undo(1, aborted.signal)).rejects.toThrow("undo cancelled");
+  });
+
+  test("undo keeps only the newest 50 checkpoints", async () => {
+    const calls = Array.from({ length: 55 }, (_, index) => ({
+      type: "tool_call" as const,
+      call: {
+        id: `c${index}`,
+        name: "write",
+        arguments: JSON.stringify({ path: `f${index}.txt`, content: `v${index}\n` }),
+      },
+    }));
+    const provider = new ScriptedProvider([
+      { events: calls },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "write many");
+    expect(agent.getUndoCount()).toBe(50);
+    const result = await agent.undo(50);
+    expect(result).toEqual({
+      restored: Array.from({ length: 50 }, (_, index) => `f${54 - index}.txt`),
+      remaining: 0,
+    });
+    for (let index = 0; index < 5; index++) {
+      await expect(fs.stat(path.join(workspace, `f${index}.txt`))).resolves.toBeTruthy();
+    }
+    for (let index = 5; index < 55; index++) {
+      await expect(fs.stat(path.join(workspace, `f${index}.txt`))).rejects.toThrow();
+    }
+  });
+
+  test("undo skips snapshots for files larger than 2 MB", async () => {
+    const file = path.join(workspace, "big.bin");
+    await fs.writeFile(file, Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          {
+            type: "tool_call",
+            call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "big.bin", content: "small\n" }) },
+          },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    await collect(agent, "overwrite big");
+    expect(agent.getUndoCount()).toBe(0);
+    expect(await fs.readFile(file, "utf8")).toBe("small\n");
+    await expect(agent.undo()).rejects.toThrow("nothing to undo");
+  });
+
   test("sensitive and plan-mode edits do not create checkpoints", async () => {
     await fs.writeFile(path.join(workspace, ".env"), "SECRET=one\n");
     const provider = new ScriptedProvider([

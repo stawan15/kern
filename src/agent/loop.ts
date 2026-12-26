@@ -314,9 +314,13 @@ export class Agent {
     }
   }
 
-  async undo(count = 1): Promise<{ restored: string[]; remaining: number }> {
+  async undo(
+    count = 1,
+    signal?: AbortSignal,
+  ): Promise<{ restored: string[]; remaining: number }> {
     if (this.mode === "plan") throw new Error("undo is not available in plan mode");
     if (!Number.isInteger(count) || count < 1) throw new Error("undo count must be a positive integer");
+    if (signal?.aborted) throw new Error("undo cancelled");
     if (this.undoInFlight) throw new Error("undo already in progress");
     if (this.undoStack.length === 0) throw new Error("nothing to undo");
     this.undoInFlight = true;
@@ -331,11 +335,13 @@ export class Agent {
           throw new Error(`undo: ${entry.rel} is a sensitive path; enable sensitive access first`);
         }
         const full = await resolveWorkspacePath(this.opts.cwd, entry.rel);
+        if (signal?.aborted) throw new Error("undo cancelled");
         if (epoch !== this.undoEpoch) {
           throw new Error("undo cancelled: conversation changed");
         }
         resolved.push({ entry, full });
       }
+      if (signal?.aborted) throw new Error("undo cancelled");
       if (epoch !== this.undoEpoch) {
         throw new Error("undo cancelled: conversation changed");
       }

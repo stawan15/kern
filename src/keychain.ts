@@ -10,6 +10,7 @@ import { ConfigError } from "./providers/errors.ts";
 export interface KeychainBackend {
   get(account: string): string | undefined;
   set(account: string, secret: string): void;
+  getMany?(accounts: readonly string[]): Record<string, string | undefined>;
 }
 
 export interface CommandResult {
@@ -51,7 +52,7 @@ function powershellArgs(script: string): string[] {
   return ["-NoProfile", "-NonInteractive", "-EncodedCommand", encoded];
 }
 
-function windowsScript(mode: "get" | "set"): string {
+function windowsScript(mode: "get" | "set" | "getMany"): string {
   const type = `Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
@@ -98,6 +99,19 @@ public static class KernCredential {
 $account = [Console]::In.ReadLine()
 if (-not $account) { exit 2 }
 [Console]::Out.Write([KernCredential]::Get("kern:" + $account))`;
+  }
+  if (mode === "getMany") {
+    return `${type}
+$accounts = New-Object System.Collections.Generic.List[string]
+while ($true) {
+  $line = [Console]::In.ReadLine()
+  if ($null -eq $line) { break }
+  if ($line.Length -gt 0) { $accounts.Add($line) }
+}
+foreach ($account in $accounts) {
+  $value = [KernCredential]::Get("kern:" + $account)
+  [Console]::Out.WriteLine([System.Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($value)))
+}`;
   }
   return `${type}
 $account = [Console]::In.ReadLine()
@@ -171,6 +185,40 @@ export class SystemKeychain implements KeychainBackend {
     throw new ConfigError(`OS keychain is not supported on ${this.platform}`);
   }
 
+  getMany(accounts: readonly string[]): Record<string, string | undefined> {
+    validateService(this.service);
+    const names = [...new Set(accounts)].map(validateAccount);
+    const values: Record<string, string | undefined> = Object.create(null);
+    if (names.length === 0) return values;
+    if (this.platform === "win32") {
+      const result = this.run(
+        "powershell.exe",
+        powershellArgs(windowsScript("getMany")),
+        `${names.join("\n")}\n`,
+      );
+      if (result.error || result.status === null) {
+        throw new ConfigError("Windows Credential Manager command is not available");
+      }
+      if (result.status !== 0) {
+        throw new ConfigError("could not read API key from Windows Credential Manager");
+      }
+      const lines = result.stdout.replace(/\r?\n$/, "").split(/\r?\n/);
+      if (lines.length !== names.length) {
+        throw new ConfigError("could not read API key from Windows Credential Manager");
+      }
+      for (let index = 0; index < names.length; index++) {
+        const name = names[index]!;
+        const line = lines[index] ?? "";
+        if (!line) continue;
+        const value = Buffer.from(line, "base64").toString("utf8");
+        if (value.length > 0) values[name] = value;
+      }
+      return values;
+    }
+    for (const name of names) values[name] = this.get(name);
+    return values;
+  }
+
   set(account: string, secret: string): void {
     const name = validateAccount(account);
     const service = validateService(this.service);
@@ -232,10 +280,22 @@ export function withKeychainEnv(
 ): { env: Record<string, string | undefined>; secrets: string[] } {
   const env = { ...baseEnv };
   const secrets: string[] = [];
-  for (const name of providerKeyEnvNames(customProviders)) {
+  const missing = providerKeyEnvNames(customProviders).filter((name) => {
     const existing = env[name];
-    if (typeof existing === "string" && existing.trim().length > 0) continue;
-    const value = keychain.get(name)?.trim();
+    return !(typeof existing === "string" && existing.trim().length > 0);
+  });
+  let fetched: Record<string, string | undefined> | undefined;
+  if (missing.length > 0 && typeof keychain.getMany === "function") {
+    fetched = keychain.getMany(missing);
+  }
+  for (const name of missing) {
+    const raw =
+      fetched !== undefined
+        ? Object.hasOwn(fetched, name)
+          ? fetched[name]
+          : undefined
+        : keychain.get(name);
+    const value = raw?.trim();
     if (!value) continue;
     env[name] = value;
     if (!secrets.includes(value)) secrets.push(value);
