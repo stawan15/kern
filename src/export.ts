@@ -150,7 +150,7 @@ export async function exportTranscript(
   // Open without truncating, tighten permissions before writing, and only then
   // replace the contents so an overwrite never exposes the transcript under
   // broader permissions and a chmod failure leaves the old file intact.
-  const handle = await fs.open(fullPath, "a+", 0o600);
+  const handle = await fs.open(fullPath, "a", 0o600);
   try {
     await handle.chmod(0o600);
     await handle.truncate(0);
