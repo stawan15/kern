@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   lists directories with sorting/paging/sensitive-entry skipping, `bash`
   supports workspace-confined `workdir` (including sandboxed runs), and `grep`
   supports `literal: true` plain-text matching.
+- GitHub Pages deployment workflow (`.github/workflows/pages.yml`) publishing
+  `site/` at https://stawan15.github.io/kern/ with canonical/OG URLs updated.
 - Static product landing page under `site/`: editorial dark and warm-paper
   design with serif display typography, terminal and question-tool hero
   composition, scrolling capability ticker, bento feature grid, workflow and

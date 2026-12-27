@@ -79,7 +79,9 @@ test("landing page install command is safe, complete and targets the public rele
 
 test("landing page is self-contained and makes no third-party runtime requests", () => {
   expect(html).not.toMatch(/<script[^>]+src=["']https?:/i);
-  expect(html).not.toMatch(/<link[^>]+href=["']https?:/i);
+  // Only the canonical <link> may carry an absolute URL; no external styles,
+  // fonts, preloads or icon links.
+  expect(html).not.toMatch(/<link(?![^>]*rel=["']canonical["'])[^>]+href=["']https?:/i);
   expect(html).not.toMatch(/<iframe\b/i);
   expect(html).not.toMatch(/\bsrc=["']https?:/i);
   expect(html).not.toMatch(/@import\s+url\(/i);
@@ -105,7 +107,8 @@ test("landing page is self-contained and makes no third-party runtime requests",
   for (const link of externalLinks) {
     expect(
       link.startsWith("https://github.com/stawan15/kern") ||
-        link.startsWith("https://raw.githubusercontent.com/stawan15/kern/"),
+        link.startsWith("https://raw.githubusercontent.com/stawan15/kern/") ||
+        link === "https://stawan15.github.io/kern/",
     ).toBe(true);
   }
 });
@@ -137,6 +140,8 @@ test("landing page metadata, assets and references are internally consistent", (
   expect(html).toContain('property="og:image:width" content="1200"');
   expect(html).toContain('property="og:image:height" content="630"');
   expect(html).toContain('property="og:image:alt"');
+  expect(html).toContain('rel="canonical" href="https://stawan15.github.io/kern/"');
+  expect(html).toContain('property="og:url" content="https://stawan15.github.io/kern/"');
   expect(html).toContain('name="twitter:image:alt"');
   expect(html).toContain("https://raw.githubusercontent.com/stawan15/kern/main/site/assets/og-image.png");
 
