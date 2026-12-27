@@ -361,8 +361,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 ## Non-goals for v0.1
 No MCP, extensions, skills, images, subagents inside the harness, multiple
 session tabs, configurable themes, permission prompt UI, general mouse
-interaction beyond wheel scrolling, streaming markdown AST, web UI, package
-manager installers, or releases. Keep the core understandable in one sitting.
+interaction beyond wheel scrolling, streaming markdown AST, web UI, or
+package manager installers. Tagged standalone binary releases and their
+verification workflow are prepared from `CHANGELOG.md`, `scripts/`, and
+`.github/workflows/release.yml`; keep the core understandable in one sitting.
 
 ## Workflow and subagent roles
 Repository workflow: **plan → process → MR → review → approve → merge**.
@@ -436,6 +438,10 @@ Role definitions live in `.opencode/agents/`:
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
 - [x] GitHub Actions CI workflow (linux/macos/windows) and GitLab MR review flow.
+- [x] Release preparation: `CHANGELOG.md`, `docs/release.md` checklist,
+  cross-platform `release:artifacts` script, release-notes extractor and
+  tag-triggered GitHub release workflow with SHA-256 checksums (tagging and
+  publishing require explicit approval).
 
 ## Acceptance criteria
 1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a

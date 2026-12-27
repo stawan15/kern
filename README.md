@@ -14,7 +14,58 @@ no update checks.
 
 ## Requirements
 
-- [Bun](https://bun.sh) 1.3+ (developed on Bun 1.4)
+- [Bun](https://bun.sh) 1.3+ (developed on Bun 1.4) for running from source and
+  building; prebuilt release binaries are standalone and do not need Bun.
+
+## Install a prebuilt binary
+
+GitHub releases for `v*` tags attach standalone binaries and `SHA256SUMS`:
+
+| platform | asset |
+| --- | --- |
+| macOS arm64 | `kern-darwin-arm64` |
+| macOS x64 | `kern-darwin-x64` |
+| Linux x64 | `kern-linux-x64` |
+| Linux arm64 | `kern-linux-arm64` |
+| Windows x64 | `kern-windows-x64.exe` |
+
+Download the asset for your platform plus `SHA256SUMS`, verify the checksum,
+then make the binary executable and put it on `PATH`:
+
+```sh
+# Linux (replace the asset name for arm64)
+grep kern-linux-x64 SHA256SUMS > kern-linux-x64.sha256
+sha256sum -c kern-linux-x64.sha256
+chmod +x kern-linux-x64
+mkdir -p ~/.local/bin
+mv kern-linux-x64 ~/.local/bin/kern
+# ensure ~/.local/bin is on PATH
+
+# macOS (replace the asset name for x64)
+grep kern-darwin-arm64 SHA256SUMS > kern-darwin-arm64.sha256
+shasum -a 256 -c kern-darwin-arm64.sha256
+chmod +x kern-darwin-arm64
+mkdir -p ~/.local/bin
+mv kern-darwin-arm64 ~/.local/bin/kern
+# ensure ~/.local/bin is on PATH
+```
+
+```powershell
+# Windows PowerShell (run in the folder containing the downloads)
+$expected = ((Select-String -Path .\SHA256SUMS -Pattern 'kern-windows-x64\.exe').Line -split '\s+')[0]
+$actual = (Get-FileHash .\kern-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected) { throw "SHA-256 mismatch" }
+```
+
+```sh
+kern --version
+```
+
+Release binaries are built by `.github/workflows/release.yml` on `v*` pushed
+tags; the publish job is skipped for `workflow_dispatch` and for non-tag refs.
+`workflow_dispatch` builds workflow artifacts without publishing. If the
+repository is private, release downloads follow repository visibility. See
+`docs/release.md` for the maintainer release checklist.
 
 ## Quick start
 
@@ -43,11 +94,18 @@ One-shot, pipe-friendly mode (final answer on stdout, tool activity on stderr):
 bun run src/cli.ts -p "summarize this repo"
 ```
 
-Build a standalone binary:
+Build a standalone binary for the current platform:
 
 ```sh
 bun run build
 ./dist/kern --help
+```
+
+Build release artifacts for all supported targets into `dist/release/`
+(binaries plus `SHA256SUMS`):
+
+```sh
+bun run release:artifacts
 ```
 
 ## Providers
@@ -408,7 +466,9 @@ service `kern` and the env var name (for example `OPENAI_API_KEY`) as account,
 are never written to `providers.json`/`config.json`/session files, and secrets
 never appear in error messages. If saving fails after a successful connect, the
 key stays in memory for the session and an error is shown. If the platform
-command is unavailable, enabling keychain fails with a clear error.
+command is unavailable, enabling keychain fails with a clear error. Automated tests use fake command runners
+for the OS keychain backends; see `docs/release.md` for manual per-platform
+smoke checks before a release.
 
 ### Context management
 
