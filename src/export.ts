@@ -148,10 +148,11 @@ export async function exportTranscript(
   });
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
   if (process.platform === "win32") {
-    // Windows mode bits are best-effort and Bun's ftruncate on an append handle
-    // returns EPERM; write normally and keep chmod as best-effort metadata.
+    // Windows mode bits are best-effort metadata (not NTFS read ACLs) and
+    // Bun's ftruncate on an append handle returns EPERM; write normally and
+    // do not fail an already-written export if chmod is unsupported.
     await fs.writeFile(fullPath, markdown, { encoding: "utf8", mode: 0o600 });
-    await fs.chmod(fullPath, 0o600);
+    await fs.chmod(fullPath, 0o600).catch(() => {});
   } else {
     // Open without truncating, tighten permissions before writing, and only
     // then replace the contents so an overwrite never exposes the transcript
