@@ -1251,7 +1251,7 @@ describe("grep and glob search tools", () => {
   });
 
 describe("bash sandbox wrapper", () => {
-  test("builds sandbox-exec and bwrap launches and errors clearly when unavailable", () => {
+  test("builds sandbox-exec and bwrap launches and errors clearly when unavailable", async () => {
     const workspaceReal = realpathSync(workspace);
     const darwin = createSandboxLaunch("echo hi", workspace, "darwin", () => "/usr/bin/sandbox-exec");
     expect(darwin).toMatchObject({ file: "/usr/bin/sandbox-exec", kind: "sandbox-exec" });
@@ -1270,8 +1270,10 @@ describe("bash sandbox wrapper", () => {
     expect(linux.args).toContain(workspaceReal);
 
     const subCwd = path.join(workspace, "sub");
+    await fs.mkdir(subCwd, { recursive: true });
+    const subReal = realpathSync(subCwd);
     const subLaunch = createSandboxLaunch("bun test", workspace, "linux", () => "/usr/bin/bwrap", subCwd);
-    expect(subLaunch.args[subLaunch.args.indexOf("--chdir") + 1]).toBe(subCwd);
+    expect(subLaunch.args[subLaunch.args.indexOf("--chdir") + 1]).toBe(subReal);
     expect(subLaunch.args).toContain(workspaceReal);
 
     expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("sandbox-exec");

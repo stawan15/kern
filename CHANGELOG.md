@@ -23,7 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   during concurrent read-only batches.
 - `/export [path]` command (TUI and plain scrollback): writes a redacted
   Markdown transcript inside the workspace (default
-  \`kern-transcript-<session>.md\`, written 0600, workspace/sensitive-path
+  `kern-transcript-<session>.md`, written 0600, workspace/sensitive-path
   checks enforced).
 - Tool harness upgrades: JSON-schema argument validation before execution
   (types, required fields, nested arrays/objects, unknown keys), `read` now
@@ -51,6 +51,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- CI cancels superseded branch/PR runs while never cancelling in-progress runs
+  on `main`.
 - Made the GitHub repository public and documented the curl one-command
   installer; release assets and the raw install script are downloadable without
   authentication.
