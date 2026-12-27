@@ -6,6 +6,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Interactive `question` tool for structured clarification in the full-screen
+  TUI (single/multiple choice, automatic free-form answer row, Esc dismissal,
+  Ctrl-C interrupt, panel scrolling with PgUp/PgDn or mouse wheel, adaptive
+  narrow-width hints). Advertised only when an interactive question host is
+  available; headless and plain scrollback runs keep the six core tools.
+- Stronger tool-use system prompt guidance and clearer tool descriptions
+  (search before read, read before edit, batch independent calls, dedicated
+  file tools over shell edits, `timeout_ms` for long commands, verify results).
+
 ## [0.1.0] - 2026-12-27
 
 First v0.1.0 release of Kern, a small, clean coding harness for the terminal.

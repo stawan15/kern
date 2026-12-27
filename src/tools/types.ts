@@ -1,5 +1,7 @@
 import type { Mode, ToolSchema } from "../types.ts";
 
+import type { AskUser } from "./question.ts";
+
 export interface ToolContext {
   cwd: string;
   mode: Mode;
@@ -10,6 +12,8 @@ export interface ToolContext {
   allowSensitive?: boolean;
   /** Run bash inside the platform sandbox (opt-in). */
   sandbox?: boolean;
+  /** Ask the user a structured question when the interface supports it. */
+  askUser?: AskUser;
 }
 
 export interface ToolResult {

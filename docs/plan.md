@@ -2,19 +2,20 @@
 
 ## What we are building
 **Kern** is a small, clean coding harness for the terminal. It takes a plain
-problem statement, streams an answer, and uses six tools to read, write, edit,
-run code and search (`grep`/`glob`) in the current project. The feel is
-Pi-like minimalism with a clean full-screen terminal UI on interactive TTYs
-(inspired by Antigravity CLI) and a plain ASCII scrollback fallback for
+problem statement, streams an answer, and uses six core tools to read, write,
+edit, run code and search (`grep`/`glob`), plus an interactive `question` tool
+in the TUI to clarify requirements with the user, in the current project. The
+feel is Pi-like minimalism with a clean full-screen terminal UI on interactive
+TTYs (inspired by Antigravity CLI) and a plain ASCII scrollback fallback for
 pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no telemetry.
 
 ## North star
 - **Quiet shell, useful work.** The full-screen TUI keeps branding, transcript,
   input and status in one calm frame; the scrollback fallback keeps `> `, tool
   activity and assistant text in normal terminal history.
-- **Small and honest.** A minimal system prompt, six tools, one visible agent
-  loop, explicit errors, and no hidden upgrades, analytics or background
-  network calls.
+- **Small and honest.** A minimal system prompt, six core tools plus TUI
+  `question`, one visible agent loop, explicit errors, and no hidden upgrades,
+  analytics or background network calls.
 - **Responsive by construction.** The TUI redraws its layout on resize/tiling;
   the scrollback fallback naturally reflows in normal terminal history and is
   used for non-TTY, `TERM=dumb`, legacy consoles and `--no-tui`.
@@ -67,13 +68,14 @@ src/session-keys.ts        in-memory session-only provider keys from TUI menu
 src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Credential Manager)
 src/tools/
   types.ts                 Tool interfaces + argument validation helpers
-  index.ts                 read/write/edit/bash/grep/glob registry + JSON schemas
+  index.ts                 read/write/edit/bash/grep/glob/question registry + schemas
   read.ts                  workspace-confined file read (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
   bash.ts                  shell command with timeout/output cap, optional sandbox
   grep.ts                  regex content search with caps/filters
   glob.ts                  sorted workspace file matching with caps
+  question.ts              structured user question tool + validation/formatting
   search.ts                shared file-tree walker (ignored dirs, symlinks)
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
@@ -83,6 +85,7 @@ src/terminal/
   table.ts                 GFM table parsing and box/card table renderer
   style.ts                 ANSI/truecolor styling, NO_COLOR aware
   transcript.ts            line-based clean markdown/answer renderer
+  question-prompt.ts       TUI question panel state machine (single/multi/custom)
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
   tui.ts                   full-screen TUI model, frame renderer, raw input
   provider-menu.ts         provider list + quick key connect + add-provider form + model picker
@@ -178,7 +181,7 @@ Only two modes, matching the user's preference.
   questions/reviews/advice get recommendations instead of unrequested edits or
   mutating commands.
 
-Tools (exactly six):
+Tools (six core + TUI question):
 1. **read** — read a workspace file with optional line `offset`/`limit`;
    bounded output; returns numbered lines.
 2. **write** — write a workspace file (creates parent dirs); shows line count.
@@ -192,7 +195,17 @@ Tools (exactly six):
    skipped.
 6. **glob** — sorted workspace file matching with `path` and `limit`; matches
    file names without reading contents.
-
+7. **question** — ask the user one or more multiple-choice questions with an
+   always-available free-form answer row; TUI panel supports single/multiple
+   selection, custom answers, adaptive hints, viewport scrolling
+   (PgUp/PgDn/wheel), Esc dismissal and Ctrl-C interrupt. Fields are
+   normalized and length-capped, answers JSON-escaped, output capped; duplicate
+   option labels are rejected. Advertised only when an interactive callback
+   exists (full-screen TUI); question is allowed in plan mode; answers are
+   persisted as a normal tool message.
+Tool-use guidance lives in the system prompt (search before reading, read
+before editing, batch independent calls, prefer dedicated file tools over shell
+file edits, pass `timeout_ms` for long commands, verify with real test output).
 Search tools skip `.git`, `node_modules`, build/dist dirs and symlinks; `grep`
 skips binary files by content, while `glob` matches file names without reading
 contents. Workspace boundary: file tools resolve paths against the workspace and

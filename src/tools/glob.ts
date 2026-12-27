@@ -12,7 +12,7 @@ export const globTool: Tool = {
   definition: {
     name: "glob",
     description:
-      "Find workspace files matching a glob pattern (e.g. **/*.ts or src/**/*.test.ts). Pattern is matched relative to the optional path directory; results are returned relative to the workspace root, sorted and capped. Skips .git, node_modules, build/dist dirs, symlinks and sensitive credential files by default. Matches file names without reading file contents.",
+      "Find workspace files matching a glob pattern (e.g. **/*.ts or src/**/*.test.ts). Use it to discover paths before reading. Pattern is matched relative to the optional path directory; results are returned relative to the workspace root, sorted and capped. Skips .git, node_modules, build/dist dirs, symlinks and sensitive credential files by default. Matches file names without reading file contents.",
     parameters: {
       type: "object",
       properties: {

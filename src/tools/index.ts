@@ -3,14 +3,15 @@ import { bashTool } from "./bash.ts";
 import { editTool } from "./edit.ts";
 import { globTool } from "./glob.ts";
 import { grepTool } from "./grep.ts";
+import { questionTool } from "./question.ts";
 import { readTool } from "./read.ts";
 import { writeTool } from "./write.ts";
 import type { Tool, ToolContext, ToolResult } from "./types.ts";
 
-export const TOOLS: Tool[] = [readTool, writeTool, editTool, bashTool, grepTool, globTool];
+export const TOOLS: Tool[] = [readTool, writeTool, editTool, bashTool, grepTool, globTool, questionTool];
 export const TOOL_SCHEMAS = TOOLS.map((tool) => tool.definition);
 
-const PLAN_ALLOWED_TOOLS = new Set(["read", "grep", "glob"]);
+const PLAN_ALLOWED_TOOLS = new Set(["read", "grep", "glob", "question"]);
 
 export function getTool(name: string): Tool | undefined {
   return TOOLS.find((tool) => tool.definition.name === name);
@@ -30,6 +31,19 @@ function rawToolTarget(name: string, args: Record<string, unknown>): string {
     const pattern = String(args.pattern ?? "");
     const where = typeof args.path === "string" && args.path.trim() ? ` in ${args.path.trim()}` : "";
     return `${pattern}${where}`;
+  }
+  if (name === "question") {
+    const questions = Array.isArray(args.questions) ? args.questions : [];
+    const first = questions[0];
+    if (first && typeof first === "object" && !Array.isArray(first)) {
+      const entry = first as Record<string, unknown>;
+      const header = typeof entry.header === "string" ? entry.header.trim() : "";
+      const question = typeof entry.question === "string" ? entry.question.trim() : "";
+      const text = header && question ? `${header}: ${question}` : question || header;
+      if (!text && questions.length > 1) return `${questions.length} questions`;
+      if (text) return questions.length > 1 ? `${text} (+${questions.length - 1} more)` : text;
+    }
+    return questions.length > 0 ? `${questions.length} questions` : "";
   }
   return String(args.path ?? "");
 }
@@ -65,6 +79,11 @@ export function describeTool(
     detail = "timeout";
   } else if (name === "bash" && result.meta?.sandboxed) {
     detail = "sandboxed";
+  } else if (name === "question") {
+    const answers = result.meta?.answers;
+    detail = Array.isArray(answers)
+      ? `${answers.filter((entry) => Array.isArray(entry) && entry.length > 0).length}/${answers.length} answered`
+      : "answered";
   }
 
   return { name, target, ...(detail ? { detail } : {}), ok, durationMs };

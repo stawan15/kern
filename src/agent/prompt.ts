@@ -35,11 +35,18 @@ export async function loadProjectInstructions(cwd: string): Promise<string> {
   }
 }
 
-export function buildSystemPrompt(opts: { cwd: string; mode: Mode; projectInstructions?: string }): string {
+export function buildSystemPrompt(opts: {
+  cwd: string;
+  mode: Mode;
+  projectInstructions?: string;
+  /** Whether the interactive question tool is available in this interface. */
+  interactiveQuestions?: boolean;
+}): string {
+  const interactive = opts.interactiveQuestions === true;
   const modeText =
     opts.mode === "plan"
-      ? "plan: read-only. Only read, grep and glob are available. Explain a concrete plan; do not claim to edit files or run commands."
-      : "auto: read, write, edit, bash, grep and glob are available and run without permission prompts.";
+      ? `plan: read-only. Only read, grep and glob are available${interactive ? ", plus question to clarify requirements" : ""}. Explain a concrete plan; do not claim to edit files or run commands.`
+      : `auto: read, write, edit, bash, grep and glob are available${interactive ? ", plus question to ask the user" : ""} and run without permission prompts.`;
   const lines = [
     "You are Kern, a small coding agent running in a terminal.",
     "",
@@ -50,8 +57,19 @@ export function buildSystemPrompt(opts: { cwd: string; mode: Mode; projectInstru
     "Act on what they ask for: for questions, reviews or advice, inspect when useful and recommend changes instead of editing files or running mutating commands.",
     "When asked to change something, read relevant files first, make the smallest correct change, and run relevant tests with bash when useful.",
     "Prefer edit for existing files and write for new files. If a tool fails, read the error and adjust. Never claim a result you did not observe.",
-    "Keep answers concise and concrete. Use plain text with simple markdown when helpful.",
+    "",
+    "Tool use:",
+    "- Locate with grep/glob first, then read only the relevant files or line ranges. Batch independent searches and reads in one response when possible.",
+    "- Read a file before editing it. Use edit for focused changes and write for new files or full rewrites; keep changes minimal.",
+    "- Use bash for tests, builds, git and commands, not for reading or editing files that dedicated tools cover better. Pass timeout_ms for commands that may take longer than 30 seconds.",
+    "- Keep paths relative to the workspace. After code changes, run the most relevant tests or checks and report what you actually observed.",
+    "- Do not invent file contents, command output, or test results. If a tool is blocked or fails, explain it plainly.",
   ];
+  if (interactive) {
+    lines.push(
+      "- Use the question tool only when genuinely blocked on a user preference, requirement, or decision that inspection and reasonable defaults cannot resolve. Offer concise options with your recommendation first; the user can always type a custom answer. Never ask for information already available in the workspace.",
+    );
+  }
   if (opts.projectInstructions && opts.projectInstructions.trim()) {
     lines.push("", "Project instructions (AGENTS.md):", opts.projectInstructions.trim());
   }

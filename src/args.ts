@@ -201,7 +201,7 @@ Usage:
 
 Modes:
   auto    tools run directly inside the workspace (default)
-  plan    read-only; only read, grep and glob are available
+  plan    read-only; only read, grep and glob (plus question in TUI) are available
   TUI: shift+tab cycles between auto and plan
 
 Examples:

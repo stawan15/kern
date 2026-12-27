@@ -16,10 +16,12 @@ import { formatContextUsage, hasCompactableHistory, shouldAutoCompact } from "..
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
+import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { ReplRuntime } from "./repl.ts";
+import type { AskUser, QuestionSpec } from "../tools/question.ts";
 import type { Style } from "./style.ts";
 import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
@@ -674,8 +676,8 @@ export function setTuiMode(
     title: `Mode: ${mode}`,
     lines: [
       mode === "plan"
-        ? "plan is read-only: read, grep and glob are available"
-        : "auto mode: read, write, edit, bash, grep and glob are available",
+        ? "plan is read-only: read, grep, glob and question are available"
+        : "auto mode: read, write, edit, bash, grep, glob and question are available",
       "shift+tab toggles auto/plan · /mode <auto|plan> sets it directly",
     ],
     footer: "esc to dismiss",
@@ -756,6 +758,13 @@ export interface TuiFrameOptions {
   activeTool?: { name: string; target: string };
   retryInfo?: RetryInfo;
   menu?: { lines: string[]; hint: string; focus?: number; errorLine?: number };
+  question?: {
+    lines: string[];
+    hint: string;
+    focus?: number;
+    /** Free-form answer input when the question prompt is in custom mode. */
+    input?: { text: string; cursor: number };
+  };
 }
 
 export interface TuiFrame {
@@ -952,6 +961,14 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 
 const MAX_INPUT_ROWS = 4;
 
+/** Visible transcript rows available to the question panel for a terminal height. */
+export function questionViewportHeight(totalRows: number): number {
+  const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
+  const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
+  const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
+  return Math.max(0, ruleTopRow - headerRows);
+}
+
 /** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
 function menuWindowStart(
   total: number,
@@ -1016,10 +1033,23 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const margin = " ".repeat(MARGIN);
   const lines = new Array<string>(rows).fill("");
 
-  // Input box grows up to four rows when the draft contains newlines.
-  const inputChars = opts.busy || !opts.inputText ? [] : graphemes(opts.inputText);
-  const inputLines = splitInputLines(inputChars);
-  const desiredInputRows = opts.busy || !opts.inputText ? 1 : inputLines.length;
+  const questionActive = opts.question !== undefined;
+  const questionInput = opts.question?.input;
+  const inputChars = questionInput
+    ? graphemes(questionInput.text)
+    : questionActive
+      ? []
+      : opts.busy || opts.menu || !opts.inputText
+        ? []
+        : graphemes(opts.inputText);
+  const inputLines = splitInputLines(
+    questionInput ? inputChars : opts.inputText ? graphemes(opts.inputText) : [],
+  );
+  const desiredInputRows = questionInput
+    ? 1
+    : questionActive || opts.busy || opts.menu || !opts.inputText
+      ? 1
+      : inputLines.length;
   const maxInputRows = Math.max(1, Math.min(MAX_INPUT_ROWS, rows - 4));
   const inputRows = Math.max(1, Math.min(desiredInputRows, maxInputRows));
   const bottomRows = inputRows + 3;
@@ -1072,10 +1102,21 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   header.push(usageLine);
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
-  // Transcript viewport (or provider menu panel when open).
+  // Transcript viewport (or question/menu panel when open).
   let offset = 0;
   let slice: string[];
-  if (opts.menu) {
+  if (opts.question) {
+    const questionLines = opts.question.lines;
+    const focus = Math.min(
+      Math.max(0, opts.question.focus ?? 0),
+      Math.max(0, questionLines.length - 1),
+    );
+    let start = 0;
+    if (transcriptHeight > 0 && questionLines.length > transcriptHeight) {
+      start = menuWindowStart(questionLines.length, transcriptHeight, focus);
+    }
+    slice = questionLines.slice(start, start + transcriptHeight);
+  } else if (opts.menu) {
     const menuLines = opts.menu.lines;
     const focus = Math.min(
       Math.max(0, opts.menu.focus ?? 0),
@@ -1112,7 +1153,19 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   let cursorVisible = false;
   const avail = Math.max(1, cols - MARGIN * 2 - 2);
   const promptStyled = style.bold(style.accent(">"));
-  if (opts.busy) {
+  if (questionActive) {
+    if (questionInput) {
+      const chars = inputChars;
+      const cursor = Math.min(Math.max(0, questionInput.cursor), chars.length);
+      const window = fitInputWindow(chars, cursor, avail);
+      lines[ruleTopRow + 1] = `${margin}${promptStyled} ${window.text}`;
+      cursorRow = ruleTopRow + 1;
+      cursorCol = MARGIN + 2 + window.cursorWidth;
+      cursorVisible = true;
+    } else {
+      lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth("answer question", avail))}`;
+    }
+  } else if (opts.busy) {
     let workingStyled = style.muted(truncateToWidth("working...", avail));
     if (opts.activeTool) {
       const rawName = sanitizeTerminalText(opts.activeTool.name).replace(/\s+/g, " ").trim();
@@ -1134,6 +1187,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     cursorVisible = true;
   } else {
     const chars = inputChars;
+    const linesForInput = splitInputLines(chars);
     const cursor = Math.min(Math.max(0, opts.inputCursor), chars.length);
     let cursorLine = 0;
     let cursorOffset = 0;
@@ -1146,12 +1200,12 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       }
     }
     let startLine = Math.max(0, cursorLine - inputRows + 1);
-    if (startLine + inputRows > inputLines.length) {
-      startLine = Math.max(0, inputLines.length - inputRows);
+    if (startLine + inputRows > linesForInput.length) {
+      startLine = Math.max(0, linesForInput.length - inputRows);
     }
     for (let rowIndex = 0; rowIndex < inputRows; rowIndex++) {
       const logical = startLine + rowIndex;
-      const lineChars = inputLines[logical] ?? [];
+      const lineChars = linesForInput[logical] ?? [];
       let display: string;
       if (logical === cursorLine) {
         const window = fitInputWindow(lineChars, Math.min(cursorOffset, lineChars.length), avail);
@@ -1169,7 +1223,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
 
   // Footer left/right. Busy tool/retry status and menu hints take the full
   // footer width so notices stay readable even in an 80-column terminal.
-  const showRight = !opts.menu && !(opts.busy && (opts.retryInfo || opts.activeTool));
+  const showRight = !opts.menu && !questionActive && !(opts.busy && (opts.retryInfo || opts.activeTool));
   const rightAllowed = showRight ? Math.max(0, cols - MARGIN * 2) : 0;
   const modeText = cleaner(opts.info.mode);
   const modeFit = showRight ? truncateToWidth(modeText, rightAllowed) : "";
@@ -1188,7 +1242,10 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
 
   let leftPlain: string;
   let leftStyled: string;
-  if (opts.busy) {
+  if (questionActive) {
+    leftPlain = opts.question!.hint;
+    leftStyled = style.muted(leftPlain);
+  } else if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
     if (opts.retryInfo) {
       const notice = formatRetryNotice(opts.retryInfo);
@@ -1680,8 +1737,8 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           title: `Mode: ${current}`,
           lines: [
             current === "plan"
-              ? "plan is read-only: read, grep and glob are available"
-              : "auto mode: read, write, edit, bash, grep and glob are available",
+              ? "plan is read-only: read, grep, glob and question are available"
+              : "auto mode: read, write, edit, bash, grep, glob and question are available",
             "use /mode auto or /mode plan",
           ],
           footer: "esc to dismiss",
@@ -2115,6 +2172,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
+  const questionHost = new QuestionHost(() => {
+    if (!finished) scheduleRender();
+  });
   let restored = false;
   let clearing = false;
   let undoing = false;
@@ -2183,6 +2243,17 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   function render(): void {
     if (finished) return;
+    const questionPanel = questionHost.prompt
+      ? (() => {
+          const panel = questionHost.prompt!.renderPanel(
+            cols,
+            opts.style,
+            questionViewportHeight(rows),
+          );
+          const input = questionHost.prompt!.customInput();
+          return input ? { ...panel, input } : panel;
+        })()
+      : undefined;
     const menuPanel = sessionMenu
       ? sessionMenu.renderPanel(cols, opts.style)
       : providerMenu
@@ -2209,7 +2280,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         hintArmed: model.hintArmed,
         activeTool: model.activeTool,
         retryInfo: model.retryInfo,
-        ...(menuPanel
+        ...(questionPanel ? { question: questionPanel } : {}),
+        ...(menuPanel && !questionPanel
           ? {
               menu: {
                 lines: menuPanel.lines,
@@ -2250,6 +2322,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }, 16);
   }
 
+  function askUser(questions: QuestionSpec[], signal?: AbortSignal): Promise<string[][]> {
+    model.scrollOffset = 0;
+    return questionHost.ask(questions, signal);
+  }
+
   function stopSpinner(): void {
     if (spinnerTimer) clearInterval(spinnerTimer);
     spinnerTimer = undefined;
@@ -2267,6 +2344,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function cleanup(): void {
+    questionHost.dispose();
+    opts.agent.setAskUser(undefined);
     stopSpinner();
     if (escTimer) {
       clearTimeout(escTimer);
@@ -2388,6 +2467,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } catch (error) {
       if (!finished) model.pushItem({ kind: "error", message: errorMessage(error) });
     } finally {
+      questionHost.dispose();
       model.activeTool = undefined;
       clearRetry();
       model.busy = false;
@@ -2678,6 +2758,17 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       }
       if (undoGuard.handleKey(key.name, undoing) !== null) continue;
       if (switchingProvider || sessionBusy) continue;
+      if (questionHost.active) {
+        const result = questionHost.handleKey(key);
+        if (result === "interrupted") {
+          try {
+            controller?.abort();
+          } catch {
+            // ignore abort errors
+          }
+        }
+        continue;
+      }
       if (sessionMenu) {
         const result = sessionMenu.handleKey(key);
         if (result?.action === "close") {
@@ -3021,6 +3112,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   try {
     opts.agent.setOnRetry(showRetry);
+    opts.agent.setAskUser(askUser);
     process.on("exit", writeRestore);
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);

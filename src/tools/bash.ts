@@ -32,7 +32,7 @@ export const bashTool: Tool = {
   definition: {
     name: "bash",
     description:
-      "Run a command via the system shell in the workspace root. Returns exit code and captured stdout/stderr. Use for searching, building and testing.",
+      "Run a non-interactive command via the system shell in the workspace root. Returns exit code and captured stdout/stderr. Use for builds, tests, git and other commands; use read/write/edit/grep/glob for file work. Pass timeout_ms for long-running commands (default 30000, max 300000).",
     parameters: {
       type: "object",
       properties: {

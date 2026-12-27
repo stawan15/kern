@@ -4,9 +4,10 @@
 
 <p align="center">A small, clean coding harness for the terminal.</p>
 
-Kern takes a plain problem statement, streams an answer, and uses six tools to
-read, write, edit, run code, search file contents (`grep`) and find files
-(`glob`) in the current project. It runs on Bun with TypeScript (strict ESM),
+Kern takes a plain problem statement, streams an answer, and uses six core tools
+to read, write, edit, run code, search file contents (`grep`) and find files
+(`glob`) in the current project, plus an interactive `question` tool in the
+full-screen TUI for structured clarification. It runs on Bun with TypeScript (strict ESM),
 has zero runtime dependencies, and opens a full-screen alt-screen terminal UI
 on interactive TTYs, inspired by Antigravity CLI. Piped runs, `-p`, and
 `--no-tui` use a plain line-based scrollback interface instead. No telemetry,
@@ -336,6 +337,10 @@ Full-screen TUI keys:
   [auto|plan]` shows or sets the mode directly
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
+- question panel: `Up`/`Down` move, `Enter` choose/confirm, `Space` toggle
+  multiple choices, type to enter a custom answer, `PgUp`/`PgDn` or wheel
+  scroll tall panels, `Esc` dismiss the question (tool gets a dismissed
+  error), `Ctrl-C` interrupt the turn; footer hints shorten on narrow terminals
 - `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit by grapheme cluster
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
 - `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies
@@ -356,7 +361,11 @@ Antigravity CLI. The header pairs a block `>_` mark with the version, tagline,
 model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
 a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
 The transcript viewport streams markdown, tool lines and receipts; a
-full-width input box and status footer anchor the bottom. `/provider` opens a
+full-width input box and status footer anchor the bottom. When the model calls
+the `question` tool, the transcript area shows a bordered question panel with
+the question header, prompt, choices and a `Type your own answer` row; custom
+answers are typed in the input box. Esc dismisses the question and Ctrl-C
+interrupts the turn. `/provider` opens a
 keyboard provider menu overlay listing built-in provider presets and custom
 providers (`custom` appears only when `--base-url`/`KERN_BASE_URL` is set;
 otherwise use `+ Add provider`): configured providers switch with Enter;
@@ -590,8 +599,8 @@ Only two modes exist:
 
 - **auto** (default): tools run without permission prompts inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
-  message and the model is told to produce a plan instead. `read`, `grep` and
-  `glob` still work.
+  message and the model is told to produce a plan instead. `read`, `grep`,
+  `glob` and (in the TUI) `question` still work.
 
 In the TUI, `Shift+Tab` (or `/mode [auto|plan]`) switches between them; the
 plain scrollback fallback uses `/mode [auto|plan]`. The system prompt follows the
@@ -613,8 +622,29 @@ Tools:
   `ignore_case` and `max_results`; returns `path:line: text` matches.
 - `glob` — sorted workspace file matching with optional `path` and `limit`;
   returns paths relative to the workspace root.
+- `question` — (full-screen TUI only) ask the user one or more multiple-choice
+  questions while working, with a free-form "Type your own answer" row always
+  available. Each question has a short `header`, a `question`, `options`
+  (`label` + `description`) and optional `multiple`. The TUI shows a bordered
+  panel with Up/Down to move, Enter to choose/confirm, Space to toggle multiple
+  choices, typing to enter a custom answer, Esc to dismiss the question
+  (reported to the model as a tool error), Ctrl-C to interrupt the turn, and
+  PgUp/PgDn or mouse wheel scrolling when the panel is taller than the
+  viewport. Hints shorten adaptively on narrow terminals while keeping
+  essential controls visible. OpenCode-style guidance tells the model to use
+  it only when a decision or requirement cannot be resolved by inspecting the
+  workspace. Fields are whitespace-normalized and length-capped; answers are
+  JSON-escaped in the tool output and output is capped at 16k characters. In
+  non-interactive runs (`-p`, piped
+  output) and the plain scrollback REPL the tool is not advertised; if a model
+  still calls it, it gets a clear unavailable error. Answers are returned as a
+  `User has answered your questions: ...` tool message and stored in the session
+  transcript like any other tool result.
 
-`grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
+The system prompt includes concise tool-use guidance (search before reading,
+read before editing, batch independent calls, prefer dedicated file tools over
+shell file edits, pass `timeout_ms` for long commands, and verify with real test
+output). `grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
 `.next`, `.turbo`, `.cache` and symlinks, and cap results/lines/bytes. `grep`
 skips binary files by content; `glob` matches file names without reading file
 contents.
