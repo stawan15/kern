@@ -118,8 +118,10 @@ test("GitHub Pages workflow deploys only site/ from main with least privilege", 
   expect(existsSync(path.join(siteDir, ".nojekyll"))).toBe(true);
   expect(pagesWorkflow).toContain("branches: [main]");
   expect(pagesWorkflow).toContain("if: github.ref == 'refs/heads/main'");
-  expect(pagesWorkflow).toMatch(/permissions:\n\s+contents: read/);
-  expect(pagesWorkflow).toMatch(/permissions:\n\s+pages: write\n\s+id-token: write/);
+  const jobSection = pagesWorkflow.slice(pagesWorkflow.indexOf("jobs:"));
+  expect(jobSection).toMatch(
+    /permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write/,
+  );
   expect(pagesWorkflow).toContain("path: site");
   expect(pagesWorkflow).toContain("actions/deploy-pages@v4");
   expect(pagesWorkflow).not.toContain("pull_request");
