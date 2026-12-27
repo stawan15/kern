@@ -32,6 +32,7 @@ export interface SwebenchTaskMetric {
 export interface SwebenchAdapterOptions {
   predictionsPath: string;
   metricsPath?: string;
+  modelName?: string;
   kernBinary?: string;
   provider?: string;
   model?: string;
@@ -42,6 +43,7 @@ export interface SwebenchAdapterOptions {
   allowSensitive?: boolean;
   timeoutMs?: number;
   docker?: boolean;
+  platform?: string;
   imageTemplate?: string;
   dockerEnv?: string[];
   cwd?: string;
@@ -154,6 +156,9 @@ export function validateSwebenchOptions(opts: SwebenchAdapterOptions): {
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
     throw new Error(`--timeout-ms must be a positive integer (max ${MAX_TIMEOUT_MS})`);
+  }
+  if (opts.platform !== undefined && !/^[A-Za-z0-9._/-]+$/.test(opts.platform.trim())) {
+    throw new Error("--platform must be a Docker platform such as linux/amd64");
   }
   return { mode, maxSteps, ...(effort ? { effort } : {}), timeoutMs };
 }
@@ -555,6 +560,7 @@ async function runDockerTask(
       "--rm",
       "--name",
       containerName,
+      ...(opts.platform ? ["--platform", opts.platform.trim()] : []),
       "-v",
       `${binary}:/usr/local/bin/kern:ro`,
       "-v",
@@ -619,6 +625,11 @@ async function runDockerTask(
   }
 }
 
+export function predictionModelName(opts: SwebenchAdapterOptions): string {
+  if (opts.modelName?.trim()) return opts.modelName.trim();
+  return `kern/${opts.provider?.trim() || "auto"}/${opts.model?.trim() || "unknown"}`;
+}
+
 export function validateDockerEnvNames(names: readonly string[] | undefined): string[] {
   const result: string[] = [];
   for (const name of names ?? []) {
@@ -658,7 +669,12 @@ export async function runSwebenchTasks(
   const emptyGitConfig = path.join(configDir, "empty-gitconfig");
   await fsp.writeFile(emptyGitConfig, "", "utf8");
   const env = childEnv(opts.env ?? {}, configDir);
-  const predictions: Array<{ instance_id: string; model_patch: string }> = [];
+  const modelName = predictionModelName(opts);
+  const predictions: Array<{
+    instance_id: string;
+    model_name_or_path: string;
+    model_patch: string;
+  }> = [];
   const metrics: SwebenchTaskMetric[] = [];
   try {
     for (let index = 0; index < tasks.length; index++) {
@@ -698,7 +714,11 @@ export async function runSwebenchTasks(
         patchBytes: Buffer.byteLength(run.patch, "utf8"),
         ...(error ? { error } : {}),
       };
-      predictions.push({ instance_id: task.instance_id, model_patch: run.patch });
+      predictions.push({
+        instance_id: task.instance_id,
+        model_name_or_path: modelName,
+        model_patch: run.patch,
+      });
       metrics.push(metric);
       opts.out?.(
         `${cleanLine(task.instance_id)}: ${ok ? "ok" : "failed"}${
@@ -759,6 +779,8 @@ function parseCli(argv: string[]): CliOptions {
     else if (arg === "--tasks") tasksPath = take(arg);
     else if (arg === "--predictions") predictionsPath = take(arg);
     else if (arg === "--metrics") adapter.metricsPath = take(arg);
+    else if (arg === "--model-name") adapter.modelName = take(arg);
+    else if (arg === "--platform") adapter.platform = take(arg);
     else if (arg === "--binary") adapter.kernBinary = take(arg);
     else if (arg === "--provider") adapter.provider = take(arg);
     else if (arg === "--model") adapter.model = take(arg);
@@ -793,6 +815,8 @@ if (import.meta.main) {
           "  --tasks <file>           JSONL task list",
           "  --predictions <file>     output SWE-bench predictions JSONL",
           "  --metrics <file>         optional JSONL per-task metrics",
+          "  --model-name <name>      model_name_or_path written to predictions (default kern/<provider>/<model>)",
+          "  --platform <platform>    Docker platform for --docker (e.g. linux/amd64 for x86-only images)",
           "  --binary <path>          Kern binary (default: bun src/cli.ts locally; dist/release/kern-linux-x64 for --docker)",
           "  --provider <name>        Kern provider flag",
           "  --model <id>             Kern model flag",

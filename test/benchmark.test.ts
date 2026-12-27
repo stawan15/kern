@@ -15,6 +15,7 @@ import {
   parseSwebenchTasks,
   resolveDockerCapture,
   runSwebenchTasks,
+  predictionModelName,
   validateDockerEnvNames,
   validateSwebenchJson,
   validateSwebenchOptions,
@@ -306,6 +307,14 @@ test("SWE-bench option validation fails upfront and Docker capture script report
   expect(() => validateSwebenchOptions({ predictionsPath: "x", timeoutMs: 2_147_483_647 })).toThrow(
     "max 3600000",
   );
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", platform: "bad platform" })).toThrow(
+    "--platform",
+  );
+  expect(predictionModelName({ predictionsPath: "x" })).toBe("kern/auto/unknown");
+  expect(
+    predictionModelName({ predictionsPath: "x", provider: "opencode-go", model: "deepseek-v4.1-flash" }),
+  ).toBe("kern/opencode-go/deepseek-v4.1-flash");
+  expect(predictionModelName({ predictionsPath: "x", modelName: "custom/name" })).toBe("custom/name");
   await expect(
     runSwebenchTasks(
       [{ instance_id: "missing__repo-1", problem_statement: "fix" }],
@@ -322,6 +331,7 @@ test("SWE-bench option validation fails upfront and Docker capture script report
   expect(script).toContain("GIT_CONFIG_GLOBAL=/dev/null");
   expect(script).toContain("unset GIT_DIR");
   expect(script).toContain("GIT_CONFIG_KEY_");
+  // Docker platform is passed as a run flag when configured.
   expect(script).toContain("core.fsmonitor=false");
   expect(script).toContain("exit 0");
 
@@ -501,9 +511,17 @@ test("SWE-bench adapter runs a local checkout and writes predictions/metrics", a
   const predictions = (await fs.readFile(predictionsPath, "utf8"))
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line) as { instance_id: string; model_patch: string });
+    .map(
+      (line) =>
+        JSON.parse(line) as {
+          instance_id: string;
+          model_name_or_path: string;
+          model_patch: string;
+        },
+    );
   expect(predictions).toHaveLength(1);
   expect(predictions[0]?.instance_id).toBe("demo__task-1");
+  expect(predictions[0]?.model_name_or_path).toBe("kern/custom/mock-model");
   expect(predictions[0]?.model_patch).toContain("diff --git a/answer.txt b/answer.txt");
   expect(predictions[0]?.model_patch).toContain("+42");
   expect(await fs.readFile(path.join(repo, "answer.txt"), "utf8")).toBe("42\n");
@@ -572,6 +590,7 @@ test("SWE-bench adapter reports git capture failures and sanitizes progress outp
   expect(predictions).toHaveLength(1);
   expect(JSON.parse(predictions[0]!)).toMatchObject({
     instance_id: "bad\x1b[31m\nforged",
+    model_name_or_path: "kern/custom/mock-model",
     model_patch: "",
   });
 });
