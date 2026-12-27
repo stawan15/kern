@@ -209,10 +209,32 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).toContain("TUI commands: /help, /provider");
-    expect(help.stdout).toContain("/diff, /export, /undo");
+    expect(help.stdout).toContain("/diff, /export [path], /undo");
     expect(help.stdout).toContain("Scrollback commands:");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
-    for (const command of TUI_COMMANDS) expect(HELP).toContain(command.name);
+    const tuiSection = help.stdout.slice(
+      help.stdout.indexOf("TUI commands:"),
+      help.stdout.indexOf("Scrollback commands:"),
+    );
+    const tuiTokens = [...tuiSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0]);
+    expect(tuiTokens.sort()).toEqual([...TUI_COMMANDS.map((command) => command.name), "/quit"].sort());
+    const scrollbackSection = help.stdout.slice(
+      help.stdout.indexOf("Scrollback commands:"),
+      help.stdout.indexOf("End a line with"),
+    );
+    expect([...scrollbackSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0])).toEqual([
+      "/help",
+      "/mode",
+      "/status",
+      "/diff",
+      "/export",
+      "/undo",
+      "/compact",
+      "/clear",
+      "/exit",
+      "/quit",
+    ]);
+    expect(HELP).toContain("TUI commands:");
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);

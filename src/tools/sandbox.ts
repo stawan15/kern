@@ -31,9 +31,11 @@ const SANDBOX_DISABLED_HINT =
  * opt-in and restricts filesystem writes to the workspace plus temp files;
  * reads and network access remain available so normal builds/tests still work.
  *
- * `runCwd` is encoded for Linux via bwrap `--chdir`; on macOS the caller must
- * spawn the returned wrapper (`sandbox-exec`) with the desired working
- * directory because the launch args do not carry one.
+ * `runCwd` must be an absolute directory inside `cwd` (the bash tool validates
+ * this). It only controls Linux's bwrap `--chdir`; write confinement is always
+ * based on `cwd`. On macOS callers must spawn the returned `sandbox-exec`
+ * wrapper with the desired working directory because the launch args do not
+ * carry one.
  */
 export function createSandboxLaunch(
   command: string,
