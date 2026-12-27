@@ -283,6 +283,16 @@ afterAll(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+test("Docker capture script passes POSIX sh syntax check", () => {
+  if (process.platform === "win32") return;
+  const sh = Bun.which("sh");
+  if (!sh) return;
+  const script = buildDockerCaptureScript("/usr/local/bin/kern --json");
+  const result = spawnSync(sh, ["-n"], { input: script, encoding: "utf8" });
+  expect(result.status, result.stderr).toBe(0);
+  expect(result.stderr).toBe("");
+});
+
 test("SWE-bench option validation fails upfront and Docker capture script reports git failures", async () => {
   expect(validateSwebenchOptions({ predictionsPath: "x" })).toMatchObject({
     mode: "auto",

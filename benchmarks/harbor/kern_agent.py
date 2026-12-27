@@ -32,6 +32,7 @@ from benchmarks.harbor.kern_args import (
     collect_kern_env,
     parse_kern_model,
     parse_kern_wrapped_output,
+    sanitize_terminal_text,
 )
 
 DEFAULT_BINARY_RELATIVE = "dist/release/kern-linux-x64"
@@ -176,21 +177,35 @@ class KernAgent(BaseInstalledAgent):
                 self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)
                 return
             last_failure = (exit_code, error)
-        if last_failure is not None:
-            self._record_metadata(
-                context, payload=None, exit_code=last_failure[0], error=last_failure[1]
-            )
-            return
+
+        # Preserve startup/stderr diagnostics from either synced log location,
+        # even when a kern.json candidate was truncated or invalid.
+        stderr_diagnostics: list[str] = []
         for stderr_path in (
             self.logs_dir / "kern.stderr",
             self.logs_dir / "agent" / "kern.stderr",
         ):
             if not stderr_path.is_file():
                 continue
-            stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
-            _, exit_code, error = parse_kern_wrapped_output("", stderr)
+            stderr = sanitize_terminal_text(
+                stderr_path.read_text(encoding="utf-8", errors="replace")
+            )
+            if stderr:
+                tail = stderr[-200:]
+                if tail not in stderr_diagnostics:
+                    stderr_diagnostics.append(tail)
+
+        if last_failure is not None:
+            exit_code, error = last_failure
+            if stderr_diagnostics:
+                suffix = f"stderr: {' | '.join(stderr_diagnostics)}"
+                if error is None or not all(tail in error for tail in stderr_diagnostics):
+                    error = f"{error}; {suffix}" if error else suffix
             self._record_metadata(context, payload=None, exit_code=exit_code, error=error)
             return
+        if stderr_diagnostics:
+            _, exit_code, error = parse_kern_wrapped_output("", " ".join(stderr_diagnostics))
+            self._record_metadata(context, payload=None, exit_code=exit_code, error=error)
 
     @override
     @with_prompt_template

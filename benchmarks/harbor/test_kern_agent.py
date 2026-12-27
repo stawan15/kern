@@ -316,6 +316,24 @@ class KernAgentTest(unittest.TestCase):
             self.assertTrue((context2.metadata or {})["kern"]["ok"])
             self.assertNotIn("error", (context2.metadata or {})["kern"])
 
+    def test_populate_post_run_appends_stderr_when_json_is_invalid(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            temp = Path(td)
+            logs = temp / "logs"
+            (logs / "agent").mkdir(parents=True)
+            (logs / "kern.json").write_text("{broken", encoding="utf-8")
+            (logs / "agent" / "kern.stderr").write_text(
+                "startup exploded \x1b[31mhere", encoding="utf-8"
+            )
+            agent = self._agent_with_binary(temp)
+            context = AgentContext()
+            agent.populate_context_post_run(context)
+            meta = (context.metadata or {})["kern"]
+            self.assertFalse(meta["ok"])
+            self.assertIn("invalid JSON", meta["error"])
+            self.assertIn("startup exploded here", meta["error"])
+            self.assertNotIn("\x1b", meta["error"])
+
 
 if __name__ == "__main__":
     unittest.main()
