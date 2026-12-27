@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  contextUsageTone,
   estimateContextTokens,
   estimateTokens,
   formatContextCompact,
@@ -28,6 +29,13 @@ test("estimates tokens and formats context usage with or without limits", () => 
   expect(formatContextCompact(120_000, 100_000)).toBe("ctx 100%");
   expect(formatContextCompact(1234)).toBe("ctx ~1.2K");
   expect(formatContextCompact(0, 0)).toBe("ctx ~0");
+  expect(contextUsageTone(84_999, 100_000)).toBeUndefined();
+  expect(contextUsageTone(85_000, 100_000)).toBe("warn");
+  expect(contextUsageTone(94_999, 100_000)).toBe("warn");
+  expect(contextUsageTone(95_000, 100_000)).toBe("err");
+  expect(contextUsageTone(120_000, 100_000)).toBe("err");
+  expect(contextUsageTone(99, undefined)).toBeUndefined();
+  expect(contextUsageTone(99, 0)).toBeUndefined();
 });
 
 test("auto-compact triggers only with a known limit, >4 messages and >=85% usage", () => {

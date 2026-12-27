@@ -42,6 +42,17 @@ export function formatContextCompact(used: number, limit?: number): string {
   return `ctx ~${formatTokenAmount(Math.max(0, used))}`;
 }
 
+export type ContextUsageTone = "warn" | "err";
+
+/** Footer tone for context usage: warn near auto-compact (85%), err near full (95%). */
+export function contextUsageTone(used: number, limit?: number): ContextUsageTone | undefined {
+  if (!limit || !Number.isFinite(limit) || limit <= 0) return undefined;
+  const ratio = used / limit;
+  if (ratio >= 0.95) return "err";
+  if (ratio >= 0.85) return "warn";
+  return undefined;
+}
+
 export function hasCompactableHistory(messages: readonly { role: string }[]): boolean {
   const userIndexes: number[] = [];
   for (let index = 0; index < messages.length; index++) {

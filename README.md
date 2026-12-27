@@ -364,7 +364,7 @@ Interactive TUI commands:
   `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
 - `/copy` — copy the last answer via OSC 52
 - `/export [path]` — write the conversation as Markdown inside the workspace
-  (default `kern-transcript-<session>.md`; secrets redacted, 0600 on create)
+  (default `kern-transcript-<session>.md`; secrets redacted, written 0600)
 - `/clear` — clear the conversation and start a new session
 - `/allow-sensitive` — allow credential-like paths for this session
 - `/sandbox [on|off]` — toggle the bash filesystem sandbox
@@ -588,7 +588,8 @@ summary (turns, tokens in/out, cache and elapsed time); resuming a session
 shows a Session card. The footer's compact `ctx` label shows percentage of a
 known context limit (or estimated tokens when the limit is unknown) and
 refreshes after turns, compaction, resume, clear and provider/model changes.
-The multiline input box grows
+It turns yellow near the auto-compact threshold (85%) and red near the full
+window (95%). The multiline input box grows
 up to four rows; a draft with newlines pushes the top of the transcript area up
 and keeps the cursor row visible. GFM pipe tables render as aligned
 box-drawing previews with wrapped cells and column alignment; when the terminal

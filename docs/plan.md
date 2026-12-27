@@ -254,8 +254,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     Shift/Alt+Enter inserts a newline; Ctrl-C interrupts a busy turn or asks
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
     spinner plus active-tool/retry-wait status and elapsed turn time while
-    busy; footer compact context usage (`ctx N%` / estimated tokens); redraws
-    on resize/tiling
+    busy; footer compact context usage (`ctx N%` / estimated tokens, warning
+    tones near compaction/full thresholds); redraws on resize/tiling
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
     `/model` (interactive picker for the active provider's fetched model list;

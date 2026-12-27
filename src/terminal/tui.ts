@@ -14,10 +14,12 @@ import { exportTranscript } from "../export.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import {
+  contextUsageTone,
   formatContextCompact,
   formatContextUsage,
   hasCompactableHistory,
   shouldAutoCompact,
+  type ContextUsageTone,
 } from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
@@ -51,6 +53,8 @@ export interface TuiHeaderInfo {
   usage?: string;
   /** Preformatted compact context usage label, e.g. "ctx 12%". */
   context?: string;
+  /** Optional warning tone for the context label near the limit. */
+  contextTone?: ContextUsageTone;
 }
 
 export type TuiNoticeTone = "brand" | "warn" | "err";
@@ -1261,7 +1265,15 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     : showRight
       ? style.warn(modeFit)
       : "";
-  if (contextFit) rightStyled += `${style.muted(sep)}${style.muted(contextText)}`;
+  if (contextFit) {
+    const contextStyle =
+      opts.info.contextTone === "err"
+        ? style.err
+        : opts.info.contextTone === "warn"
+          ? style.warn
+          : style.muted;
+    rightStyled += `${style.muted(sep)}${contextStyle(contextText)}`;
+  }
   const rightWidth =
     displayWidth(modeFit) +
     (modelFit ? displayWidth(sep) + displayWidth(modelFit) : 0) +
@@ -2253,6 +2265,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     const used = opts.agent.estimateContextTokens();
     const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
     opts.info.context = formatContextCompact(used, limit);
+    opts.info.contextTone = contextUsageTone(used, limit);
   }
 
   if (setupRequired) {

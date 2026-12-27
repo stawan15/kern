@@ -397,6 +397,22 @@ test("renderTuiFrame shows compact context usage and busy elapsed time in the fo
   );
   expect(withContext.lines[23]).toContain("auto · opencode-go/deepseek-v4.1-flash · ctx 12%");
 
+  const colored = createStyle(true);
+  const warning = renderTuiFrame(
+    frameOptions(model, {
+      style: colored,
+      info: { ...info, context: "ctx 88%", contextTone: "warn" },
+    }),
+  );
+  expect(warning.lines[23]).toContain("\x1b[33mctx 88%");
+  const critical = renderTuiFrame(
+    frameOptions(model, {
+      style: colored,
+      info: { ...info, context: "ctx 97%", contextTone: "err" },
+    }),
+  );
+  expect(critical.lines[23]).toContain("\x1b[31mctx 97%");
+
   const narrow = renderTuiFrame(
     frameOptions(model, { width: 42, info: { ...info, context: "ctx 12%" } }),
   );
