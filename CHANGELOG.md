@@ -6,17 +6,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
-### Added
-
-- Interactive `question` tool for structured clarification in the full-screen
-  TUI (single/multiple choice, automatic free-form answer row, Esc dismissal,
-  Ctrl-C interrupt, panel scrolling with PgUp/PgDn or mouse wheel, adaptive
-  narrow-width hints). Advertised only when an interactive question host is
-  available; headless and plain scrollback runs keep the six core tools.
-- Stronger tool-use system prompt guidance and clearer tool descriptions
-  (search before read, read before edit, batch independent calls, dedicated
-  file tools over shell edits, `timeout_ms` for long commands, verify results).
-
 ## [0.1.0] - 2026-12-27
 
 First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
@@ -28,9 +17,17 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
 - Provider presets, custom providers in `providers.json`, `/provider` menu
   with quick session-key connect, provider/model switching, and effort
   mapping.
-- Six workspace tools: `read`, `write`, `edit`, `bash`, `grep`, and `glob`,
-  with workspace path checks, sensitive-path blocking, output caps, and
-  opt-in `sandbox-exec`/`bwrap` bash sandboxing.
+- Six core workspace tools: `read`, `write`, `edit`, `bash`, `grep`, and
+  `glob`, with workspace path checks, sensitive-path blocking, output caps,
+  and opt-in `sandbox-exec`/`bwrap` bash sandboxing.
+- Interactive `question` tool for structured clarification in the full-screen
+  TUI (single/multiple choice, automatic free-form answer row, Esc dismissal,
+  Ctrl-C interrupt, panel scrolling with PgUp/PgDn or mouse wheel, adaptive
+  narrow-width hints). Advertised only when an interactive question host is
+  available; headless and plain scrollback runs keep the six core tools.
+- Stronger tool-use system prompt guidance and clearer tool descriptions
+  (search before read, read before edit, batch independent calls, dedicated
+  file tools over shell edits, `timeout_ms` for long commands, verify results).
 - `auto` and `plan` modes, `/mode [auto|plan]`, and Shift+Tab toggling.
 - Streaming providers with timeout/retry/rate-limit handling and visible
   retry waits.
@@ -56,7 +53,8 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
   sandbox, keychain opt-in, and redaction.
 - Benchmark scaffolding: `--json` headless result output, deterministic local
   mock-provider harness benchmark, SWE-bench local/Docker prediction adapter
-  with metrics, and a Harbor/Terminal-Bench installed-agent adapter.
+  with metrics, and a Harbor/Terminal-Bench installed-agent adapter. Recorded
+  v0.1.0 results/metrics live under `benchmarks/results/2026-12-27-v0.1.0/`.
 - Release prep: CHANGELOG/release notes, maintainer checklist,
   cross-platform artifact build script, and tag-triggered GitHub release
   workflow with SHA-256 checksums.
