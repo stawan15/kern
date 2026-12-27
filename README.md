@@ -792,6 +792,9 @@ written (regardless of key length).
 
 ## Landing page
 
+Live site: https://stawan15.github.io/kern/ (deployed automatically from
+`site/` by `.github/workflows/pages.yml` on `main`).
+
 The static product/install page lives in `site/` (no build step, no external
 fonts or third-party runtime requests). Preview it locally with:
 

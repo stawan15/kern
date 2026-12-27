@@ -81,7 +81,8 @@ src/tools/
   search.ts                shared file-tree walker (ignored dirs, symlinks)
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
-site/                      static product/install landing page (no build step)
+site/                      static product/install landing page (no build step;
+                           deployed to GitHub Pages by .github/workflows/pages.yml)
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
 scripts/
   install.sh               one-command release installer (gh/curl + SHA-256)
