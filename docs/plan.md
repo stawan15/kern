@@ -215,17 +215,23 @@ Tools (six core + TUI question):
 Tool arguments are validated against the advertised JSON schemas (types,
 required fields, nested objects/arrays, unknown keys) before execution.
 Tool-use guidance lives in the system prompt (search before reading, read
-before editing, batch independent calls (all-read-only `read`/`grep`/`glob`
-steps run up to four concurrent calls; steps with write/edit/bash/question run
-entirely sequentially), prefer dedicated file tools over shell file edits, pass `timeout_ms` for long commands, verify with real test output).
+before editing, batch independent calls — all-read-only `read`/`grep`/`glob`
+steps run up to four concurrent calls while steps with write/edit/bash/question
+run entirely sequentially — prefer dedicated file tools over shell file edits,
+pass `timeout_ms` for long commands, verify with real test output).
 Search tools skip `.git`, `node_modules`, build/dist dirs and symlinks; `grep`
 skips binary files by content, while `glob` matches file names without reading
 contents. Workspace boundary: file tools resolve paths against the workspace and
 reject paths outside it; bash runs with `cwd = workspace`. Credential-like
-paths (`.env*` except public examples, private keys, `*.pem`/`*.key`, `.ssh`,
-`.aws`, `.gnupg`, etc.) are blocked for file/search tools by default and can be
-explicitly allowed with `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
-`/allow-sensitive`. No secrets are stored in config or sessions.
+paths (`.env`, `.env.*`, `.envrc` except public examples outside sensitive
+dirs; `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa` and FIDO `_sk` variants;
+`*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.p8`, `*.jks`, `*.keystore`, `*.ppk`;
+`.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`, `.azure`, `.gcloud`; `.netrc`,
+`.npmrc`, `.pypirc`, `.git-credentials`, `.htpasswd`, `.pgpass`, `.dockercfg`,
+`.vault-token`, `.s3cfg`, `credentials`, `*credentials.json`, and similar) are
+blocked for file/search tools by default and can be explicitly allowed with
+`--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or `/allow-sensitive`. No secrets
+are stored in config or sessions.
 Bash sandbox is opt-in (`--bash-sandbox` / `KERN_BASH_SANDBOX=1` / `/sandbox`)
 using `sandbox-exec` on macOS or `bwrap` on Linux, restricting writes to the
 workspace/temp; unsafe/unavailable sandbox fails clearly, and
@@ -269,8 +275,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
     active session protected), `/copy` (OSC 52), `/export [path]` (markdown
-    transcript in workspace, redacted), `/clear`,
-    `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
+    transcript in workspace, redacted), `/undo [n]` (restore write/edit
+    checkpoints), `/clear`, `/allow-sensitive`, `/sandbox [on|off]`,
+    `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), with
     default models/status; quick Connect provider screen with masked
@@ -488,9 +495,9 @@ Role definitions live in `.opencode/agents/`:
 3. File tools and `/export` cannot touch paths outside the workspace;
    sensitive credential files are blocked by default unless explicitly
    allowed (exported transcripts are redacted, 0600 and overwrite-safe);
-   secrets are never persisted; no network request happens except the chosen provider, the
-   opt-out OpenCode Go quota lookup, and an explicit Fetch models, `/model`
-   picker, or `--doctor` model-list request.
+   secrets are never persisted; no network request happens except the chosen
+   provider, the opt-out OpenCode Go quota lookup, and an explicit Fetch models,
+   `/model` picker, or `--doctor` model-list request.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.

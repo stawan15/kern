@@ -192,6 +192,17 @@ describe("CLI", () => {
     expect(help.stdout).toContain("Modes:");
     expect(help.stdout).toContain("Examples:");
     expect(help.stdout).toContain("--mode <mode>");
+    for (const hint of [
+      "--provider <name>",
+      "--model <id>",
+      "--effort <level>",
+      "--base-url <url>",
+      "-p, --print <text>",
+      "--session <id>",
+      "--max-steps <n>",
+    ]) {
+      expect(help.stdout).toContain(hint);
+    }
     expect(help.stdout).toContain("--no-tui");
     expect(help.stdout).toContain("--allow-sensitive");
     expect(help.stdout).toContain("--bash-sandbox");
@@ -209,30 +220,41 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).toContain("TUI commands: /help, /provider");
-    expect(help.stdout).toContain("/diff, /export [path], /undo");
+    expect(help.stdout).toContain("/export [path]");
     expect(help.stdout).toContain("Scrollback commands:");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
+    const commandTokens = (section: string) =>
+      [
+        ...section
+          .replace(/\[[^\]]*\]/g, "")
+          .matchAll(/(?:^|[\s,])\/([a-z][a-z0-9-]*)(?=[\s,)]|$)/gm),
+      ].map((match) => `/${match[1]}`);
     const tuiSection = help.stdout.slice(
       help.stdout.indexOf("TUI commands:"),
       help.stdout.indexOf("Scrollback commands:"),
     );
-    const tuiTokens = [...tuiSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0]);
-    expect(tuiTokens.sort()).toEqual([...TUI_COMMANDS.map((command) => command.name), "/quit"].sort());
+    const tuiTokens = commandTokens(tuiSection);
+    expect(new Set(tuiTokens).size).toBe(tuiTokens.length);
+    expect(tuiTokens.sort()).toEqual(
+      [...new Set([...TUI_COMMANDS.map((command) => command.name), "/quit"])].sort(),
+    );
     const scrollbackSection = help.stdout.slice(
       help.stdout.indexOf("Scrollback commands:"),
       help.stdout.indexOf("End a line with"),
     );
-    expect([...scrollbackSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0])).toEqual([
+    const scrollbackTokens = commandTokens(scrollbackSection);
+    expect(new Set(scrollbackTokens).size).toBe(scrollbackTokens.length);
+    expect(scrollbackTokens.sort()).toEqual([
+      "/clear",
+      "/compact",
+      "/diff",
+      "/exit",
+      "/export",
       "/help",
       "/mode",
-      "/status",
-      "/diff",
-      "/export",
-      "/undo",
-      "/compact",
-      "/clear",
-      "/exit",
       "/quit",
+      "/status",
+      "/undo",
     ]);
     expect(HELP).toContain("TUI commands:");
 
