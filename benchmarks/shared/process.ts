@@ -1,5 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 
+export const MAX_TIMEOUT_MS = 3_600_000;
+
 export interface ProcessResult {
   stdout: string;
   stderr: string;
@@ -90,8 +92,10 @@ export function runProcess(
   command: readonly string[],
   options: ProcessOptions,
 ): Promise<ProcessResult> {
-  if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1) {
-    return Promise.reject(new Error("timeoutMs must be a positive integer"));
+  if (!Number.isInteger(options.timeoutMs) || options.timeoutMs < 1 || options.timeoutMs > MAX_TIMEOUT_MS) {
+    return Promise.reject(
+      new Error(`timeoutMs must be a positive integer (max ${MAX_TIMEOUT_MS})`),
+    );
   }
   const graceMs = options.graceMs ?? 500;
   if (!Number.isInteger(graceMs) || graceMs < 0) {
@@ -134,7 +138,10 @@ export function runProcess(
       return;
     }
 
-    const finish = (exitCode: number | null, signal: string | null) => {
+    let pendingClose: { exitCode: number | null; signal: string | null } | undefined;
+    let killComplete = false;
+
+    const finalize = (exitCode: number | null, signal: string | null) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
@@ -149,6 +156,12 @@ export function runProcess(
         durationMs: Date.now() - started,
         ...(spawnError ? { error: spawnError } : {}),
       });
+    };
+
+    const maybeFinish = () => {
+      if (settled || !pendingClose) return;
+      if (timedOut && !killComplete) return;
+      finalize(pendingClose.exitCode, pendingClose.signal);
     };
 
     child.stdout?.on("data", (chunk: Buffer | string) => {
@@ -167,9 +180,16 @@ export function runProcess(
     });
     child.on("error", (error) => {
       spawnError = error.message;
-      if (!child.pid) finish(null, null);
+      if (!child.pid) {
+        pendingClose = { exitCode: null, signal: null };
+        killComplete = true;
+        maybeFinish();
+      }
     });
-    child.on("close", (code, signal) => finish(code, signal));
+    child.on("close", (code, signal) => {
+      pendingClose = { exitCode: code, signal };
+      maybeFinish();
+    });
 
     const pid = child.pid;
     if (pid) {
@@ -178,13 +198,17 @@ export function runProcess(
         collectTree(pid, tracked);
         signalTree(pid, tracked, "SIGTERM");
         graceTimer = setTimeout(() => {
-          collectTree(pid, tracked);
+          // Even if the root already exited, tracked descendants still need escalation.
+          if (!pendingClose) collectTree(pid, tracked);
           signalTree(pid, tracked, "SIGKILL");
+          killComplete = true;
           hardTimer = setTimeout(() => {
             child.stdout?.destroy();
             child.stderr?.destroy();
-            finish(null, "SIGKILL");
+            if (!pendingClose) pendingClose = { exitCode: null, signal: "SIGKILL" };
+            finalize(pendingClose.exitCode, pendingClose.signal);
           }, 1_000);
+          maybeFinish();
         }, graceMs);
       }, options.timeoutMs);
     }

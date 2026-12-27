@@ -11,9 +11,12 @@ import {
 import { runProcess } from "../benchmarks/shared/process.ts";
 import {
   buildDockerCaptureScript,
+  describeSwebenchTaskErrors,
   parseSwebenchTasks,
+  resolveDockerCapture,
   runSwebenchTasks,
   validateDockerEnvNames,
+  validateSwebenchJson,
   validateSwebenchOptions,
 } from "../benchmarks/swebench/run.ts";
 import { VERSION } from "../src/version.ts";
@@ -109,6 +112,9 @@ test("runProcess times out and escalates to kill even when child ignores SIGTERM
   const missing = await runProcess(["definitely-not-a-real-command-kern"], { timeoutMs: 1_000 });
   expect(missing.error).toBeTruthy();
   expect(missing.exitCode).toBeNull();
+  await expect(
+    runProcess([process.execPath, "-e", ""], { timeoutMs: 2_147_483_647 }),
+  ).rejects.toThrow("max 3600000");
 });
 
 test("runProcess kills descendant processes on timeout", async () => {
@@ -124,6 +130,43 @@ test("runProcess kills descendant processes on timeout", async () => {
   const result = await runProcess([process.execPath, "-e", script], {
     timeoutMs: 600,
     graceMs: 150,
+  });
+  expect(result.timedOut).toBe(true);
+  const pid = Number(result.stdout.trim().split(/\s+/)[0]);
+  expect(Number.isInteger(pid) && pid > 0).toBe(true);
+  let alive = true;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } catch {
+      alive = false;
+      break;
+    }
+  }
+  if (alive) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already exited
+    }
+  }
+  expect(alive).toBe(false);
+});
+
+test("runProcess still kills a detached descendant that traps SIGTERM when root exits", async () => {
+  if (process.platform === "win32") return;
+  const script = [
+    "const { spawn } = require('node:child_process');",
+    "const child = spawn(process.execPath, ['-e', \"process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)\"] , { stdio: 'ignore', detached: true });",
+    "child.unref();",
+    "console.log(child.pid);",
+    "process.on('SIGTERM', () => process.exit(0));",
+    "setInterval(() => {}, 1000);",
+  ].join(" ");
+  const result = await runProcess([process.execPath, "-e", script], {
+    timeoutMs: 500,
+    graceMs: 200,
   });
   expect(result.timedOut).toBe(true);
   const pid = Number(result.stdout.trim().split(/\s+/)[0]);
@@ -250,6 +293,9 @@ test("SWE-bench option validation fails upfront and Docker capture script report
   expect(() => validateSwebenchOptions({ predictionsPath: "x", effort: "max" })).toThrow("--effort");
   expect(() => validateSwebenchOptions({ predictionsPath: "x", maxSteps: 0 })).toThrow("--max-steps");
   expect(() => validateSwebenchOptions({ predictionsPath: "x", timeoutMs: 0 })).toThrow("--timeout-ms");
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", timeoutMs: 2_147_483_647 })).toThrow(
+    "max 3600000",
+  );
   await expect(
     runSwebenchTasks(
       [{ instance_id: "missing__repo-1", problem_statement: "fix" }],
@@ -263,7 +309,108 @@ test("SWE-bench option validation fails upfront and Docker capture script report
   expect(script).toContain("git-diff.status");
   expect(script).toContain("--no-ext-diff");
   expect(script).toContain("--no-textconv");
+  expect(script).toContain("GIT_CONFIG_GLOBAL=/dev/null");
+  expect(script).toContain("core.fsmonitor=false");
   expect(script).toContain("exit 0");
+
+  const failedAdd = resolveDockerCapture({
+    kernExit: 0,
+    patch: "partial diff",
+    cdStatus: 0,
+    addStatus: 1,
+    diffStatus: 0,
+    cdStderr: "",
+    addStderr: "add failed",
+    diffStderr: "",
+    timedOut: false,
+  });
+  expect(failedAdd.patch).toBe("");
+  expect(failedAdd.error).toContain("git add -N failed: add failed");
+  const failedDiff = resolveDockerCapture({
+    kernExit: 0,
+    patch: "partial diff",
+    cdStatus: 0,
+    addStatus: 0,
+    diffStatus: 2,
+    cdStderr: "",
+    addStderr: "",
+    diffStderr: "diff failed\x1b[31m",
+    timedOut: false,
+  });
+  expect(failedDiff.patch).toBe("");
+  expect(failedDiff.error).toContain("git diff failed: diff failed");
+  expect(failedDiff.error).not.toContain("\x1b");
+  expect(
+    resolveDockerCapture({
+      kernExit: 0,
+      patch: "diff --git a/x b/x",
+      cdStatus: 0,
+      addStatus: 0,
+      diffStatus: 0,
+      cdStderr: "",
+      addStderr: "",
+      diffStderr: "",
+      timedOut: false,
+    }),
+  ).toEqual({ patch: "diff --git a/x b/x" });
+  expect(
+    resolveDockerCapture({
+      kernExit: 0,
+      patch: "partial",
+      cdStatus: 0,
+      addStatus: 0,
+      diffStatus: 0,
+      cdStderr: "",
+      addStderr: "",
+      diffStderr: "",
+      timedOut: true,
+    }).patch,
+  ).toBe("");
+  const missingExit = resolveDockerCapture({
+    kernExit: null,
+    patch: "partial",
+    cdStatus: null,
+    addStatus: null,
+    diffStatus: null,
+    cdStderr: "",
+    addStderr: "",
+    diffStderr: "",
+    timedOut: false,
+  });
+  expect(missingExit.patch).toBe("");
+  expect(missingExit.error).toContain("exit status missing");
+
+  expect(validateSwebenchJson({}).error).toContain("ok must be a boolean");
+  expect(validateSwebenchJson({ ok: false, errors: ["boom"] }).error).toContain(
+    "text must be a string",
+  );
+  expect(validateSwebenchJson({ ok: false, text: "x", errors: ["boom"] }).payload).toEqual({
+    ok: false,
+    text: "x",
+    errors: ["boom"],
+  });
+  expect(
+    describeSwebenchTaskErrors({
+      timedOut: true,
+      exitCode: 1,
+      parseError: "invalid",
+      payload: { ok: false, errors: ["boom"] },
+    }),
+  ).toBe("timed out; agent reported failure: boom");
+  expect(
+    describeSwebenchTaskErrors({
+      timedOut: false,
+      exitCode: 0,
+      payload: { ok: false, errors: ["boom"] },
+    }),
+  ).toBe("agent reported failure: boom");
+  expect(
+    describeSwebenchTaskErrors({
+      timedOut: false,
+      exitCode: 0,
+      parseError: "Kern JSON result ok must be a boolean",
+    }),
+  ).toContain("ok must be a boolean");
 });
 
 test("SWE-bench adapter runs a local checkout and writes predictions/metrics", async () => {
@@ -286,6 +433,12 @@ test("SWE-bench adapter runs a local checkout and writes predictions/metrics", a
   git(["add", "README.md"]);
   git(["commit", "-q", "-m", "initial"]);
 
+  const fakeHome = path.join(root, "fake-home");
+  await fs.mkdir(fakeHome, { recursive: true });
+  await fs.writeFile(
+    path.join(fakeHome, ".gitconfig"),
+    "[diff]\n\texternal = /bin/false\n[core]\n\tfsmonitor = /bin/false\n",
+  );
   const predictionsPath = path.join(root, "out", "predictions.jsonl");
   const metricsPath = path.join(root, "out", "metrics.jsonl");
   const progress: string[] = [];
@@ -311,6 +464,7 @@ test("SWE-bench adapter runs a local checkout and writes predictions/metrics", a
         GIT_CONFIG_COUNT: "1",
         GIT_CONFIG_KEY_0: "diff.external",
         GIT_CONFIG_VALUE_0: "/bin/false",
+        HOME: fakeHome,
       },
       timeoutMs: 30_000,
       out: (text) => progress.push(text),

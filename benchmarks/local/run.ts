@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { sanitizeTerminalText } from "../../src/util/format.ts";
 import { VERSION } from "../../src/version.ts";
-import { runProcess } from "../shared/process.ts";
+import { MAX_TIMEOUT_MS, runProcess } from "../shared/process.ts";
 
 export const LOCAL_SCENARIOS = ["text", "write", "tool-loop"] as const;
 export type LocalScenario = (typeof LOCAL_SCENARIOS)[number];
@@ -311,8 +311,8 @@ export async function runLocalBenchmark(
   }
   const command = processCommand(options.binary);
   const timeoutMs = options.timeoutMs ?? 60_000;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
-    throw new Error("timeoutMs must be a positive integer (max 3600000)");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`timeoutMs must be a positive integer (max ${MAX_TIMEOUT_MS})`);
   }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-local-bench-"));
   const configDir = path.join(root, "config");

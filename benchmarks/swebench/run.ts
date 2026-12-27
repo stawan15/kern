@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { sanitizeTerminalText } from "../../src/util/format.ts";
 import type { Usage } from "../../src/types.ts";
-import { runProcess } from "../shared/process.ts";
+import { MAX_TIMEOUT_MS, runProcess } from "../shared/process.ts";
 
 export interface SwebenchTask {
   instance_id: string;
@@ -61,6 +61,7 @@ export interface SwebenchAdapterResult {
 interface KernJsonResult {
   ok?: boolean;
   exitCode?: number;
+  text?: string;
   usage?: Usage;
   steps?: number;
   tools?: number;
@@ -151,8 +152,8 @@ export function validateSwebenchOptions(opts: SwebenchAdapterOptions): {
     effort = normalized;
   }
   const timeoutMs = opts.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  if (!Number.isInteger(timeoutMs) || timeoutMs < 1) {
-    throw new Error("--timeout-ms must be a positive integer");
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_TIMEOUT_MS) {
+    throw new Error(`--timeout-ms must be a positive integer (max ${MAX_TIMEOUT_MS})`);
   }
   return { mode, maxSteps, ...(effort ? { effort } : {}), timeoutMs };
 }
@@ -167,10 +168,10 @@ export function buildDockerCaptureScript(kernCall: string): string {
     "cd_code=$?",
     'printf "%s" "$cd_code" > /benchmark/cd.status',
     'if [ "$cd_code" -eq 0 ]; then',
-    "  git add -N . >/dev/null 2> /benchmark/git-add.stderr",
+    "  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null XDG_CONFIG_HOME=/tmp/kern-empty-xdg git --no-pager -c core.fsmonitor=false add -N . >/dev/null 2> /benchmark/git-add.stderr",
     "  add_code=$?",
     '  printf "%s" "$add_code" > /benchmark/git-add.status',
-    "  git diff --no-color --no-ext-diff --no-textconv > /benchmark/patch.diff 2> /benchmark/git-diff.stderr",
+    "  GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null XDG_CONFIG_HOME=/tmp/kern-empty-xdg git --no-pager -c core.fsmonitor=false diff --no-color --no-ext-diff --no-textconv > /benchmark/patch.diff 2> /benchmark/git-diff.stderr",
     "  diff_code=$?",
     '  printf "%s" "$diff_code" > /benchmark/git-diff.status',
     "else",
@@ -194,20 +195,96 @@ function buildArgs(opts: SwebenchAdapterOptions, prompt: string): string[] {
   return args;
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+export function validateSwebenchJson(value: unknown): {
+  payload?: KernJsonResult;
+  error?: string;
+} {
+  if (!isPlainObject(value)) return { error: "Kern JSON result is not an object" };
+  if (typeof value.ok !== "boolean") return { error: "Kern JSON result ok must be a boolean" };
+  if (typeof value.text !== "string") return { error: "Kern JSON result text must be a string" };
+  if (value.errors !== undefined) {
+    if (!Array.isArray(value.errors) || !value.errors.every((entry) => typeof entry === "string")) {
+      return { error: "Kern JSON result errors must be an array of strings" };
+    }
+  }
+  if (value.usage !== undefined) {
+    if (!isPlainObject(value.usage)) return { error: "Kern JSON result usage must be an object" };
+    for (const key of ["inputTokens", "outputTokens", "cacheReadTokens"] as const) {
+      const field = value.usage[key];
+      if (field !== undefined && (typeof field !== "number" || !Number.isFinite(field))) {
+        return { error: `Kern JSON result usage.${key} must be a finite number` };
+      }
+    }
+  }
+  for (const key of ["steps", "tools"] as const) {
+    const field = value[key];
+    if (
+      field !== undefined &&
+      (typeof field !== "number" || !Number.isInteger(field) || field < 0)
+    ) {
+      return { error: `Kern JSON result ${key} must be a non-negative integer` };
+    }
+  }
+  if (value.toolEvents !== undefined) {
+    if (!Array.isArray(value.toolEvents)) {
+      return { error: "Kern JSON result toolEvents must be an array" };
+    }
+    for (const event of value.toolEvents) {
+      if (!isPlainObject(event) || typeof event.name !== "string") {
+        return { error: "Kern JSON result toolEvents entries must be objects with a string name" };
+      }
+      if (event.ok !== undefined && typeof event.ok !== "boolean") {
+        return { error: "Kern JSON result toolEvents[].ok must be a boolean" };
+      }
+    }
+  }
+  return { payload: value as KernJsonResult };
+}
+
 function parseJsonResult(stdout: string): { payload?: KernJsonResult; error?: string } {
   const lines = stdout.trim().split("\n").filter(Boolean);
   if (lines.length === 0) return { error: "Kern produced no JSON output" };
+  let parsed: unknown;
   try {
-    const parsed: unknown = JSON.parse(lines.at(-1) ?? "");
-    if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-      return { error: "Kern JSON output is not an object" };
-    }
-    return { payload: parsed as KernJsonResult };
+    parsed = JSON.parse(lines.at(-1) ?? "");
   } catch (error) {
     return {
       error: `invalid Kern JSON output: ${error instanceof Error ? error.message : String(error)}`,
     };
   }
+  return validateSwebenchJson(parsed);
+}
+
+export function describeSwebenchTaskErrors(input: {
+  timedOut: boolean;
+  infrastructureError?: string;
+  exitCode: number | null;
+  parseError?: string;
+  payload?: KernJsonResult;
+}): string | undefined {
+  const parts: string[] = [];
+  if (input.timedOut) parts.push("timed out");
+  if (input.infrastructureError) parts.push(input.infrastructureError);
+  if (!input.timedOut && input.parseError) parts.push(input.parseError);
+  if (!input.timedOut && input.exitCode === null) parts.push("process did not start");
+  else if (!input.timedOut && input.exitCode !== 0) {
+    parts.push(`exit code ${String(input.exitCode)}`);
+  }
+  const payloadErrors = input.payload?.errors ?? [];
+  if (input.payload && input.payload.ok !== true) {
+    parts.push(
+      payloadErrors.length > 0
+        ? `agent reported failure: ${payloadErrors.join("; ")}`
+        : "agent reported failure (ok=false)",
+    );
+  } else if (payloadErrors.length > 0) {
+    parts.push(payloadErrors.join("; "));
+  }
+  return parts.length > 0 ? parts.join("; ") : undefined;
 }
 
 function childEnv(base: Record<string, string | undefined>, configDir: string): Record<string, string> {
@@ -225,7 +302,10 @@ function shellQuote(value: string): string {
   return `'${value.replace(/'/g, `'\\''`)}'`;
 }
 
-function gitSafeEnv(env: Record<string, string>): Record<string, string> {
+function gitSafeEnv(
+  env: Record<string, string>,
+  emptyConfigPath: string,
+): Record<string, string> {
   const safe = { ...env };
   for (const key of Object.keys(safe)) {
     if (
@@ -248,26 +328,45 @@ function gitSafeEnv(env: Record<string, string>): Record<string, string> {
     }
   }
   safe.GIT_CONFIG_NOSYSTEM = "1";
+  safe.GIT_CONFIG_GLOBAL = emptyConfigPath;
+  safe.GIT_CONFIG_SYSTEM = emptyConfigPath;
+  safe.XDG_CONFIG_HOME = path.dirname(emptyConfigPath);
   safe.GIT_TERMINAL_PROMPT = "0";
   return safe;
 }
 
-function captureGitPatch(repoDir: string, env: Record<string, string>): { patch: string; error?: string } {
-  const safeEnv = gitSafeEnv(env);
-  const add = spawnSync("git", ["add", "-N", "."], {
-    cwd: repoDir,
-    env: safeEnv,
-    encoding: "utf8",
-    timeout: 30_000,
-    maxBuffer: 16 * 1024 * 1024,
-  });
+function captureGitPatch(
+  repoDir: string,
+  env: Record<string, string>,
+  emptyConfigPath: string,
+): { patch: string; error?: string } {
+  const safeEnv = gitSafeEnv(env, emptyConfigPath);
+  const add = spawnSync(
+    "git",
+    ["--no-pager", "-c", "core.fsmonitor=false", "add", "-N", "."],
+    {
+      cwd: repoDir,
+      env: safeEnv,
+      encoding: "utf8",
+      timeout: 30_000,
+      maxBuffer: 16 * 1024 * 1024,
+    },
+  );
   if (add.error || add.status !== 0) {
     const detail = add.error?.message || add.stderr.trim() || `exit ${String(add.status)}`;
     return { patch: "", error: `git add -N failed: ${detail}` };
   }
   const diff = spawnSync(
     "git",
-    ["diff", "--no-color", "--no-ext-diff", "--no-textconv"],
+    [
+      "--no-pager",
+      "-c",
+      "core.fsmonitor=false",
+      "diff",
+      "--no-color",
+      "--no-ext-diff",
+      "--no-textconv",
+    ],
     {
       cwd: repoDir,
       env: safeEnv,
@@ -317,6 +416,7 @@ async function runLocalTask(
   task: SwebenchTask,
   opts: SwebenchAdapterOptions,
   env: Record<string, string>,
+  emptyGitConfig: string,
 ): Promise<CapturedRun> {
   const repoDir = path.resolve(opts.cwd ?? process.cwd(), task.repo_dir ?? "");
   if (!task.repo_dir) {
@@ -342,7 +442,7 @@ async function runLocalTask(
   const timeoutMs = validateSwebenchOptions(opts).timeoutMs;
   const command = makeCommand(opts, task.problem_statement);
   const result = await runProcess(command, { cwd: repoDir, env, timeoutMs });
-  const patch = captureGitPatch(repoDir, env);
+  const patch = captureGitPatch(repoDir, env, emptyGitConfig);
   return {
     stdout: result.stdout,
     stderr: result.stderr,
@@ -353,6 +453,53 @@ async function runLocalTask(
     ...(patch.error ? { infrastructureError: patch.error } : {}),
     ...(result.error && !result.timedOut ? { infrastructureError: result.error } : {}),
   };
+}
+
+export interface DockerCaptureInput {
+  kernExit: number | null;
+  patch: string;
+  cdStatus: number | null;
+  addStatus: number | null;
+  diffStatus: number | null;
+  cdStderr: string;
+  addStderr: string;
+  diffStderr: string;
+  timedOut: boolean;
+  baseError?: string;
+}
+
+export function resolveDockerCapture(input: DockerCaptureInput): {
+  patch: string;
+  error?: string;
+} {
+  const parts: string[] = [];
+  if (input.baseError) parts.push(input.baseError);
+  if (input.kernExit === null && !input.baseError && !input.timedOut) {
+    parts.push("Kern exit status missing");
+  }
+  if (input.kernExit !== null) {
+    if (input.cdStatus !== 0) {
+      const detail = cleanErrorDetail(input.cdStderr);
+      parts.push(`cd /testbed failed${detail ? `: ${detail}` : ""}`);
+    }
+    if (input.addStatus !== 0) {
+      const detail = cleanErrorDetail(input.addStderr);
+      parts.push(`git add -N failed${detail ? `: ${detail}` : ""}`);
+    }
+    if (input.diffStatus !== 0) {
+      const detail = cleanErrorDetail(input.diffStderr);
+      parts.push(`git diff failed${detail ? `: ${detail}` : ""}`);
+    }
+  }
+  const error = parts.length > 0 ? parts.join("; ") : undefined;
+  const clearPatch =
+    input.timedOut ||
+    input.kernExit === null ||
+    input.baseError !== undefined ||
+    input.cdStatus !== 0 ||
+    input.addStatus !== 0 ||
+    input.diffStatus !== 0;
+  return { patch: clearPatch ? "" : input.patch, ...(error ? { error } : {}) };
 }
 
 async function runDockerTask(
@@ -432,41 +579,31 @@ async function runDockerTask(
     const exitText = await readHost("exit.txt");
     const kernExit = parseExitText(exitText);
     const exitCode = kernExit ?? result.exitCode;
-    let infrastructureError: string | undefined;
-    if (result.error && !result.timedOut) infrastructureError = result.error;
+    let baseError: string | undefined;
+    if (result.error && !result.timedOut) baseError = result.error;
     else if (!result.timedOut && result.exitCode !== 0 && kernExit === null) {
-      infrastructureError = `docker run failed (exit ${String(result.exitCode)}): ${cleanErrorDetail(result.stderr)}`;
+      baseError = `docker run failed (exit ${String(result.exitCode)}): ${cleanErrorDetail(result.stderr)}`;
     }
-    if (kernExit !== null) {
-      const problems: string[] = [];
-      const cdStatus = parseExitText(await readHost("cd.status"));
-      const addStatus = parseExitText(await readHost("git-add.status"));
-      const diffStatus = parseExitText(await readHost("git-diff.status"));
-      if (cdStatus !== 0) {
-        const detail = cleanErrorDetail(await readHost("git.stderr"));
-        problems.push(`cd /testbed failed${detail ? `: ${detail}` : ""}`);
-      }
-      if (addStatus !== 0) {
-        const detail = cleanErrorDetail(await readHost("git-add.stderr"));
-        problems.push(`git add -N failed${detail ? `: ${detail}` : ""}`);
-      }
-      if (diffStatus !== 0) {
-        const detail = cleanErrorDetail(await readHost("git-diff.stderr"));
-        problems.push(`git diff failed${detail ? `: ${detail}` : ""}`);
-      }
-      if (problems.length > 0) {
-        const message = problems.join("; ");
-        infrastructureError = infrastructureError ? `${infrastructureError}; ${message}` : message;
-      }
-    }
+    const resolved = resolveDockerCapture({
+      kernExit,
+      patch,
+      cdStatus: await readHost("cd.status").then(parseExitText),
+      addStatus: await readHost("git-add.status").then(parseExitText),
+      diffStatus: await readHost("git-diff.status").then(parseExitText),
+      cdStderr: await readHost("git.stderr"),
+      addStderr: await readHost("git-add.stderr"),
+      diffStderr: await readHost("git-diff.stderr"),
+      timedOut: result.timedOut,
+      ...(baseError ? { baseError } : {}),
+    });
     return {
       stdout,
       stderr,
       exitCode,
       timedOut: result.timedOut,
       durationMs: result.durationMs,
-      patch,
-      ...(infrastructureError ? { infrastructureError } : {}),
+      patch: resolved.patch,
+      ...(resolved.error ? { infrastructureError: resolved.error } : {}),
     };
   } finally {
     if (!result || result.timedOut || result.error || result.exitCode !== 0) {
@@ -516,6 +653,8 @@ export async function runSwebenchTasks(
   const root = await fsp.mkdtemp(path.join(os.tmpdir(), "kern-swebench-"));
   const configDir = path.join(root, "config");
   await fsp.mkdir(configDir, { recursive: true });
+  const emptyGitConfig = path.join(configDir, "empty-gitconfig");
+  await fsp.writeFile(emptyGitConfig, "", "utf8");
   const env = childEnv(opts.env ?? {}, configDir);
   const predictions: Array<{ instance_id: string; model_patch: string }> = [];
   const metrics: SwebenchTaskMetric[] = [];
@@ -525,19 +664,19 @@ export async function runSwebenchTasks(
       const run =
         mode === "docker"
           ? await runDockerTask(task, index, opts, env, dockerEnv)
-          : await runLocalTask(task, opts, env);
+          : await runLocalTask(task, opts, env, emptyGitConfig);
       const parsed = parseJsonResult(run.stdout);
       const payload = parsed.payload;
       const errors = Array.isArray(payload?.errors)
         ? payload.errors.map((value) => String(value))
         : [];
-      const errorParts: string[] = [];
-      if (run.timedOut) errorParts.push("timed out");
-      if (run.infrastructureError) errorParts.push(run.infrastructureError);
-      if (!run.timedOut && parsed.error) errorParts.push(parsed.error);
-      if (!run.timedOut && run.exitCode === null) errorParts.push("process did not start");
-      else if (!run.timedOut && run.exitCode !== 0) errorParts.push(`exit code ${String(run.exitCode)}`);
-      const error = errorParts.length > 0 ? errorParts.join("; ") : undefined;
+      const error = describeSwebenchTaskErrors({
+        timedOut: run.timedOut,
+        ...(run.infrastructureError ? { infrastructureError: run.infrastructureError } : {}),
+        exitCode: run.exitCode,
+        ...(parsed.error ? { parseError: parsed.error } : {}),
+        ...(payload ? { payload } : {}),
+      });
       const ok =
         error === undefined &&
         !run.timedOut &&

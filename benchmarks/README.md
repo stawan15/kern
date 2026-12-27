@@ -201,9 +201,16 @@ Notes:
 - Kern's `BaseInstalledAgent` support does not yet produce ATIF trajectories;
   verify current Terminal-Bench submission requirements before submitting
   scores to a leaderboard.
+- The adapter follows Harbor's `BaseInstalledAgent` lifecycle contract
+  (`setup()` calls `install()` unless skipped, then `configure()` every trial;
+  `exec_as_agent(..., env=...)` adds per-exec env; `upload_file()` uploads host
+  artifacts; `exec_as_agent` returns stdout/stderr/return code). It was
+  developed against the Harbor 0.20-era API; re-check `harbor run --help` and
+  the adapter API if you pin a different Harbor version.
 - The Harbor engine, Docker images, and real provider calls are not exercised
   by the repository's unit tests. Pure helpers and the adapter lifecycle
-  (with stubbed Harbor modules) have standard-library Python tests:
+  (with stubbed Harbor modules including `setup()`/`skip_install`) have
+  standard-library Python tests:
   `python3 -m unittest benchmarks.harbor.test_kern_args benchmarks.harbor.test_kern_agent`.
 
 ## Fairness checklist

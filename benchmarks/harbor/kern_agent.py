@@ -150,7 +150,8 @@ class KernAgent(BaseInstalledAgent):
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
         metadata = dict(context.metadata or {})
-        if isinstance(metadata.get("kern"), dict):
+        existing = metadata.get("kern")
+        if isinstance(existing, dict) and existing.get("ok") is True and not existing.get("error"):
             return
         logs_candidates = (
             self.logs_dir / "kern.json",
@@ -168,11 +169,13 @@ class KernAgent(BaseInstalledAgent):
             payload, exit_code, error = parse_kern_wrapped_output(raw, stderr)
             self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)
             return
-        stderr_path = self.logs_dir / "kern.stderr"
-        if stderr_path.is_file():
+        for stderr_path in (self.logs_dir / "kern.stderr", self.logs_dir / "agent" / "kern.stderr"):
+            if not stderr_path.is_file():
+                continue
             stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
             _, exit_code, error = parse_kern_wrapped_output("", stderr)
             self._record_metadata(context, payload=None, exit_code=exit_code, error=error)
+            return
 
     @override
     @with_prompt_template
