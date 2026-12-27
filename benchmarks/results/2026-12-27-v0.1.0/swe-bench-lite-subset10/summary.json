@@ -1,0 +1,89 @@
+{
+  "benchmark": "SWE-bench Lite (SWE-bench/SWE-bench_Lite, split=test)",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "harness": "kern 0.1.0",
+  "solver_options": {
+    "max_steps": 100,
+    "mode": "auto",
+    "docker_platform": "linux/amd64",
+    "timeout_ms_default": 600000,
+    "seaborn_retry_timeout_ms": 1200000
+  },
+  "selection": {
+    "method": "first instance per selected repo (10 repos, excluding astropy/django to bound run time)",
+    "repos": [
+      "matplotlib/matplotlib",
+      "mwaskom/seaborn",
+      "pallets/flask",
+      "psf/requests",
+      "pydata/xarray",
+      "pylint-dev/pylint",
+      "pytest-dev/pytest",
+      "scikit-learn/scikit-learn",
+      "sphinx-doc/sphinx",
+      "sympy/sympy"
+    ],
+    "instance_ids": [
+      "matplotlib__matplotlib-18869",
+      "mwaskom__seaborn-2848",
+      "pallets__flask-4045",
+      "psf__requests-1963",
+      "pydata__xarray-3364",
+      "pylint-dev__pylint-5859",
+      "pytest-dev__pytest-11143",
+      "scikit-learn__scikit-learn-10297",
+      "sphinx-doc__sphinx-10325",
+      "sympy__sympy-11400"
+    ]
+  },
+  "evaluation": {
+    "total_instances": 300,
+    "submitted_instances": 10,
+    "completed_instances": 10,
+    "resolved_instances": 8,
+    "unresolved_instances": 2,
+    "infra_failure_instances": 0,
+    "ambiguous_failure_instances": 0,
+    "empty_patch_instances": 0,
+    "error_instances": 0,
+    "resolved_ids": [
+      "matplotlib__matplotlib-18869",
+      "mwaskom__seaborn-2848",
+      "pydata__xarray-3364",
+      "pylint-dev__pylint-5859",
+      "pytest-dev__pytest-11143",
+      "scikit-learn__scikit-learn-10297",
+      "sphinx-doc__sphinx-10325",
+      "sympy__sympy-11400"
+    ],
+    "unresolved_ids": [
+      "pallets__flask-4045",
+      "psf__requests-1963"
+    ],
+    "failure_reasons": {},
+    "schema_version": 2
+  },
+  "metrics_summary": {
+    "tasks": 10,
+    "ok_patches": 10,
+    "timed_out": 0,
+    "failed": 0,
+    "total_steps": 392,
+    "total_tools": 440,
+    "total_input_tokens": 7504284,
+    "total_output_tokens": 181465,
+    "total_cache_tokens": 7202560,
+    "total_duration_ms": 2482204
+  },
+  "environment_notes": [
+    "SWE-bench 5.0.2 official evaluator run on Apple Silicon with Docker linux/amd64 emulation; all 10 images pre-pulled.",
+    "Selection is first instance per listed repo (deterministic subset, not the full 300-instance Lite split).",
+    "seaborn required a 20-minute retry timeout (initial 10-minute attempt timed out); all other tasks completed within 10 minutes.",
+    "Official evaluator gold-patch check for psf__requests-1963 also fails to resolve in this environment due SSL/external-test failures (test_pyopenssl_redirect, test_stream_timeout); its patch was not the limiting factor."
+  ],
+  "gold_patch_check": {
+    "instance_id": "psf__requests-1963",
+    "resolved": false,
+    "note": "Gold patch also unresolved due environment SSL/external HTTP test failures."
+  }
+}

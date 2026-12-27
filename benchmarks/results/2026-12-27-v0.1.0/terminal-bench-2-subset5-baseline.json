@@ -1,0 +1,146 @@
+{
+  "benchmark": "terminal-bench/terminal-bench-2",
+  "dataset_version": "sha256:c6fc2e2382c1dbae99b2d5ecd2f4f4a60c3c01e0d84642d69b4afd92e99d078b",
+  "harness": "kern 0.1.0 (Harbor 0.31.0)",
+  "model": "opencode-go/deepseek-v4.1-flash",
+  "agent_config": {
+    "max_steps": 40,
+    "mode": "auto",
+    "timeout_multiplier": 1
+  },
+  "runtime_seconds": 2830.5,
+  "summary": {
+    "total_trials": 5,
+    "completed_trials": 5,
+    "errored_trials": 1,
+    "harbor_mean_reward": 0.5,
+    "reward_stats": {
+      "reward": {
+        "0.0": [
+          "make-mips-interpreter__Qqac8TB",
+          "video-processing__5r5Rfkb"
+        ],
+        "1.0": [
+          "circuit-fibsqrt__UCTG7Vn",
+          "build-pov-ray__oozXHUM"
+        ]
+      }
+    },
+    "exception_stats": {
+      "EnvironmentStartTimeoutError": [
+        "overfull-hbox__sUehzQ3"
+      ]
+    },
+    "tokens": {
+      "input": 843160,
+      "cache": 784640,
+      "output": 219236
+    }
+  },
+  "tasks": [
+    {
+      "task": "build-pov-ray",
+      "reward": 1.0,
+      "exception": null,
+      "agent": {
+        "ok": true,
+        "exitCode": 0,
+        "steps": 28,
+        "tools": 37,
+        "durationMs": 204050,
+        "errors": []
+      },
+      "tokens": {
+        "input": 291939,
+        "cache": 270080,
+        "output": 6849
+      },
+      "started_at": "2026-12-27T07:03:46.558579Z",
+      "finished_at": "2026-12-27T07:12:27.452739Z"
+    },
+    {
+      "task": "circuit-fibsqrt",
+      "reward": 1.0,
+      "exception": null,
+      "agent": {
+        "ok": true,
+        "exitCode": 0,
+        "steps": 26,
+        "tools": 30,
+        "durationMs": 1568170,
+        "errors": []
+      },
+      "tokens": {
+        "input": 551221,
+        "cache": 514560,
+        "output": 212387
+      },
+      "started_at": "2026-12-27T06:49:40.997417Z",
+      "finished_at": "2026-12-27T07:19:44.270505Z"
+    },
+    {
+      "task": "make-mips-interpreter",
+      "reward": 0.0,
+      "exception": null,
+      "agent": {
+        "ok": false,
+        "exitCode": 1,
+        "steps": 0,
+        "tools": 70,
+        "durationMs": 225281,
+        "errors": [
+          "stopped after 40 steps without a final answer"
+        ]
+      },
+      "tokens": {
+        "input": null,
+        "cache": null,
+        "output": null
+      },
+      "started_at": "2026-12-27T06:49:41.039326Z",
+      "finished_at": "2026-12-27T07:03:46.541914Z"
+    },
+    {
+      "task": "overfull-hbox",
+      "reward": null,
+      "exception": "EnvironmentStartTimeoutError",
+      "agent": {
+        "ok": null,
+        "exitCode": null,
+        "steps": null,
+        "tools": null,
+        "durationMs": null,
+        "errors": []
+      },
+      "tokens": {
+        "input": null,
+        "cache": null,
+        "output": null
+      },
+      "started_at": "2026-12-27T07:12:27.477282Z",
+      "finished_at": "2026-12-27T07:22:27.932327Z"
+    },
+    {
+      "task": "video-processing",
+      "reward": 0.0,
+      "exception": null,
+      "agent": {
+        "ok": false,
+        "exitCode": 1,
+        "steps": 0,
+        "tools": 41,
+        "durationMs": 207586,
+        "errors": [
+          "stopped after 40 steps without a final answer"
+        ]
+      },
+      "tokens": {
+        "input": null,
+        "cache": null,
+        "output": null
+      },
+      "started_at": "2026-12-27T07:19:44.286188Z",
+      "finished_at": "2026-12-27T07:36:51.510539Z"
+    }
+  ]
+}
