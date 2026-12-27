@@ -8,11 +8,25 @@ const SENSITIVE_NAMES = new Set([
   ".pypirc",
   ".git-credentials",
   ".htpasswd",
+  ".envrc",
+  ".pgpass",
+  ".dockercfg",
+  ".vault-token",
+  ".s3cfg",
   "credentials",
   "credentials.json",
+  "application_default_credentials.json",
 ]);
 const PUBLIC_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
-const SENSITIVE_DIRS = new Set([".ssh", ".aws", ".gnupg", ".docker", ".kube", ".azure"]);
+const SENSITIVE_DIRS = new Set([
+  ".ssh",
+  ".aws",
+  ".gnupg",
+  ".docker",
+  ".kube",
+  ".azure",
+  ".gcloud",
+]);
 
 /** True for credential-like workspace paths; public examples are allowed outside sensitive dirs. */
 export function isSensitivePath(relPath: string): boolean {
@@ -33,8 +47,9 @@ export function isSensitivePath(relPath: string): boolean {
   const base = (segments[segments.length - 1] ?? "").toLowerCase();
   if (PUBLIC_EXAMPLES.has(base)) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
-  if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:\.|$)/.test(base)) return true;
+  if (/^id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-]|$)/.test(base)) return true;
   if (/\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)$/i.test(base)) return true;
+  if (/[-_]credentials\.json$/.test(base)) return true;
   return SENSITIVE_NAMES.has(base);
 }
 
