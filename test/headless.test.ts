@@ -36,7 +36,7 @@ test("runHeadless --json reports thrown errors and sanitized retry reasons", asy
   }) => void) | undefined;
   const agent = makeAgent(
     async function* () {
-      onRetry?.({ attempt: 1, maxRetries: 2, delayMs: 5, reason: "rate \x1b[31mlimit" });
+      onRetry?.({ attempt: 1, maxRetries: 2, delayMs: 5, reason: "rate \x1b[31m\nlimit" });
       yield {
         type: "tool",
         display: { name: "read", target: "a.txt", ok: true, durationMs: 1 },
@@ -118,4 +118,47 @@ test("runHeadless --json reports error events and text mode prints errors to std
   expect(textCode).toBe(1);
   expect(textOut).toBe("");
   expect(textErr).toContain("failed bad");
+});
+
+test("runHeadless text mode sanitizes retry reasons on stderr", async () => {
+  let onRetry: ((info: {
+    attempt: number;
+    maxRetries: number;
+    delayMs: number;
+    reason: string;
+  }) => void) | undefined;
+  const agent = makeAgent(
+    async function* () {
+      onRetry?.({
+        attempt: 1,
+        maxRetries: 1,
+        delayMs: 1,
+        reason: "rate \x1b[31m\nlimit",
+      });
+      yield {
+        type: "turn_end",
+        durationMs: 1,
+        tools: 0,
+        usage: {},
+        steps: 1,
+        text: "ok",
+      };
+    },
+    (handler) => {
+      onRetry = handler;
+    },
+  );
+  let out = "";
+  let err = "";
+  const code = await runHeadless({
+    agent,
+    prompt: "hi",
+    toolStyle: plain,
+    out: { write: (text) => (out += text) },
+    err: { write: (text) => (err += text) },
+  });
+  expect(code).toBe(0);
+  expect(out).toBe("ok\n");
+  expect(err).toBe("retry 1/1 in 1ms (rate limit)\n");
+  expect(err).not.toContain("\x1b");
 });

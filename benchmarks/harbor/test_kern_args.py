@@ -118,6 +118,17 @@ class KernArgsTest(unittest.TestCase):
         self.assertIsNotNone(payload)
         self.assertIsNone(error)
 
+        # Valid JSON without a status marker falls back to payload.exitCode.
+        payload_no_marker = {"ok": True, "exitCode": 0, "text": "done"}
+        parsed, code, error = parse_kern_wrapped_output(json.dumps(payload_no_marker))
+        self.assertEqual(parsed, payload_no_marker)
+        self.assertEqual(code, 0)
+        self.assertIsNone(error)
+        parsed, code, error = parse_kern_wrapped_output(
+            json.dumps({"ok": False, "exitCode": 2, "text": ""})
+        )
+        self.assertEqual(code, 2)
+        self.assertIn("Kern exited with code 2", error or "")
         self.assertEqual(sanitize_terminal_text("a\x1b[31mb\n c"), "ab c")
 
 if __name__ == "__main__":

@@ -157,19 +157,34 @@ class KernAgent(BaseInstalledAgent):
             self.logs_dir / "kern.json",
             self.logs_dir / "agent" / "kern.json",
         )
+        last_failure: tuple[int | None, str | None] | None = None
         for candidate in logs_candidates:
             if not candidate.is_file():
                 continue
             stderr_path = candidate.with_name("kern.stderr")
-            stderr = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else ""
+            stderr = (
+                stderr_path.read_text(encoding="utf-8", errors="replace")
+                if stderr_path.is_file()
+                else ""
+            )
             raw = candidate.read_text(encoding="utf-8", errors="replace")
             status_path = candidate.with_name("kern.status")
             if status_path.is_file():
                 raw = f"KERN_EXIT={status_path.read_text(encoding='utf-8').strip()}\n{raw}"
             payload, exit_code, error = parse_kern_wrapped_output(raw, stderr)
-            self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)
+            if payload is not None:
+                self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)
+                return
+            last_failure = (exit_code, error)
+        if last_failure is not None:
+            self._record_metadata(
+                context, payload=None, exit_code=last_failure[0], error=last_failure[1]
+            )
             return
-        for stderr_path in (self.logs_dir / "kern.stderr", self.logs_dir / "agent" / "kern.stderr"):
+        for stderr_path in (
+            self.logs_dir / "kern.stderr",
+            self.logs_dir / "agent" / "kern.stderr",
+        ):
             if not stderr_path.is_file():
                 continue
             stderr = stderr_path.read_text(encoding="utf-8", errors="replace")

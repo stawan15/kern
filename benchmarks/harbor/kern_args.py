@@ -190,6 +190,10 @@ def parse_kern_wrapped_output(
                 payload = parsed
             else:
                 error = "Kern JSON result is not an object"
+    if exit_code is None and payload is not None:
+        embedded = payload.get("exitCode")
+        if isinstance(embedded, int) and not isinstance(embedded, bool):
+            exit_code = embedded
     if exit_code is None:
         marker_error = "Kern exit status marker missing"
         error = f"{error}; {marker_error}" if error else marker_error

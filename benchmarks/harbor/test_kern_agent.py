@@ -287,6 +287,35 @@ class KernAgentTest(unittest.TestCase):
             self.assertFalse(meta2["ok"])
             self.assertIn("agent phase failed", meta2["error"])
 
+    def test_populate_post_run_tries_next_candidate_and_handles_missing_status(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            temp = Path(td)
+            logs = temp / "logs"
+            (logs / "agent").mkdir(parents=True)
+            (logs / "kern.json").write_text("not-json", encoding="utf-8")
+            (logs / "agent" / "kern.json").write_text(
+                json.dumps({"ok": True, "exitCode": 0, "usage": {"inputTokens": 6}}),
+                encoding="utf-8",
+            )
+            agent = self._agent_with_binary(temp)
+            context = AgentContext()
+            agent.populate_context_post_run(context)
+            self.assertEqual(context.n_input_tokens, 6)
+            self.assertTrue((context.metadata or {})["kern"]["ok"])
+            self.assertEqual((context.metadata or {})["kern"]["exitCode"], 0)
+
+            logs2 = temp / "logs2"
+            logs2.mkdir()
+            (logs2 / "kern.json").write_text(
+                json.dumps({"ok": True, "exitCode": 0, "text": "done"}),
+                encoding="utf-8",
+            )
+            agent2 = KernAgent(logs_dir=logs2, model_name="openai/gpt-5")
+            context2 = AgentContext()
+            agent2.populate_context_post_run(context2)
+            self.assertTrue((context2.metadata or {})["kern"]["ok"])
+            self.assertNotIn("error", (context2.metadata or {})["kern"])
+
 
 if __name__ == "__main__":
     unittest.main()

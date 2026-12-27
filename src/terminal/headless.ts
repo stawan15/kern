@@ -50,7 +50,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
   const retries: RetryInfo[] = [];
 
   opts.agent.setOnRetry((info) => {
-    retries.push({ ...info, reason: sanitizeTerminalText(info.reason) });
+    retries.push({
+      ...info,
+      reason: sanitizeTerminalText(info.reason).replace(/\s+/g, " ").trim(),
+    });
     if (!json) opts.err.write(formatRetryNotice(info) + "\n");
   });
 

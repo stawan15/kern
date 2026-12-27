@@ -161,6 +161,8 @@ export function validateSwebenchOptions(opts: SwebenchAdapterOptions): {
 export function buildDockerCaptureScript(kernCall: string): string {
   return [
     "set +e",
+    "unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_EXTERNAL_DIFF GIT_PAGER GIT_DIFF_OPTS GIT_CONFIG GIT_CONFIG_GLOBAL GIT_CONFIG_SYSTEM GIT_CONFIG_COUNT GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "for kern_git_var in $(env | sed -n -e 's/^\\(GIT_CONFIG_KEY_[0-9][0-9]*\\)=.*/\\1/p' -e 's/^\\(GIT_CONFIG_VALUE_[0-9][0-9]*\\)=.*/\\1/p'); do unset \"$kern_git_var\" 2>/dev/null || true; done",
     `${kernCall} -p "$(cat /benchmark/prompt.txt)" > /benchmark/kern.json 2> /benchmark/kern.stderr`,
     "code=$?",
     'printf "%s" "$code" > /benchmark/exit.txt',

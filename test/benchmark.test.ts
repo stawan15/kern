@@ -310,6 +310,8 @@ test("SWE-bench option validation fails upfront and Docker capture script report
   expect(script).toContain("--no-ext-diff");
   expect(script).toContain("--no-textconv");
   expect(script).toContain("GIT_CONFIG_GLOBAL=/dev/null");
+  expect(script).toContain("unset GIT_DIR");
+  expect(script).toContain("GIT_CONFIG_KEY_");
   expect(script).toContain("core.fsmonitor=false");
   expect(script).toContain("exit 0");
 
