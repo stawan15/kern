@@ -29,23 +29,34 @@ From a clone of the repository:
 ./scripts/install.sh v0.1.0     # or a specific version (0.1.0 also works)
 ```
 
-If the repository is private, you can fetch and run the installer directly with
-an authenticated GitHub CLI:
+If the repository is private, download the installer with an authenticated
+GitHub CLI and run it only if the download succeeds:
 
 ```sh
-gh api repos/stawan15/kern/contents/scripts/install.sh?ref=main \
-  -H "Accept: application/vnd.github.raw" | sh
+script=$(mktemp)
+gh api "repos/stawan15/kern/contents/scripts/install.sh?ref=main" \
+  -H "Accept: application/vnd.github.raw" > "$script" && sh "$script"
+rm -f "$script"
 ```
 
-For a public fork, use `curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh | sh`
-instead.
+For a public fork, download and run with the fork's repo override:
+
+```sh
+script=$(mktemp)
+curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh -o "$script" \
+  && KERN_REPO=<owner>/kern sh "$script"
+rm -f "$script"
+```
 
 The installer detects macOS/Linux and arm64/x64, downloads the release binary
-and `SHA256SUMS` (using authenticated `gh` when available, otherwise `curl`),
-verifies the SHA-256 checksum, atomically installs `kern` into
-`~/.local/bin` (override with `KERN_INSTALL_DIR=/path`), smoke-tests
-`kern --version`, and prints a PATH hint if needed. Pass a version as the first
-argument or via `KERN_VERSION=v0.1.0`. Windows uses the manual steps below.
+and `SHA256SUMS` (using authenticated `gh` when available with a `curl`
+fallback), verifies the SHA-256 checksum, smoke-tests the downloaded binary
+against the requested version, then atomically installs `kern` into
+`~/.local/bin` (override with `KERN_INSTALL_DIR=/path`), and prints a PATH hint
+if needed. Pass a version as the first argument or via `KERN_VERSION=v0.1.0`;
+use `KERN_REPO=<owner>/kern` for fork clones. Versions must be
+`vMAJOR.MINOR.PATCH` (or bare `MAJOR.MINOR.PATCH`). Windows uses the manual
+steps below.
 
 ### Manual prebuilt binaries
 

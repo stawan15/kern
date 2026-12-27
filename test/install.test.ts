@@ -1,7 +1,17 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
 import os from "node:os";
 import path from "node:path";
 
@@ -11,15 +21,22 @@ let fakeBin: string;
 let fixtureDir: string;
 let installDir: string;
 
-const fakeUnames = {
-  darwinArm: `#!/bin/sh
+function posixTest(name: string, fn: () => void): void {
+  test(name, () => {
+    if (process.platform === "win32") return;
+    fn();
+  });
+}
+
+function fakeUname(osName: string, arch: string): string {
+  return `#!/bin/sh
 case "$1" in
-  -s) echo Darwin ;;
-  -m) echo arm64 ;;
+  -s) echo ${osName} ;;
+  -m) echo ${arch} ;;
   *) echo unknown ;;
 esac
-`,
-};
+`;
+}
 
 const fakeGh = `#!/bin/sh
 if [ -n "\${GH_LOG:-}" ]; then
@@ -27,14 +44,23 @@ if [ -n "\${GH_LOG:-}" ]; then
 fi
 case "$1 $2" in
   "auth status") exit "\${GH_AUTH_EXIT:-0}" ;;
-  "release view") echo "v0.1.0"; exit 0 ;;
+  "release view")
+    [ "\${GH_AUTH_EXIT:-0}" = "0" ] || exit 1
+    echo "\${GH_LATEST_TAG:-v0.1.0}"
+    exit 0 ;;
   "release download")
+    [ "\${GH_AUTH_EXIT:-0}" = "0" ] || exit 1
+    [ "\${GH_DOWNLOAD_FAIL:-0}" = "0" ] || exit 1
     shift 2
     dir=""
     while [ "$#" -gt 0 ]; do
       case "$1" in
         --dir) dir="$2"; shift 2 ;;
-        --pattern) cp "$FIXTURE_DIR/$2" "$dir/$2" || exit 1; shift 2 ;;
+        --pattern)
+          case "$2" in
+            SHA256SUMS | kern-*) cp "$FIXTURE_DIR/$2" "$dir/$2" || exit 1 ;;
+          esac
+          shift 2 ;;
         *) shift ;;
       esac
     done
@@ -44,11 +70,16 @@ exit 1
 `;
 
 const fakeCurl = `#!/bin/sh
+if [ -n "\${CURL_LOG:-}" ]; then
+  printf '%s\n' "$*" >> "$CURL_LOG"
+fi
 if [ "$1" = "-fsSLI" ]; then
-  echo "https://github.com/stawan15/kern/releases/tag/v0.1.0"
+  [ "\${CURL_LATEST_FAIL:-0}" = "0" ] || exit 1
+  echo "https://github.com/stawan15/kern/releases/tag/\${CURL_LATEST_TAG:-v0.1.0}"
   exit 0
 fi
 if [ "$1" = "-fsSL" ] && [ "$3" = "-o" ]; then
+  [ "\${CURL_DOWNLOAD_FAIL:-0}" = "0" ] || exit 1
   name=$(basename "$2")
   cp "$FIXTURE_DIR/$name" "$4" || exit 1
   exit 0
@@ -61,15 +92,17 @@ function writeExecutable(file: string, content: string): void {
   chmodSync(file, 0o755);
 }
 
-function setup(options: { correctChecksum?: boolean } = {}): void {
-  const asset = "#!/bin/sh\nif [ \"$1\" = \"--version\" ]; then echo \"kern 0.1.0\"; else echo ok; fi\n";
+function setup(options: { correctChecksum?: boolean; assetContent?: string } = {}): void {
+  const asset =
+    options.assetContent ??
+    '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "kern 0.1.0"; else echo ok; fi\n';
   const digest = createHash("sha256").update(asset).digest("hex");
   writeFileSync(path.join(fixtureDir, "kern-darwin-arm64"), asset);
   writeFileSync(
     path.join(fixtureDir, "SHA256SUMS"),
     `${options.correctChecksum === false ? "0".repeat(64) : digest}  kern-darwin-arm64\n`,
   );
-  writeExecutable(path.join(fakeBin, "uname"), fakeUnames.darwinArm);
+  writeExecutable(path.join(fakeBin, "uname"), fakeUname("Darwin", "arm64"));
   writeExecutable(path.join(fakeBin, "gh"), fakeGh);
   writeExecutable(path.join(fakeBin, "curl"), fakeCurl);
 }
@@ -79,7 +112,7 @@ function runInstaller(env: Record<string, string> = {}, args: string[] = []) {
     encoding: "utf8",
     env: {
       ...process.env,
-      PATH: `${fakeBin}:${process.env.PATH}`,
+      PATH: `${fakeBin}${path.delimiter}${process.env.PATH ?? ""}`,
       FIXTURE_DIR: fixtureDir,
       KERN_INSTALL_DIR: installDir,
       ...env,
@@ -100,7 +133,7 @@ afterEach(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("install script downloads, verifies and installs the release binary via gh", () => {
+posixTest("install script downloads, verifies and installs the release binary via gh", () => {
   setup();
   const log = path.join(root, "gh.log");
   const result = runInstaller({ GH_LOG: log, KERN_VERSION: "latest" });
@@ -118,18 +151,65 @@ test("install script downloads, verifies and installs the release binary via gh"
   expect(callLog).toContain("release download v0.1.0 --repo stawan15/kern");
 });
 
-test("install script normalizes a bare version and uses curl when gh is unavailable", () => {
+posixTest("install script normalizes a bare version and uses curl when gh is unavailable", () => {
   setup();
-  const result = runInstaller({ KERN_VERSION: "0.1.0", GH_AUTH_EXIT: "1" }, ["0.1.0"]);
+  const ghLog = path.join(root, "gh.log");
+  const curlLog = path.join(root, "curl.log");
+  const result = runInstaller(
+    { GH_AUTH_EXIT: "1", GH_LOG: ghLog, CURL_LOG: curlLog },
+    ["0.1.0"],
+  );
   expect(result.status).toBe(0);
   expect(result.stdout).toContain("Installed kern 0.1.0");
   const dest = path.join(installDir, "kern");
   expect(existsSync(dest)).toBe(true);
   const version = spawnSync(dest, ["--version"], { encoding: "utf8" });
   expect(version.stdout.trim()).toBe("kern 0.1.0");
+  expect(readFileSync(curlLog, "utf8")).toContain(
+    "https://github.com/stawan15/kern/releases/download/v0.1.0/kern-darwin-arm64",
+  );
+  expect(readFileSync(curlLog, "utf8")).toContain(
+    "https://github.com/stawan15/kern/releases/download/v0.1.0/SHA256SUMS",
+  );
+  expect(existsSync(ghLog) ? readFileSync(ghLog, "utf8") : "").not.toContain(
+    "release download",
+  );
 });
 
-test("install script rejects checksum mismatches and does not replace an existing binary", () => {
+posixTest("install script resolves the latest tag through curl when gh is unavailable", () => {
+  setup();
+  const curlLog = path.join(root, "curl.log");
+  const result = runInstaller({
+    GH_AUTH_EXIT: "1",
+    CURL_LOG: curlLog,
+    CURL_LATEST_TAG: "v0.1.0",
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("Installed kern 0.1.0");
+  const log = readFileSync(curlLog, "utf8");
+  expect(log).toContain("-fsSLI");
+  expect(log).toContain("/releases/latest");
+  expect(log).toContain("/releases/download/v0.1.0/kern-darwin-arm64");
+});
+
+posixTest("install script falls back to curl when gh can authenticate but download fails", () => {
+  setup();
+  const ghLog = path.join(root, "gh.log");
+  const curlLog = path.join(root, "curl.log");
+  const result = runInstaller({
+    GH_DOWNLOAD_FAIL: "1",
+    GH_LOG: ghLog,
+    CURL_LOG: curlLog,
+  });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("Installed kern 0.1.0");
+  expect(readFileSync(ghLog, "utf8")).toContain("release download v0.1.0");
+  expect(readFileSync(curlLog, "utf8")).toContain(
+    "/releases/download/v0.1.0/kern-darwin-arm64",
+  );
+});
+
+posixTest("install script rejects checksum mismatches and does not replace an existing binary", () => {
   setup({ correctChecksum: false });
   mkdirSync(installDir, { recursive: true });
   writeFileSync(path.join(installDir, "kern"), "old-binary");
@@ -139,18 +219,55 @@ test("install script rejects checksum mismatches and does not replace an existin
   expect(readFileSync(path.join(installDir, "kern"), "utf8")).toBe("old-binary");
 });
 
-test("install script rejects invalid versions and unsupported platforms", () => {
-  setup();
-  const badVersion = runInstaller({}, ["not-a-version"]);
-  expect(badVersion.status).not.toBe(0);
-  expect(badVersion.stderr).toContain("invalid version");
+posixTest("install script smoke-tests the staged binary and preserves an existing install", () => {
+  mkdirSync(installDir, { recursive: true });
+  writeFileSync(path.join(installDir, "kern"), "old-binary");
 
-  chmodSync(path.join(fakeBin, "uname"), 0o755);
-  writeFileSync(
-    path.join(fakeBin, "uname"),
-    '#!/bin/sh\nif [ "$1" = "-s" ]; then echo Plan9; else echo mips; fi\n',
-  );
-  const badPlatform = runInstaller();
-  expect(badPlatform.status).not.toBe(0);
-  expect(badPlatform.stderr).toContain("unsupported OS");
+  setup({
+    assetContent:
+      '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "kern 9.9.9"; else exit 0; fi\n',
+  });
+  const wrongVersion = runInstaller();
+  expect(wrongVersion.status).not.toBe(0);
+  expect(wrongVersion.stderr).toContain("version mismatch");
+  expect(wrongVersion.stderr).toContain("kern 0.1.0");
+  expect(readFileSync(path.join(installDir, "kern"), "utf8")).toBe("old-binary");
+  expect(readdirSync(installDir)).toEqual(["kern"]);
+
+  setup({ assetContent: "#!/bin/sh\nexit 1\n" });
+  const broken = runInstaller();
+  expect(broken.status).not.toBe(0);
+  expect(broken.stderr).toContain("failed smoke test");
+  expect(readFileSync(path.join(installDir, "kern"), "utf8")).toBe("old-binary");
+  expect(readdirSync(installDir)).toEqual(["kern"]);
+});
+
+posixTest("install script rejects bad versions and unsupported platforms", () => {
+  setup();
+  for (const bad of ["not-a-version", "vfoo", "v1.2.3/../../x", "1.2"]) {
+    const result = runInstaller({}, [bad]);
+    expect(result.status).not.toBe(0);
+    expect(result.stderr).toContain("invalid version");
+  }
+
+  writeExecutable(path.join(fakeBin, "uname"), fakeUname("Plan9", "mips"));
+  const badOs = runInstaller();
+  expect(badOs.status).not.toBe(0);
+  expect(badOs.stderr).toContain("unsupported OS");
+
+  writeExecutable(path.join(fakeBin, "uname"), fakeUname("Linux", "mips"));
+  const badArch = runInstaller();
+  expect(badArch.status).not.toBe(0);
+  expect(badArch.stderr).toContain("unsupported architecture");
+});
+
+posixTest("install script reports clear errors when both download paths fail", () => {
+  setup();
+  const result = runInstaller({
+    GH_AUTH_EXIT: "1",
+    CURL_DOWNLOAD_FAIL: "1",
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("failed to download v0.1.0");
+  expect(result.stderr).toContain("gh auth login");
 });

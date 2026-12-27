@@ -29,6 +29,11 @@ info() {
   printf '%s\n' "$*"
 }
 
+validate_tag() {
+  printf '%s\n' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$' ||
+    fail "invalid version: $1 (expected vMAJOR.MINOR.PATCH, for example v0.1.0)"
+}
+
 command -v uname >/dev/null 2>&1 || fail "uname is required"
 os=$(uname -s)
 arch=$(uname -m)
@@ -52,49 +57,65 @@ case "$VERSION" in
   [0-9]*) tag="v$VERSION" ;;
   *) fail "invalid version: $VERSION (use latest, v0.1.0, or 0.1.0)" ;;
 esac
+if [ -n "$tag" ]; then
+  validate_tag "$tag"
+fi
 
-tmp="${TMPDIR:-/tmp}/kern-install.$$"
+umask 077
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/kern-install.XXXXXX") || fail "could not create a temporary directory"
+chmod 700 "$tmp" 2>/dev/null || true
 cleanup() {
   rm -rf "$tmp"
 }
-trap cleanup EXIT HUP INT TERM
-mkdir -p "$tmp"
+trap cleanup 0
+trap 'cleanup; exit 1' HUP INT TERM
 
 has_gh=0
 if command -v gh >/dev/null 2>&1 && gh auth status >/dev/null 2>&1; then
   has_gh=1
 fi
+if [ "$has_gh" = 0 ] && ! command -v curl >/dev/null 2>&1; then
+  fail "either an authenticated gh CLI or curl is required"
+fi
 
 if [ -z "$tag" ]; then
   if [ "$has_gh" = 1 ]; then
-    tag=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null || true)
+    resolved=$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null) || resolved=""
+    case "$resolved" in
+      v*) tag="$resolved" ;;
+    esac
   fi
   if [ -z "$tag" ] && command -v curl >/dev/null 2>&1; then
-    tag=$(
-      curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null |
-        sed 's#.*/##' || true
-    )
+    if url=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "https://github.com/${REPO}/releases/latest" 2>/dev/null); then
+      candidate=${url##*/}
+      case "$candidate" in
+        v*) tag="$candidate" ;;
+      esac
+    fi
   fi
   [ -n "$tag" ] || fail "could not determine the latest release; pass a version (for example v0.1.0) or run 'gh auth login' for a private repository"
-  case "$tag" in
-    v*) ;;
-    *) tag="v$tag" ;;
-  esac
+  validate_tag "$tag"
 fi
 
+download_ok=0
 if [ "$has_gh" = 1 ]; then
-  gh release download "$tag" --repo "$REPO" --dir "$tmp" \
-    --pattern "$asset" --pattern SHA256SUMS --clobber >/dev/null ||
-    fail "failed to download $tag from $REPO (does the release exist?)"
-elif command -v curl >/dev/null 2>&1; then
-  base="https://github.com/${REPO}/releases/download/${tag}"
-  curl -fsSL "${base}/${asset}" -o "$tmp/$asset" ||
-    fail "failed to download $asset (private repository? run 'gh auth login' or download manually from GitHub releases)"
-  curl -fsSL "${base}/SHA256SUMS" -o "$tmp/SHA256SUMS" ||
-    fail "failed to download SHA256SUMS"
-else
-  fail "either an authenticated gh CLI or curl is required"
+  rm -f "$tmp/$asset" "$tmp/SHA256SUMS"
+  if gh release download "$tag" --repo "$REPO" --dir "$tmp" \
+    --pattern "$asset" --pattern SHA256SUMS --clobber >/dev/null 2>&1 &&
+    [ -f "$tmp/$asset" ] && [ -f "$tmp/SHA256SUMS" ]; then
+    download_ok=1
+  fi
 fi
+if [ "$download_ok" = 0 ] && command -v curl >/dev/null 2>&1; then
+  rm -f "$tmp/$asset" "$tmp/SHA256SUMS"
+  base="https://github.com/${REPO}/releases/download/${tag}"
+  if curl -fsSL "${base}/${asset}" -o "$tmp/$asset" &&
+    curl -fsSL "${base}/SHA256SUMS" -o "$tmp/SHA256SUMS"; then
+    download_ok=1
+  fi
+fi
+[ "$download_ok" = 1 ] ||
+  fail "failed to download $tag ($asset) from $REPO; check the release exists and run 'gh auth login' for a private repository"
 
 [ -f "$tmp/$asset" ] || fail "downloaded archive is missing $asset"
 [ -f "$tmp/SHA256SUMS" ] || fail "downloaded checksum file is missing SHA256SUMS"
@@ -118,23 +139,24 @@ if ! cp "$tmp/$asset" "$staged"; then
   rm -f "$staged"
   fail "could not copy $asset into $INSTALL_DIR"
 fi
-chmod 755 "$staged" || {
+if ! chmod 755 "$staged"; then
   rm -f "$staged"
   fail "could not mark $staged executable"
-}
+fi
+expected_version="kern ${tag#v}"
+if ! smoke=$("$staged" --version 2>/dev/null); then
+  rm -f "$staged"
+  fail "downloaded binary failed smoke test (running --version returned an error)"
+fi
+if [ "$smoke" != "$expected_version" ]; then
+  rm -f "$staged"
+  fail "downloaded binary version mismatch: expected '$expected_version', got '${smoke:-empty}'"
+fi
 if ! mv -f "$staged" "$dest"; then
   rm -f "$staged"
   fail "could not install to $dest"
 fi
-
-installed_version=$("$dest" --version 2>/dev/null || true)
-case "$installed_version" in
-  "kern "*) ;;
-  *)
-    fail "installed binary failed smoke test (unexpected version output: ${installed_version:-empty})"
-    ;;
-esac
-info "Installed $installed_version to $dest"
+info "Installed $smoke to $dest"
 
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;

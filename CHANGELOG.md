@@ -9,12 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
-  architecture, downloads the selected or latest release asset plus
-  `SHA256SUMS` via authenticated `gh` or `curl`, verifies SHA-256, atomically
-  installs `kern` to `~/.local/bin` (override `KERN_INSTALL_DIR`), smoke-tests
-  the installed binary, and prints a PATH hint when needed. Offline installer
-  tests cover gh/curl paths, checksum mismatches, version normalization and
-  unsupported platforms.
+  architecture, validates versions, resolves the latest or requested release
+  tag, downloads the asset plus `SHA256SUMS` via authenticated `gh` with a
+  `curl` fallback using a private temporary directory, verifies SHA-256,
+  smoke-tests the staged binary against the requested version before atomically
+  replacing `~/.local/bin/kern` (override `KERN_INSTALL_DIR`), and prints a
+  PATH hint when needed. Offline POSIX-only tests (skipped on Windows CI) cover
+  gh/curl paths, latest resolution, fallback, checksum mismatch, smoke-test
+  failures preserving an existing install, version normalization and invalid
+  platforms.
 
 ## [0.1.0] - 2026-12-27
 
