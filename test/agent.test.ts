@@ -5,7 +5,7 @@ import path from "node:path";
 import { Agent, type AgentEvent } from "../src/agent/loop.ts";
 import { buildSystemPrompt, loadProjectInstructions } from "../src/agent/prompt.ts";
 import { SessionStore } from "../src/session.ts";
-import type { ChatRequest, Message, Provider, StreamEvent } from "../src/types.ts";
+import type { ChatRequest, Message, Provider, StreamEvent, ToolMessage } from "../src/types.ts";
 
 interface ScriptedTurn {
   events: StreamEvent[];
@@ -706,6 +706,72 @@ describe("agent loop", () => {
     await collect(agent, "try");
     expect(agent.getUndoCount()).toBe(0);
     expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("SECRET=one\n");
+  });
+
+  test("runs multiple read-only tool calls concurrently but keeps call order", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "alpha\nbeta\n");
+    await fs.writeFile(path.join(workspace, "b.txt"), "beta\ngamma\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          { type: "tool_call", call: { id: "r1", name: "read", arguments: '{"path":"a.txt"}' } },
+          { type: "tool_call", call: { id: "r2", name: "grep", arguments: '{"pattern":"beta"}' } },
+          { type: "tool_call", call: { id: "r3", name: "glob", arguments: '{"pattern":"*.txt"}' } },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    const events = await collect(agent, "inspect");
+    expect(events.slice(0, 6).map((event) => event.type)).toEqual([
+      "tool_start",
+      "tool_start",
+      "tool_start",
+      "tool",
+      "tool",
+      "tool",
+    ]);
+    expect(
+      events.filter((event) => event.type === "tool_start").map((event) => event.name),
+    ).toEqual(["read", "grep", "glob"]);
+    const toolMessages = agent.messages.filter(
+      (message): message is ToolMessage => message.role === "tool",
+    );
+    expect(toolMessages.map((message) => message.toolCallId)).toEqual(["r1", "r2", "r3"]);
+    expect(toolMessages.map((message) => message.toolName)).toEqual(["read", "grep", "glob"]);
+    expect(toolMessages[0]?.content).toContain("1| alpha");
+    expect(toolMessages[1]?.content).toContain("a.txt:2: beta");
+    expect(toolMessages[1]?.content).toContain("b.txt:1: beta");
+    expect(toolMessages[2]?.content).toContain("a.txt");
+    expect(toolMessages[2]?.content).toContain("b.txt");
+  });
+
+  test("falls back to sequential execution when a read-only batch has invalid JSON", async () => {
+    await fs.writeFile(path.join(workspace, "a.txt"), "alpha\n");
+    const provider = new ScriptedProvider([
+      {
+        events: [
+          { type: "tool_call", call: { id: "r1", name: "read", arguments: '{"path":"a.txt"}' } },
+          { type: "tool_call", call: { id: "r2", name: "read", arguments: "{nope" } },
+        ],
+      },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+    const events = await collect(agent, "inspect");
+    expect(events.map((event) => event.type)).toEqual([
+      "tool_start",
+      "tool",
+      "tool",
+      "text",
+      "turn_end",
+    ]);
+    const toolMessages = agent.messages.filter(
+      (message): message is ToolMessage => message.role === "tool",
+    );
+    expect(toolMessages.map((message) => message.toolCallId)).toEqual(["r1", "r2"]);
+    expect(toolMessages[0]?.content).toContain("1| alpha");
+    expect(toolMessages[1]?.isError).toBe(true);
   });
 
   test("stops after maxSteps without a final answer", async () => {

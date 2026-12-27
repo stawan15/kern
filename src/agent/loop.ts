@@ -24,6 +24,8 @@ import type {
   Usage,
 } from "../types.ts";
 
+const READ_ONLY_TOOLS = new Set(["read", "grep", "glob"]);
+
 export interface AgentChange {
   path: string;
   added: number;
@@ -459,6 +461,15 @@ export class Agent {
     const usage: Usage = {};
     let toolCount = 0;
     let steps = 0;
+    const toolContext = (signal?: AbortSignal) => ({
+      cwd: this.opts.cwd,
+      mode: this.mode,
+      allowSensitive: this.allowSensitive,
+      sandbox: this.bashSandbox,
+      ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
+      ...(this.askUser ? { askUser: this.askUser } : {}),
+      ...(signal ? { signal } : {}),
+    });
 
     const user: Message = { role: "user", content: userText };
     this.messages.push(user);
@@ -532,6 +543,67 @@ export class Agent {
         return;
       }
 
+      // Independent read-only calls can run concurrently; write/edit/bash and
+      // question calls stay sequential and in order.
+      if (
+        calls.length > 1 &&
+        calls.every((call) => call && READ_ONLY_TOOLS.has(call.name))
+      ) {
+        let batch:
+          | Array<{ call: ToolCall; args: Record<string, unknown> }>
+          | undefined;
+        try {
+          batch = calls.map((call) => ({
+            call,
+            args: parseToolArguments(call.arguments),
+          }));
+        } catch {
+          batch = undefined;
+        }
+        if (batch) {
+          const batchStarted = Date.now();
+          const executions = batch.map((entry) => {
+            const promise = executeTool(entry.call.name, entry.args, toolContext(signal)).then(
+              (result) => ({ result, durationMs: Date.now() - batchStarted }),
+              (error: unknown) => ({
+                result: { content: errorMessage(error), isError: true },
+                durationMs: Date.now() - batchStarted,
+              }),
+            );
+            return { ...entry, promise };
+          });
+          for (const entry of executions) {
+            yield {
+              type: "tool_start",
+              name: entry.call.name,
+              target: describeToolTarget(entry.call.name, entry.args),
+            };
+          }
+          for (const entry of executions) {
+            const { result, durationMs } = await entry.promise;
+            toolCount++;
+            const toolMessage: ToolMessage = {
+              role: "tool",
+              toolCallId: entry.call.id,
+              toolName: entry.call.name,
+              content: result.content,
+              ...(result.isError ? { isError: true } : {}),
+            };
+            this.messages.push(toolMessage);
+            await this.persist(toolMessage);
+            yield {
+              type: "tool",
+              display: describeTool(entry.call.name, entry.args, result, durationMs),
+            };
+          }
+          if (signal?.aborted) {
+            yield { type: "error", message: "interrupted" };
+            return;
+          }
+          continue;
+        }
+      }
+
       for (let index = 0; index < calls.length; index++) {
         const call = calls[index];
         if (!call) continue;
@@ -557,15 +629,7 @@ export class Agent {
             snapshot = await this.captureUndo(args);
           }
           try {
-            result = await executeTool(call.name, args, {
-              cwd: this.opts.cwd,
-              mode: this.mode,
-              allowSensitive: this.allowSensitive,
-              sandbox: this.bashSandbox,
-              ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
-              ...(this.askUser ? { askUser: this.askUser } : {}),
-              ...(signal ? { signal } : {}),
-            });
+            result = await executeTool(call.name, args, toolContext(signal));
           } catch (error) {
             result = { content: errorMessage(error), isError: true };
           }

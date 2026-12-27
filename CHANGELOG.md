@@ -13,6 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `credentials.json`/`*credentials.json`, `.docker`/`.kube`/`.azure`/`.gcloud`
   directories, OpenSSH FIDO (`*_sk`) keys and
   `*.p8`/`*.jks`/`*.keystore`/`*.ppk` private-key files.
+- Independent read-only tool calls (`read`/`grep`/`glob`) in one assistant step
+  execute concurrently while preserving call/result order; write/edit/bash and
+  question calls remain sequential.
 - TUI experience polish: richer welcome card with quick-start hints, compact
   context-usage label in the footer, elapsed time for busy turns, and
   diff-colored fenced code blocks in the transcript, and warning tones on the
