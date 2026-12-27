@@ -18,8 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   order; mixed steps with write/edit/bash/question remain fully sequential.
 - TUI experience polish: richer welcome card with quick-start hints, compact
   context-usage label in the footer, elapsed time for busy turns, and
-  diff-colored fenced code blocks in the transcript, and warning tones on the
-  context label near the limit.
+  diff-colored fenced code blocks in the transcript, warning tones on the
+  context label near the limit, and a `+N more` active-tool footer summary
+  during concurrent read-only batches.
 - `/export [path]` command (TUI and plain scrollback): writes a redacted
   Markdown transcript inside the workspace (default
   \`kern-transcript-<session>.md\`, written 0600, workspace/sensitive-path

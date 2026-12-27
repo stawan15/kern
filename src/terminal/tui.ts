@@ -346,6 +346,8 @@ export class TuiModel {
   spinner = 0;
   hintArmed = false;
   activeTool?: { name: string; target: string };
+  /** Number of in-flight tools in the current step (for +N more status). */
+  activeToolCount = 0;
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
@@ -536,6 +538,7 @@ export class TuiModel {
     this.scrollOffset = 0;
     this.hintArmed = false;
     this.activeTool = undefined;
+    this.activeToolCount = 0;
     this.retryInfo = undefined;
     this.stats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
   }
@@ -734,15 +737,18 @@ export function applyTurnEvent(
     case "tool_start":
       state.assistant = undefined;
       model.activeTool = { name: event.name, target: event.target };
+      model.activeToolCount += 1;
       return "immediate";
     case "tool":
       state.assistant = undefined;
-      model.activeTool = undefined;
+      model.activeToolCount = Math.max(0, model.activeToolCount - 1);
+      if (model.activeToolCount === 0) model.activeTool = undefined;
       model.pushItem({ kind: "tool", display: event.display });
       return "render";
     case "turn_end":
       state.assistant = undefined;
       model.activeTool = undefined;
+      model.activeToolCount = 0;
       model.recordTurn(event.usage);
       model.pushItem({
         kind: "receipt",
@@ -752,6 +758,7 @@ export function applyTurnEvent(
     case "error":
       state.assistant = undefined;
       model.activeTool = undefined;
+      model.activeToolCount = 0;
       model.pushItem({ kind: "error", message: event.message });
       return "render";
   }
@@ -771,6 +778,7 @@ export interface TuiFrameOptions {
   scrollOffset: number;
   hintArmed: boolean;
   activeTool?: { name: string; target: string };
+  activeToolCount?: number;
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
@@ -1297,7 +1305,11 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       leftStyled = `${style.accent(frame)} ${style.warn(notice)}${style.muted(tail)}${style.muted(elapsed)}`;
     } else if (opts.activeTool) {
       const name = sanitizeTerminalText(opts.activeTool.name).replace(/\s+/g, " ").trim() || "tool";
-      const label = `${name} running... · ctrl+c interrupt${elapsed}`;
+      const extra =
+        opts.activeToolCount !== undefined && opts.activeToolCount > 1
+          ? ` +${opts.activeToolCount - 1} more`
+          : "";
+      const label = `${name}${extra} running... · ctrl+c interrupt${elapsed}`;
       leftPlain = `${frame} ${label}`;
       leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
     } else {
@@ -2361,6 +2373,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         scrollOffset: model.scrollOffset,
         hintArmed: model.hintArmed,
         activeTool: model.activeTool,
+        activeToolCount: model.activeToolCount,
         retryInfo: model.retryInfo,
         ...(turnStartedAt !== undefined ? { busyElapsedMs: Date.now() - turnStartedAt } : {}),
         ...(questionPanel ? { question: questionPanel } : {}),
@@ -2487,6 +2500,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (clearing || model.busy) return;
     clearRetry();
     model.activeTool = undefined;
+    model.activeToolCount = 0;
     clearing = true;
     model.busy = true;
     turnStartedAt = Date.now();
@@ -2541,6 +2555,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.spinner = 0;
     model.scrollOffset = 0;
     model.activeTool = undefined;
+    model.activeToolCount = 0;
     clearRetry();
     controller = new AbortController();
     turnStartedAt = Date.now();
@@ -2560,6 +2575,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } finally {
       questionHost.dispose();
       model.activeTool = undefined;
+      model.activeToolCount = 0;
       clearRetry();
       model.busy = false;
       controller = undefined;
