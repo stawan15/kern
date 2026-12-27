@@ -26,9 +26,9 @@ One command from the public GitHub repository:
 
 ```sh
 script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
+trap 'rm -f "$script"' EXIT HUP INT TERM
 curl -fsSL https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh -o "$script" \
   && sh "$script"
-rm -f "$script"
 ```
 
 Or from a clone of the repository:
@@ -43,10 +43,10 @@ repositories also need an authenticated GitHub CLI to fetch the installer:
 
 ```sh
 script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
+trap 'rm -f "$script"' EXIT HUP INT TERM
 gh api "repos/<owner>/kern/contents/scripts/install.sh?ref=main" \
   -H "Accept: application/vnd.github.raw" > "$script" \
   && KERN_REPO=<owner>/kern sh "$script"
-rm -f "$script"
 ```
 
 The installer detects macOS/Linux and arm64/x64, downloads the release binary

@@ -92,3 +92,4 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
   not executed by CI.
 - GitHub repository visibility is a release-time decision; if the repository
   remains private, release downloads follow repository access permissions.
+  (Superseded: the repository is now public; see Unreleased.)

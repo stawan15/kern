@@ -14,7 +14,10 @@ releases, during preparation.
 - [ ] CI is green on Linux, macOS, and Windows for the release commit.
 - [ ] Confirm repository visibility and whether release artifacts are public
       (the GitHub repository is currently public; change visibility only
-      deliberately).
+      deliberately). For a public repository, verify the unauthenticated
+      install path: raw `scripts/install.sh`, release asset and `SHA256SUMS`
+      are reachable without auth; update README public/private instructions if
+      visibility changes.
 
 ## 2. Local artifacts
 
@@ -97,7 +100,8 @@ Record results in the release notes when signing off:
 3. Watch the release workflow; verify the GitHub release assets,
    `SHA256SUMS`, and release notes. If GitLab releases are used, create the
    corresponding GitLab release from the same tag/assets.
-4. Verify download/checksum/`--version` from the published release.
+4. Verify the README one-command installer (unauthenticated for a public
+   repository), plus download/checksum/`--version` from the published release.
 5. Record any platform smoke-test caveats (for example keychain live tests) in
    the release notes.
 
