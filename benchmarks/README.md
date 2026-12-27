@@ -73,7 +73,7 @@ compiled release binary with `--binary`.
 official predictions JSONL shape:
 
 ```json
-{"instance_id":"example__repo-1","model_patch":"diff --git ..."}
+{"instance_id":"example__repo-1","model_name_or_path":"kern/openai/gpt-5","model_patch":"diff --git ..."}
 ```
 
 Tasks are JSONL objects:
@@ -124,8 +124,15 @@ bun benchmarks/swebench/run.ts \
   --binary dist/release/kern-linux-x64 \
   --image-template 'sweb.eval.x86_64.{instance_id_sanitized}:latest' \
   --docker-env OPENAI_API_KEY \
+  --platform linux/amd64 \
   --provider openai --model gpt-5
 ```
+
+On Apple Silicon/arm64 hosts use `--platform linux/amd64` for x86-only
+SWE-bench images, and pre-pull images (`docker pull --platform linux/amd64 ...`)
+before running so image download time does not count toward the per-task timeout.
+`model_name_or_path` in predictions defaults to `kern/<provider>/<model>` and
+can be overridden with `--model-name` (SWE-bench 5.x requires this field).
 
 `{instance_id}` and `{instance_id_sanitized}` (replaces `__` with `_1776_`, the
 common SWE-bench image naming convention) are expanded in the template. Use
