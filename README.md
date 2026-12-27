@@ -651,17 +651,19 @@ get recommendations instead of unrequested edits or mutating commands.
 
 Tools:
 
-- `read` — read a UTF-8 file inside the workspace, numbered lines with optional
-  `offset` and `limit`; output is capped.
+- `read` — read a UTF-8 file inside the workspace (numbered lines) or list a
+  directory, with optional `offset` and `limit`; output is capped and sensitive
+  directory entries are skipped by default.
 - `write` — create or replace a file inside the workspace; creates parent
   directories.
 - `edit` — exact string replacement; fails when the old text is missing or
   ambiguous unless `replace_all` is true.
 - `bash` — run a command through the system shell (`/bin/sh` on macOS/Linux,
   `cmd.exe` on Windows) in the workspace root with a timeout (default 30s, max
-  300s) and capped output.
+  300s), capped output and an optional workspace-relative `workdir`.
 - `grep` — line-by-line JavaScript regex search with optional `path`, `glob`,
-  `ignore_case` and `max_results`; returns `path:line: text` matches.
+  `ignore_case`, `literal` (plain-text match) and `max_results`; returns
+  `path:line: text` matches.
 - `glob` — sorted workspace file matching with optional `path` and `limit`;
   returns paths relative to the workspace root.
 - `question` — (full-screen TUI only) ask the user one or more multiple-choice
@@ -682,6 +684,11 @@ Tools:
   still calls it, it gets a clear unavailable error. Answers are returned as a
   `User has answered your questions: ...` tool message and stored in the session
   transcript like any other tool result.
+
+Tool arguments are validated against each tool's advertised JSON schema before
+execution (types, required fields, nested arrays/objects and unknown fields),
+so malformed calls return a clear model-readable error instead of running with
+silently wrong defaults.
 
 The system prompt includes concise tool-use guidance (search before reading,
 read before editing, batch independent calls, prefer dedicated file tools over

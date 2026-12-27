@@ -47,3 +47,13 @@ export function optionalInteger(
   if (value < min || value > max) throw new Error(`${key} must be between ${min} and ${max}`);
   return value;
 }
+
+export function optionalBoolean(
+  args: Record<string, unknown>,
+  key: string,
+): boolean | undefined {
+  const value = args[key];
+  if (value === undefined) return undefined;
+  if (typeof value !== "boolean") throw new Error(`${key} must be a boolean`);
+  return value;
+}

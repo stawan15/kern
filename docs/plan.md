@@ -67,13 +67,14 @@ src/doctor.ts              --doctor diagnostics (config, provider, model list, s
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
 src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Credential Manager)
 src/tools/
-  types.ts                 Tool interfaces + argument validation helpers
+  types.ts                 Tool interfaces + shared argument coercion helpers
+  validate.ts              JSON-schema argument validation before execution
   index.ts                 read/write/edit/bash/grep/glob/question registry + schemas
-  read.ts                  workspace-confined file read (offset/limit)
+  read.ts                  workspace-confined file read / directory listing (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
-  bash.ts                  shell command with timeout/output cap, optional sandbox
-  grep.ts                  regex content search with caps/filters
+  bash.ts                  shell command with timeout/output cap, workdir, optional sandbox
+  grep.ts                  regex or literal content search with caps/filters
   glob.ts                  sorted workspace file matching with caps
   question.ts              structured user question tool + validation/formatting
   search.ts                shared file-tree walker (ignored dirs, symlinks)
@@ -187,17 +188,18 @@ Only two modes, matching the user's preference.
   mutating commands.
 
 Tools (six core + TUI question):
-1. **read** — read a workspace file with optional line `offset`/`limit`;
-   bounded output; returns numbered lines.
+1. **read** — read a workspace file with optional line `offset`/`limit` or list
+   a directory; bounded output; returns numbered lines or sorted entries;
+   sensitive directory entries skipped unless allowed.
 2. **write** — write a workspace file (creates parent dirs); shows line count.
 3. **edit** — exact-string replacement; fails if old text is missing or
    ambiguous; `replace_all` optional; reports `+added -removed`.
-4. **bash** — run a shell command in the workspace; configurable timeout
-   (default 30s); output capped (lines/bytes); returns exit code and output;
-   optional opt-in sandbox wrapper.
-5. **grep** — regex line search with `path`, `glob`, `ignore_case`,
-   `max_results`; sensitive-path and result cap notes reported; binary content
-   skipped.
+4. **bash** — run a shell command in the workspace (or optional workspace-
+   relative `workdir`); configurable timeout (default 30s); output capped
+   (lines/bytes); returns exit code and output; optional opt-in sandbox wrapper.
+5. **grep** — regex line search (or literal text with `literal: true`) with
+   `path`, `glob`, `ignore_case`, `max_results`; sensitive-path and result cap
+   notes reported; binary content skipped.
 6. **glob** — sorted workspace file matching with `path` and `limit`; matches
    file names without reading contents.
 7. **question** — ask the user one or more multiple-choice questions with an
@@ -208,6 +210,8 @@ Tools (six core + TUI question):
    option labels are rejected. Advertised only when an interactive callback
    exists (full-screen TUI); question is allowed in plan mode; answers are
    persisted as a normal tool message.
+Tool arguments are validated against the advertised JSON schemas (types,
+required fields, nested objects/arrays, unknown keys) before execution.
 Tool-use guidance lives in the system prompt (search before reading, read
 before editing, batch independent calls, prefer dedicated file tools over shell
 file edits, pass `timeout_ms` for long commands, verify with real test output).

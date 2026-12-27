@@ -121,7 +121,138 @@ describe("read / write / edit tools", () => {
     await fs.writeFile(path.join(workspace, "bin.dat"), Buffer.from([0, 1, 2, 3]));
     expect((await executeTool("read", { path: "bin.dat" }, ctx)).content).toContain("binary");
     await fs.mkdir(path.join(workspace, "dir"));
-    expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("not a file");
+    expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("(empty directory: dir)");
+  });
+
+  test("read lists directories sorted, paged and skips sensitive entries", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "b.txt"), "b");
+    await fs.writeFile(path.join(workspace, "a.txt"), "a");
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=1");
+    await fs.writeFile(path.join(workspace, ".env.example"), "EXAMPLE=1");
+    await fs.mkdir(path.join(workspace, "zdir"));
+
+    const listing = await executeTool("read", { path: "." }, ctx);
+    expect(listing.isError).toBeFalsy();
+    expect(listing.content).toContain("directory . (4 entries):");
+    expect(listing.content).toContain(".env.example\na.txt\nb.txt\nzdir/");
+    expect(listing.content).not.toContain("\n.env\n");
+    expect(listing.content).toContain("skipped 1 sensitive credential entry");
+    expect(listing.meta).toMatchObject({ entries: 4, shown: 4, skippedSensitive: 1 });
+
+    const paged = await executeTool("read", { path: ".", offset: 2, limit: 1 }, ctx);
+    expect(paged.isError).toBeFalsy();
+    expect(paged.content).toContain("directory . (4 entries):\na.txt");
+    expect(paged.content).toContain("showing 1 of 4 entries");
+    expect(paged.meta).toMatchObject({ entries: 4, shown: 1 });
+
+    const beyond = await executeTool("read", { path: ".", offset: 99 }, ctx);
+    expect(beyond.content).toContain("no entries at offset 99");
+
+    const allowed = await executeTool("read", { path: "." }, { ...ctx, allowSensitive: true });
+    expect(allowed.content).toContain(".env\n");
+    expect(allowed.meta).toMatchObject({ entries: 5, shown: 5 });
+
+    const display = describeTool("read", { path: "." }, listing, 4);
+    expect(display.detail).toBe("4 entries");
+  });
+
+  test("validates tool arguments against advertised JSON schemas", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const unknown = await executeTool("read", { path: "a.txt", extra: true }, ctx);
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content).toContain("extra is not allowed");
+
+    const missing = await executeTool("glob", {}, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toContain("pattern is required");
+
+    const wrongType = await executeTool("grep", { pattern: "x", literal: "yes" }, ctx);
+    expect(wrongType.isError).toBe(true);
+    expect(wrongType.content).toContain("literal must be a boolean");
+
+    const nested = await executeTool(
+      "question",
+      { questions: [{ question: "Q", bogus: true }] },
+      ctx,
+    );
+    expect(nested.isError).toBe(true);
+    expect(nested.content).toContain("questions[0].bogus is not allowed");
+
+    const badArrayItem = await executeTool(
+      "question",
+      { questions: [{ question: "Q", options: [{ label: 4 }] }] },
+      ctx,
+    );
+    expect(badArrayItem.isError).toBe(true);
+    expect(badArrayItem.content).toContain("questions[0].options[0].label must be a string");
+
+    const nullItem = await executeTool("question", { questions: [null] }, ctx);
+    expect(nullItem.isError).toBe(true);
+    expect(nullItem.content).toContain("questions[0] must be an object");
+
+    const missingNested = await executeTool(
+      "question",
+      { questions: [{ question: "Q", options: [{ description: "no label" }] }] },
+      ctx,
+    );
+    expect(missingNested.isError).toBe(true);
+    expect(missingNested.content).toContain("questions[0].options[0].label is required");
+
+    // Prototype-named keys must not satisfy required/allowed checks.
+    const ctorKey = await executeTool("read", JSON.parse('{"path":"a.txt","constructor":1}'), ctx);
+    expect(ctorKey.isError).toBe(true);
+    expect(ctorKey.content).toContain("constructor is not allowed");
+    const protoKey = await executeTool("read", JSON.parse('{"path":"a.txt","__proto__":{}}'), ctx);
+    expect(protoKey.isError).toBe(true);
+    expect(protoKey.content).toContain("__proto__ is not allowed");
+    const inheritedRequired = await executeTool(
+      "read",
+      Object.create({ path: "a.txt" }) as Record<string, unknown>,
+      ctx,
+    );
+    expect(inheritedRequired.isError).toBe(true);
+    expect(inheritedRequired.content).toContain("path is required");
+
+    // Schema caps mirror the tool-specific limits.
+    const questionSchema = TOOLS.find((tool) => tool.definition.name === "question")!.definition.parameters;
+    const questionItems = (questionSchema.properties as Record<string, any>).questions.items;
+    expect(questionItems.properties.options.maxItems).toBe(20);
+    const readSchema = TOOLS.find((tool) => tool.definition.name === "read")!.definition.parameters;
+    expect((readSchema.properties as Record<string, any>).offset.maximum).toBe(1_000_000);
+  });
+
+  test("read directory listings skip nested sensitive entries and keep paging notes when clipped", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const nested = path.join(workspace, "nested");
+    await fs.mkdir(nested);
+    await fs.writeFile(path.join(nested, ".env"), "SECRET=1\n");
+    await fs.mkdir(path.join(nested, ".ssh"));
+    await fs.writeFile(path.join(nested, "visible.txt"), "ok\n");
+    const nestedListing = await executeTool("read", { path: "nested" }, ctx);
+    expect(nestedListing.isError).toBeFalsy();
+    expect(nestedListing.content).toContain("visible.txt");
+    expect(nestedListing.content).not.toContain(".env");
+    expect(nestedListing.content).not.toContain(".ssh");
+    expect(nestedListing.content).toContain("skipped 2 sensitive credential entries");
+    expect(nestedListing.meta).toMatchObject({ skippedSensitive: 2 });
+
+    const many = path.join(workspace, "many");
+    await fs.mkdir(many);
+    // Keep names short enough for Windows MAX_PATH while still exceeding the
+    // 64k output cap with 450 shown entries.
+    for (let index = 0; index < 451; index++) {
+      const name = `${String(index).padStart(3, "0")}-${"x".repeat(140)}.txt`;
+      await fs.writeFile(path.join(many, name), "");
+    }
+    await fs.writeFile(path.join(many, ".env"), "SECRET=1\n");
+    const clipped = await executeTool("read", { path: "many", limit: 450 }, ctx);
+    expect(clipped.isError).toBeFalsy();
+    expect(clipped.content.length).toBeLessThanOrEqual(64_000 + 80);
+    expect(clipped.content).toContain("... output truncated (narrow with offset/limit)");
+    expect(clipped.content).toContain("... showing 450 of 451 entries");
+    expect(clipped.content).toContain("... skipped 1 sensitive credential entry");
+    expect(clipped.meta).toMatchObject({ entries: 451, shown: 450, skippedSensitive: 1 });
   });
 
   test("edit replaces a unique occurrence and reports counts", async () => {
@@ -354,6 +485,36 @@ describe("bash tool", () => {
     const bad = await executeTool("bash", { command: "echo hi", timeout_ms: 10 }, ctx);
     expect(bad.isError).toBe(true);
     expect(bad.content).toContain("between");
+  });
+
+  test("bash supports a workspace-confined workdir and preserves KERN_WORKSPACE", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.mkdir(path.join(workspace, "sub"));
+    await fs.writeFile(path.join(workspace, "sub", "marker.txt"), "sub-marker\n");
+    const result = await executeTool(
+      "bash",
+      {
+        command: `bun -e "console.log(await Bun.file('marker.txt').text()); console.log(process.env.KERN_WORKSPACE)"`,
+        workdir: "sub",
+      },
+      ctx,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("sub-marker");
+    expect(result.content).toContain(workspace);
+
+    const escaped = await executeTool("bash", { command: "echo hi", workdir: "../outside" }, ctx);
+    expect(escaped.isError).toBe(true);
+    expect(escaped.content).toContain("outside the workspace");
+
+    await fs.writeFile(path.join(workspace, "file.txt"), "x");
+    const notDir = await executeTool("bash", { command: "echo hi", workdir: "file.txt" }, ctx);
+    expect(notDir.isError).toBe(true);
+    expect(notDir.content).toContain("not a directory");
+
+    const blank = await executeTool("bash", { command: "echo hi", workdir: "   " }, ctx);
+    expect(blank.isError).toBe(true);
+    expect(blank.content).toContain("must not be empty");
   });
 
   test("caps very large output", async () => {
@@ -910,6 +1071,40 @@ describe("grep and glob search tools", () => {
   });
 });
 
+  test("grep literal mode treats regex characters as plain text", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "ops.txt"), "a+b=1\nC++ compiler\nvalue.2\n");
+    const literal = await executeTool("grep", { pattern: "a+b", literal: true }, ctx);
+    expect(literal.isError).toBeFalsy();
+    expect(literal.content).toBe("ops.txt:1: a+b=1");
+    expect(literal.meta).toMatchObject({ literal: true, matches: 1 });
+
+    const special = await executeTool("grep", { pattern: "C++", literal: true }, ctx);
+    expect(special.isError).toBeFalsy();
+    expect(special.content).toContain("C++ compiler");
+
+    const regex = await executeTool("grep", { pattern: "value.2" }, ctx);
+    expect(regex.isError).toBeFalsy();
+    expect(regex.meta).toMatchObject({ literal: false });
+
+    const invalid = await executeTool("grep", { pattern: "C++" }, ctx);
+    expect(invalid.isError).toBe(true);
+    expect(invalid.content).toContain("invalid regex");
+
+    const ignoreCase = await executeTool("grep", { pattern: "c++", literal: true, ignore_case: true }, ctx);
+    expect(ignoreCase.content).toContain("C++ compiler");
+
+    await fs.writeFile(path.join(workspace, "dots.txt"), "axb\na.b\n(a)[b]{c}|d\\e\n");
+    const literalDot = await executeTool("grep", { pattern: "a.b", literal: true }, ctx);
+    expect(literalDot.isError).toBeFalsy();
+    expect(literalDot.content).toBe("dots.txt:2: a.b");
+    const regexDot = await executeTool("grep", { pattern: "a.b" }, ctx);
+    expect(regexDot.meta).toMatchObject({ matches: 3 });
+    const metaChars = await executeTool("grep", { pattern: "(a)[b]{c}|d\\e", literal: true }, ctx);
+    expect(metaChars.isError).toBeFalsy();
+    expect(metaChars.content).toContain("(a)[b]{c}|d\\e");
+  });
+
 describe("bash sandbox wrapper", () => {
   test("builds sandbox-exec and bwrap launches and errors clearly when unavailable", () => {
     const workspaceReal = realpathSync(workspace);
@@ -928,6 +1123,11 @@ describe("bash sandbox wrapper", () => {
     expect(linux.args).toContain("KERN_SANDBOXED");
     expect(linux.args.slice(-3)).toEqual(["/bin/sh", "-c", "bun test"]);
     expect(linux.args).toContain(workspaceReal);
+
+    const subCwd = path.join(workspace, "sub");
+    const subLaunch = createSandboxLaunch("bun test", workspace, "linux", () => "/usr/bin/bwrap", subCwd);
+    expect(subLaunch.args[subLaunch.args.indexOf("--chdir") + 1]).toBe(subCwd);
+    expect(subLaunch.args).toContain(workspaceReal);
 
     expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("sandbox-exec");
     expect(() => createSandboxLaunch("x", workspace, "linux", () => null)).toThrow("bwrap");
@@ -974,5 +1174,16 @@ describe("bash sandbox wrapper", () => {
     expect(sandboxed.content).toContain("sandbox-ok");
     expect(sandboxed.meta).toMatchObject({ sandboxed: true, sandbox: "sandbox-exec" });
     expect(await fs.readFile(path.join(workspace, "inside.txt"), "utf8")).toBe("hi\n");
+
+    await fs.mkdir(path.join(workspace, "sub"), { recursive: true });
+    const inSub = await executeTool(
+      "bash",
+      { command: "echo sub-ok; echo hi > marker.txt", workdir: "sub" },
+      { ...ctx, sandbox: true },
+    );
+    expect(inSub.isError).toBeFalsy();
+    expect(inSub.content).toContain("sub-ok");
+    expect(await fs.readFile(path.join(workspace, "sub", "marker.txt"), "utf8")).toBe("hi\n");
+    await expect(fs.stat(path.join(workspace, "marker.txt"))).rejects.toThrow();
   });
 });

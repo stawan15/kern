@@ -7,6 +7,7 @@ import { questionTool } from "./question.ts";
 import { readTool } from "./read.ts";
 import { writeTool } from "./write.ts";
 import type { Tool, ToolContext, ToolResult } from "./types.ts";
+import { validateToolArguments } from "./validate.ts";
 
 export const TOOLS: Tool[] = [readTool, writeTool, editTool, bashTool, grepTool, globTool, questionTool];
 export const TOOL_SCHEMAS = TOOLS.map((tool) => tool.definition);
@@ -66,7 +67,10 @@ export function describeTool(
   if (!ok) {
     detail = truncate(sanitizeTerminalText(firstLine(result.content)), 72);
   } else if (name === "read") {
-    detail = `${String(result.meta?.lines ?? 0)} lines`;
+    detail =
+      typeof result.meta?.entries === "number"
+        ? `${result.meta.entries} entries`
+        : `${String(result.meta?.lines ?? 0)} lines`;
   } else if (name === "write") {
     detail = `${String(result.meta?.lines ?? 0)} lines`;
   } else if (name === "edit") {
@@ -107,6 +111,8 @@ export async function executeTool(
   if (!tool) {
     return { content: `Unknown tool: ${name}`, isError: true };
   }
+  const invalid = validateToolArguments(tool.definition.parameters, args);
+  if (invalid) return { content: invalid, isError: true };
   try {
     return await tool.execute(args, ctx);
   } catch (error) {

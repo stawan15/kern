@@ -151,6 +151,7 @@ export const questionTool: Tool = {
               },
               options: {
                 type: "array",
+                maxItems: MAX_OPTIONS,
                 description:
                   "Available choices; a free-form Type your own answer option is always added automatically",
                 items: {
@@ -167,7 +168,7 @@ export const questionTool: Tool = {
                       description: "Explanation of choice",
                     },
                   },
-                  required: ["label", "description"],
+                  required: ["label"],
                   additionalProperties: false,
                 },
               },
@@ -176,7 +177,7 @@ export const questionTool: Tool = {
                 description: "Allow selecting multiple choices",
               },
             },
-            required: ["header", "question", "options"],
+            required: ["question"],
             additionalProperties: false,
           },
         },

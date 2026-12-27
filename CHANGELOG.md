@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Tool harness upgrades: JSON-schema argument validation before execution
+  (types, required fields, nested arrays/objects, unknown keys), `read` now
+  lists directories with sorting/paging/sensitive-entry skipping, `bash`
+  supports workspace-confined `workdir` (including sandboxed runs), and `grep`
+  supports `literal: true` plain-text matching.
 - Static product landing page under `site/`: editorial dark and warm-paper
   design with serif display typography, terminal and question-tool hero
   composition, scrolling capability ticker, bento feature grid, workflow and

@@ -4,7 +4,7 @@ import { sanitizeTerminalText, truncate } from "../util/format.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { assertPathAllowed, isSensitivePath } from "../util/sensitive.ts";
 import { formatSearchOutput, relativeToSearchRoot, walkFiles } from "./search.ts";
-import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
+import { optionalBoolean, optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const MAX_FILE_BYTES = 1_500_000;
 const DEFAULT_RESULTS = 100;
@@ -22,7 +22,7 @@ export const grepTool: Tool = {
   definition: {
     name: "grep",
     description:
-      "Search workspace file contents line-by-line with a JavaScript regular expression. Use it to locate code or text before reading files; escape regex special characters for literal matches. Returns path:line: text matches. Skips .git, node_modules, build/dist dirs, binary files and sensitive credential files by default. Use glob to filter files relative to the search path.",
+      "Search workspace file contents line-by-line with a JavaScript regular expression, or set literal=true for plain text. Use it to locate code or text before reading files. Returns path:line: text matches. Skips .git, node_modules, build/dist dirs, binary files and sensitive credential files by default. Use glob to filter files relative to the search path.",
     parameters: {
       type: "object",
       properties: {
@@ -36,6 +36,10 @@ export const grepTool: Tool = {
           description: "Optional glob filter for file paths relative to the search root (e.g. *.ts or src/**/*.ts)",
         },
         ignore_case: { type: "boolean", description: "Case-insensitive search" },
+        literal: {
+          type: "boolean",
+          description: "Treat pattern as literal text instead of a regular expression",
+        },
         max_results: {
           type: "integer",
           minimum: 1,
@@ -50,13 +54,12 @@ export const grepTool: Tool = {
   async execute(args, ctx): Promise<ToolResult> {
     const pattern = requireString(args, "pattern");
     if (pattern === "") throw new Error("pattern must not be empty");
-    const ignoreCase = args.ignore_case === true;
-    if (args.ignore_case !== undefined && typeof args.ignore_case !== "boolean") {
-      throw new Error("ignore_case must be a boolean");
-    }
+    const ignoreCase = optionalBoolean(args, "ignore_case") ?? false;
+    const literal = optionalBoolean(args, "literal") ?? false;
+    const source = literal ? pattern.replace(/[.*+?^${}()|[\]\\]/g, "\\$&") : pattern;
     let regex: RegExp;
     try {
-      regex = new RegExp(pattern, ignoreCase ? "i" : "");
+      regex = new RegExp(source, ignoreCase ? "i" : "");
     } catch (error) {
       throw new Error(`invalid regex: ${error instanceof Error ? error.message : String(error)}`);
     }
@@ -144,7 +147,7 @@ export const grepTool: Tool = {
     const content = formatSearchOutput(matches, "No matches found.", notes);
     return {
       content,
-      meta: { matches: matches.length, files, truncated, skippedSensitive, ignoreCase },
+      meta: { matches: matches.length, files, truncated, skippedSensitive, ignoreCase, literal },
     };
   },
 };

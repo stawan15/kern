@@ -36,8 +36,10 @@ export function createSandboxLaunch(
   cwd: string,
   platform: NodeJS.Platform = process.platform,
   findBinary: (name: string) => string | null = (name) => Bun.which(name),
+  runCwd: string = cwd,
 ): SandboxLaunch {
   const workspace = canonicalPath(cwd, platform);
+  const runtimeCwd = canonicalPath(runCwd, platform);
   if (platform === "darwin") {
     const exec = findBinary("sandbox-exec");
     if (!exec) {
@@ -90,7 +92,7 @@ export function createSandboxLaunch(
       workspace,
       workspace,
       "--chdir",
-      workspace,
+      runtimeCwd,
       "--setenv",
       "KERN_SANDBOXED",
       "1",
