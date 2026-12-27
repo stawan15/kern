@@ -147,16 +147,23 @@ export async function exportTranscript(
     now,
   });
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  // Open without truncating, tighten permissions before writing, and only then
-  // replace the contents so an overwrite never exposes the transcript under
-  // broader permissions and a chmod failure leaves the old file intact.
-  const handle = await fs.open(fullPath, "a", 0o600);
-  try {
-    await handle.chmod(0o600);
-    await handle.truncate(0);
-    await handle.writeFile(markdown, { encoding: "utf8" });
-  } finally {
-    await handle.close();
+  if (process.platform === "win32") {
+    // Windows mode bits are best-effort and Bun's ftruncate on an append handle
+    // returns EPERM; write normally and keep chmod as best-effort metadata.
+    await fs.writeFile(fullPath, markdown, { encoding: "utf8", mode: 0o600 });
+    await fs.chmod(fullPath, 0o600);
+  } else {
+    // Open without truncating, tighten permissions before writing, and only
+    // then replace the contents so an overwrite never exposes the transcript
+    // under broader permissions and a chmod failure leaves the old file intact.
+    const handle = await fs.open(fullPath, "a", 0o600);
+    try {
+      await handle.chmod(0o600);
+      await handle.truncate(0);
+      await handle.writeFile(markdown, { encoding: "utf8" });
+    } finally {
+      await handle.close();
+    }
   }
   return {
     path: relative,
