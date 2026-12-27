@@ -8,6 +8,7 @@ import { grepTool } from "../src/tools/grep.ts";
 import { createSandboxLaunch } from "../src/tools/sandbox.ts";
 import { formatSearchOutput, OUTPUT_MAX_LINES } from "../src/tools/search.ts";
 import { isWithin, resolveWorkspacePath } from "../src/util/paths.ts";
+import { isSensitivePath } from "../src/util/sensitive.ts";
 
 const RUN_IN_WORKSPACE = `bun -e "console.log('hello'); console.log(process.cwd())"`;
 const LONG_TREE_COMMAND = `bun -e "Bun.spawn([process.execPath, '-e', 'setTimeout(function(){}, 5000)'], { stdio: ['ignore', 'inherit', 'inherit'] }); setTimeout(function(){}, 5000)"`;
@@ -863,6 +864,137 @@ describe("sensitive credential paths", () => {
     const edited = await executeTool("edit", { path: ".env", old_string: "one", new_string: "two" }, allowed);
     expect(edited.isError).toBeFalsy();
     expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("SECRET=two\n");
+  });
+});
+
+describe("expanded sensitive credential paths", () => {
+  test("classifies documented names, directories, extensions and case variants", () => {
+    const blocked = [
+      ".env",
+      ".ENV",
+      ".env.local",
+      ".env.production",
+      ".envrc",
+      ".ENVRC",
+      "config/.env/secret.txt",
+      "id_rsa",
+      "id_ed25519_sk",
+      "id_ecdsa-sk",
+      "ID_DSA.pub",
+      ".netrc",
+      ".npmrc",
+      ".pypirc",
+      ".git-credentials",
+      "nested/.git-credentials",
+      ".htpasswd",
+      ".pgpass",
+      ".dockercfg",
+      ".vault-token",
+      ".s3cfg",
+      "credentials",
+      "credentials.json",
+      "Credentials.json",
+      "application_default_credentials.json",
+      "gcp-prod-credentials.json",
+      "foo.credentials.json",
+      "mycredentials.json",
+      "cert.pem",
+      "private.key",
+      "bundle.p12",
+      "cert.pfx",
+      "apple.p8",
+      "APPLE.P8",
+      "release.jks",
+      "signing.keystore",
+      "putty.ppk",
+      ".ssh/config",
+      ".SSH/config",
+      ".aws/credentials",
+      ".gnupg/secring.gpg",
+      ".docker/config.json",
+      ".kube/config",
+      ".azure/accessTokens.json",
+      ".gcloud/credentials.db",
+    ];
+    for (const path of blocked) expect(isSensitivePath(path)).toBe(true);
+    const allowed = [
+      ".env.example",
+      ".env.sample",
+      ".env.template",
+      "docs/.env.example",
+      "src/config.ts",
+      "notes.md",
+      "notes-id_rsa.txt",
+      "credentials-guide.md",
+    ];
+    for (const path of allowed) expect(isSensitivePath(path)).toBe(false);
+    // Sensitive directories and .env* directories override public-example names.
+    expect(isSensitivePath(".ssh/.env.example")).toBe(true);
+    expect(isSensitivePath("config/.env/.env.example")).toBe(true);
+  });
+
+  test("blocks common credential stores and private key formats unless allowed", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const blocked = [
+      ".git-credentials",
+      ".htpasswd",
+      ".envrc",
+      ".pgpass",
+      "credentials.json",
+      "application_default_credentials.json",
+      ".docker/config.json",
+      ".kube/config",
+      ".azure/accessTokens.json",
+      ".gcloud/credentials.db",
+      "apple.p8",
+      "release.jks",
+      "signing.keystore",
+      "putty.ppk",
+      "nested/.git-credentials",
+    ];
+    for (const file of blocked) {
+      const result = await executeTool("write", { path: file, content: "secret\n" }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("sensitive credential path");
+    }
+    expect((await executeTool("write", { path: "notes.md", content: "ok\n" }, ctx)).isError).toBeFalsy();
+    const allowed = await executeTool(
+      "write",
+      { path: ".git-credentials", content: "https://user:token@example.com\n" },
+      { ...ctx, allowSensitive: true },
+    );
+    expect(allowed.isError).toBeFalsy();
+    const readAllowed = await executeTool(
+      "read",
+      { path: ".git-credentials" },
+      { ...ctx, allowSensitive: true },
+    );
+    expect(readAllowed.isError).toBeFalsy();
+    expect(readAllowed.content).toContain("https://user:token@example.com");
+  });
+
+  test("read, grep and glob skip new sensitive directories and key extensions", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.mkdir(path.join(workspace, ".docker"), { recursive: true });
+    await fs.writeFile(path.join(workspace, ".docker", "config.json"), "token alpha-secret\n");
+    await fs.writeFile(path.join(workspace, "apple.p8"), "alpha-secret\n");
+    await fs.writeFile(path.join(workspace, "notes.md"), "alpha-secret visible\n");
+
+    for (const file of [".docker/config.json", "apple.p8"]) {
+      const result = await executeTool("read", { path: file }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("sensitive credential path");
+    }
+    const grepped = await executeTool("grep", { pattern: "alpha-secret" }, ctx);
+    expect(grepped.content).toContain("notes.md:1: alpha-secret visible");
+    expect(grepped.content).not.toContain("alpha-secret\n");
+    expect(grepped.content).toContain("skipped 2 sensitive credential paths");
+    expect(grepped.meta).toMatchObject({ matches: 1, skippedSensitive: 2 });
+    const globbed = await executeTool("glob", { pattern: "**/*" }, ctx);
+    expect(globbed.content).toContain("notes.md");
+    expect(globbed.content).not.toContain("apple.p8");
+    expect(globbed.content).not.toContain(".docker");
+    expect(globbed.meta).toMatchObject({ skippedSensitive: 2 });
   });
 });
 

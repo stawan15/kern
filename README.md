@@ -709,9 +709,13 @@ skips binary files by content; `glob` matches file names without reading file
 contents.
 
 File tools (`read`, `write`, `edit`) and search tools block credential-like
-paths by default (`.env*` except `.env.example`/`.env.sample`/`.env.template`,
-`id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`, `*.pem`, `*.key`, `*.p12`, `*.pfx`,
-`.ssh`, `.aws`, `.gnupg`, `.netrc`, `.npmrc`, `.pypirc`, `credentials`).
+paths by default (`.env`, `.env.*`, `.envrc` except
+`.env.example`/`.env.sample`/`.env.template`; `id_rsa`/`id_ed25519`/`id_ecdsa`/
+`id_dsa` and FIDO `_sk` variants; `*.pem`, `*.key`, `*.p12`, `*.pfx`, `*.p8`,
+`*.jks`, `*.keystore`, `*.ppk`; `.ssh`, `.aws`, `.gnupg`, `.docker`, `.kube`,
+`.azure`, `.gcloud`; `.netrc`, `.npmrc`, `.pypirc`, `.git-credentials`,
+`.htpasswd`, `.pgpass`, `.dockercfg`, `.vault-token`, `.s3cfg`, `credentials`,
+`credentials.json`, `*credentials.json`).
 Files inside sensitive directories such as `.ssh` or `.env`/`.env.*`
 directories stay blocked even when their basename looks like a public example.
 Explicit permission works with `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
