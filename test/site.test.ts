@@ -1,6 +1,9 @@
 import { expect, test } from "bun:test";
 import { existsSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
+import { PRESETS } from "../src/providers/index.ts";
+import { TOOLS } from "../src/tools/index.ts";
+import { VERSION } from "../src/version.ts";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const siteDir = path.join(repoRoot, "site");
@@ -9,6 +12,32 @@ const css = readFileSync(path.join(siteDir, "styles.css"), "utf8");
 const js = readFileSync(path.join(siteDir, "script.js"), "utf8");
 const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
 const png = readFileSync(path.join(siteDir, "assets/og-image.png"));
+const ogSvg = readFileSync(path.join(siteDir, "assets/og-image.svg"), "utf8");
+const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { version: string };
+const sweReport = JSON.parse(
+  readFileSync(
+    path.join(
+      repoRoot,
+      "benchmarks/results/2026-12-27-v0.1.0/swe-bench-lite-subset10/official-report.json",
+    ),
+    "utf8",
+  ),
+) as { resolved_instances: number; submitted_instances: number };
+const harborReport = JSON.parse(
+  readFileSync(
+    path.join(
+      repoRoot,
+      "benchmarks/results/2026-12-27-v0.1.0/terminal-bench-2-subset5-maxsteps100.json",
+    ),
+    "utf8",
+  ),
+) as { summary: { harbor_mean_reward: number } };
+const localReport = JSON.parse(
+  readFileSync(
+    path.join(repoRoot, "benchmarks/results/2026-12-27-v0.1.0/local-harness.json"),
+    "utf8",
+  ),
+) as { scenarios: Array<{ timingMs: { median: number } }> };
 
 const decoded = html.replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">");
 const normalized = (value: string) => value.replace(/\\\r?\n/g, " ").replace(/\s+/g, " ").trim();
@@ -97,13 +126,10 @@ test("landing page includes accessibility and responsive safeguards", () => {
   expect(js).toContain("execCommand(\"copy\")");
   expect(js).toContain("aria-expanded");
   expect(js).toContain("Escape");
-  expect(js).toContain("WeakMap");
-  expect(js).toContain("originalLabel");
-  expect(js).toContain("originalAria");
-  expect(js).toContain("copy-status");
-  expect(js).toContain("try {");
-  expect(js).toContain("finally {");
-  expect(js).not.toContain("statusRegion");
+  expect(js).toContain("data-ticker-toggle");
+  expect(html).toContain("data-ticker-toggle");
+  expect(html).toContain('aria-pressed="false"');
+  expect(css).toContain("prefers-reduced-motion: reduce");
 });
 
 test("landing page metadata, assets and references are internally consistent", () => {
@@ -134,8 +160,45 @@ test("landing page metadata, assets and references are internally consistent", (
     expect(anchor).toContain("opens in a new tab");
   }
 
-  // Copy buttons have per-card status regions and descriptive success feedback.
-  expect([...html.matchAll(/data-copy="/g)].length).toBe(4);
+  // OG SVG is also declared at the social-card dimensions.
+  expect(ogSvg).toMatch(/<svg[^>]*width="1200"[^>]*height="630"/);
+
+  // Copy buttons point at existing targets, have labels and per-card status regions.
+  const copyButtons = [...html.matchAll(/<button\b[^>]*data-copy="#([^"]+)"[^>]*>/g)];
+  expect(copyButtons.length).toBe(4);
+  for (const button of copyButtons) {
+    expect(ids).toContain(button[1]!);
+    expect(button[0]).toContain("data-copy-success=");
+  }
+  expect(html).toContain('aria-label="Copy install command"');
   expect([...html.matchAll(/data-copy-status/g)].length).toBe(4);
   expect([...html.matchAll(/data-copy-success="/g)].length).toBe(4);
+});
+
+test("landing page claims stay in sync with Kern sources and benchmark artifacts", () => {
+  expect(packageJson.version).toBe(VERSION);
+  expect(html).toContain(`v${VERSION}`);
+  expect(html).toContain(`https://github.com/stawan15/kern/releases/tag/v${VERSION}`);
+
+  const presets = Object.keys(PRESETS).filter((name) => name !== "custom");
+  expect(presets.length).toBe(19);
+  for (const name of presets) {
+    expect(html).toContain(`<li>${name}</li>`);
+  }
+
+  const toolNames = TOOLS.map((tool) => tool.definition.name);
+  for (const name of ["read", "write", "edit", "bash", "grep", "glob"]) {
+    expect(toolNames).toContain(name);
+    expect(html).toContain(`<code>${name}</code>`);
+  }
+  expect(toolNames).toContain("question");
+
+  expect(decoded).toContain(
+    `${sweReport.resolved_instances}<span>/${sweReport.submitted_instances}</span>`,
+  );
+  expect(decoded).toContain(`${harborReport.summary.harbor_mean_reward.toFixed(2)}<span> mean</span>`);
+  const medians = localReport.scenarios.map((scenario) => scenario.timingMs.median);
+  const minMedian = Math.min(...medians);
+  const maxMedian = Math.max(...medians);
+  expect(decoded).toContain(`${minMedian}–${maxMedian}<span> ms</span>`);
 });

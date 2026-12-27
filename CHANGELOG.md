@@ -8,10 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
-- Static product landing page under `site/` (feature overview, install
-  one-liners with copy buttons, benchmark caveats, responsive/accessible dark
-  TUI-inspired design, self-contained assets and Open Graph image; no build
-  step or third-party requests).
+- Static product landing page under `site/`: editorial dark and warm-paper
+  design with serif display typography, terminal and question-tool hero
+  composition, scrolling capability ticker, bento feature grid, workflow and
+  benchmark ledgers, install cards with safe copy buttons, CTA, responsive and
+  accessibility safeguards, self-contained assets and refreshed Open Graph
+  image; no build step or third-party requests.
 - Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
   architecture, validates versions, resolves the latest or requested release
   tag, downloads the asset plus `SHA256SUMS` via authenticated `gh` with a
