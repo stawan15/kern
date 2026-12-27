@@ -18,7 +18,36 @@ no update checks.
 - [Bun](https://bun.sh) 1.3+ (developed on Bun 1.4) for running from source and
   building; prebuilt release binaries are standalone and do not need Bun.
 
-## Install a prebuilt binary
+## Install
+
+### Quick install (macOS and Linux)
+
+From a clone of the repository:
+
+```sh
+./scripts/install.sh            # install the latest release
+./scripts/install.sh v0.1.0     # or a specific version (0.1.0 also works)
+```
+
+If the repository is private, you can fetch and run the installer directly with
+an authenticated GitHub CLI:
+
+```sh
+gh api repos/stawan15/kern/contents/scripts/install.sh?ref=main \
+  -H "Accept: application/vnd.github.raw" | sh
+```
+
+For a public fork, use `curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh | sh`
+instead.
+
+The installer detects macOS/Linux and arm64/x64, downloads the release binary
+and `SHA256SUMS` (using authenticated `gh` when available, otherwise `curl`),
+verifies the SHA-256 checksum, atomically installs `kern` into
+`~/.local/bin` (override with `KERN_INSTALL_DIR=/path`), smoke-tests
+`kern --version`, and prints a PATH hint if needed. Pass a version as the first
+argument or via `KERN_VERSION=v0.1.0`. Windows uses the manual steps below.
+
+### Manual prebuilt binaries
 
 GitHub releases for `v*` tags attach standalone binaries and `SHA256SUMS`:
 

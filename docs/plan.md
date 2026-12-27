@@ -80,6 +80,10 @@ src/tools/
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
+scripts/
+  install.sh               one-command release installer (gh/curl + SHA-256)
+  build-release.ts         cross-platform release artifacts + SHA256SUMS
+  release-notes.ts         extracts CHANGELOG release notes
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
