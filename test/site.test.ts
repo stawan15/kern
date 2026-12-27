@@ -80,9 +80,16 @@ test("landing page install command is safe, complete and targets the public rele
 
 test("landing page is self-contained and makes no third-party runtime requests", () => {
   expect(html).not.toMatch(/<script[^>]+src=["']https?:/i);
-  // Only the canonical <link> may carry an absolute URL; no external styles,
+  // Only one canonical <link> may carry an absolute URL; no external styles,
   // fonts, preloads or icon links.
-  expect(html).not.toMatch(/<link(?![^>]*rel=["']canonical["'])[^>]+href=["']https?:/i);
+  const externalLinkTags = [...html.matchAll(/<link\b[^>]*>/gi)]
+    .map((match) => match[0])
+    .filter((tag) => /\bhref\s*=\s*["']https?:/i.test(tag));
+  expect(externalLinkTags).toHaveLength(1);
+  expect(externalLinkTags[0]).toMatch(/\brel\s*=\s*["']canonical["']/i);
+  expect(externalLinkTags[0]).toMatch(
+    /\bhref\s*=\s*["']https:\/\/stawan15\.github\.io\/kern\/["']/i,
+  );
   expect(html).not.toMatch(/<iframe\b/i);
   expect(html).not.toMatch(/\bsrc=["']https?:/i);
   expect(html).not.toMatch(/@import\s+url\(/i);
@@ -104,24 +111,39 @@ test("landing page is self-contained and makes no third-party runtime requests",
   }
   expect(statSync(path.join(siteDir, "assets/og-image.png")).size).toBeGreaterThan(10_000);
 
-  const externalLinks = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((match) => match[1]!);
-  for (const link of externalLinks) {
-    expect(
-      link.startsWith("https://github.com/stawan15/kern") ||
-        link.startsWith("https://raw.githubusercontent.com/stawan15/kern/") ||
-        link === "https://stawan15.github.io/kern/",
-    ).toBe(true);
-  }
+  expect(html).not.toMatch(/href\s*=\s*https?:/i);
+  const externalLinks = [...html.matchAll(/href\s*=\s*(["'])(https?:\/\/[^"']+)\1/gi)].map(
+    (match) => match[2]!,
+  );
+  expect(externalLinks.length).toBeGreaterThan(5);
+  const isAllowedUrl = (value: string): boolean => {
+    try {
+      const url = new URL(value);
+      if (url.origin === "https://stawan15.github.io") return url.pathname === "/kern/";
+      if (url.origin === "https://raw.githubusercontent.com") {
+        return url.pathname.startsWith("/stawan15/kern/");
+      }
+      if (url.origin === "https://github.com") {
+        return url.pathname === "/stawan15/kern" || url.pathname.startsWith("/stawan15/kern/");
+      }
+      return false;
+    } catch {
+      return false;
+    }
+  };
+  for (const link of externalLinks) expect(isAllowedUrl(link)).toBe(true);
 });
 
 test("GitHub Pages workflow deploys only site/ from main with least privilege", () => {
   expect(existsSync(path.join(siteDir, ".nojekyll"))).toBe(true);
   expect(pagesWorkflow).toContain("branches: [main]");
   expect(pagesWorkflow).toContain("if: github.ref == 'refs/heads/main'");
+  expect(pagesWorkflow).toContain("cancel-in-progress: false");
   const jobSection = pagesWorkflow.slice(pagesWorkflow.indexOf("jobs:"));
   expect(jobSection).toMatch(
     /permissions:\n\s+contents: read\n\s+pages: write\n\s+id-token: write/,
   );
+  expect(pagesWorkflow).toMatch(/actions\/configure-pages@v5\n\s+with:\n\s+enablement: true/);
   expect(pagesWorkflow).toContain("path: site");
   expect(pagesWorkflow).toContain("actions/deploy-pages@v4");
   expect(pagesWorkflow).not.toContain("pull_request");
