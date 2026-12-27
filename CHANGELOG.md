@@ -14,8 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   directories, OpenSSH FIDO (`*_sk`) keys and
   `*.p8`/`*.jks`/`*.keystore`/`*.ppk` private-key files.
 - Independent read-only tool calls (`read`/`grep`/`glob`) in one assistant step
-  execute concurrently while preserving call/result order; write/edit/bash and
-  question calls remain sequential.
+  execute concurrently (up to four at a time) while preserving call/result
+  order; mixed steps with write/edit/bash/question remain fully sequential.
 - TUI experience polish: richer welcome card with quick-start hints, compact
   context-usage label in the footer, elapsed time for busy turns, and
   diff-colored fenced code blocks in the transcript, and warning tones on the

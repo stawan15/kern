@@ -63,6 +63,19 @@ describe("workspace paths", () => {
   });
 });
 
+test("read aborts cleanly when the signal is already aborted", async () => {
+  const abort = new AbortController();
+  abort.abort();
+  await fs.writeFile(path.join(workspace, "a.txt"), "alpha\n");
+  const result = await executeTool(
+    "read",
+    { path: "a.txt" },
+    { cwd: workspace, mode: "auto", signal: abort.signal },
+  );
+  expect(result.isError).toBe(true);
+  expect(result.content).toContain("Aborted before execution.");
+});
+
 describe("read / write / edit tools", () => {
   test("write creates parent directories, read returns numbered lines", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };

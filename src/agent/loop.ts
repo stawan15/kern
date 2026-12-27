@@ -8,7 +8,7 @@ import { isSensitivePath } from "../util/sensitive.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { AskUser } from "../tools/question.ts";
-import type { ToolResult } from "../tools/types.ts";
+import type { ToolContext, ToolResult } from "../tools/types.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
 import type {
@@ -25,6 +25,13 @@ import type {
 } from "../types.ts";
 
 const READ_ONLY_TOOLS = new Set(["read", "grep", "glob"]);
+const MAX_PARALLEL_READ_TOOLS = 4;
+
+export type ToolRunner = (
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+) => Promise<ToolResult>;
 
 export interface AgentChange {
   path: string;
@@ -59,6 +66,8 @@ export interface AgentOptions {
   /** Asks the user structured questions; enables the question tool when provided. */
   askUser?: AskUser;
   onRetry?: (info: RetryInfo) => void;
+  /** Optional tool executor override (defaults to the registered tools). */
+  toolRunner?: ToolRunner;
 }
 
 export type AgentEvent =
@@ -103,6 +112,7 @@ export class Agent {
   private askUser?: AskUser;
   private onRetry?: (info: RetryInfo) => void;
   private readonly maxSteps: number;
+  private readonly toolRunner: ToolRunner;
   private readonly changes = new Map<string, AgentChange>();
   private readonly undoStack: UndoEntry[] = [];
   private undoInFlight = false;
@@ -120,6 +130,7 @@ export class Agent {
     this.askUser = opts.askUser;
     this.onRetry = opts.onRetry;
     this.maxSteps = opts.maxSteps ?? 100;
+    this.toolRunner = opts.toolRunner ?? executeTool;
     this.systemPrompt = this.buildPrompt();
   }
 
@@ -561,15 +572,42 @@ export class Agent {
           batch = undefined;
         }
         if (batch) {
+          if (signal?.aborted) {
+            await this.persistSkipped(calls);
+            yield { type: "error", message: "interrupted" };
+            return;
+          }
+          const batchEntries = batch;
           const batchStarted = Date.now();
-          const executions = batch.map((entry) => {
-            const promise = executeTool(entry.call.name, entry.args, toolContext(signal)).then(
-              (result) => ({ result, durationMs: Date.now() - batchStarted }),
-              (error: unknown) => ({
-                result: { content: errorMessage(error), isError: true },
-                durationMs: Date.now() - batchStarted,
-              }),
-            );
+          let active = 0;
+          const waiters: Array<() => void> = [];
+          const acquireSlot = (): Promise<void> => {
+            if (active < MAX_PARALLEL_READ_TOOLS) {
+              active++;
+              return Promise.resolve();
+            }
+            return new Promise((resolve) => waiters.push(resolve));
+          };
+          const releaseSlot = (): void => {
+            const next = waiters.shift();
+            if (next) next();
+            else active--;
+          };
+          const executions = batchEntries.map((entry) => {
+            const run = (async () => {
+              await acquireSlot();
+              try {
+                return await this.toolRunner(entry.call.name, entry.args, toolContext(signal));
+              } catch (error) {
+                return { content: errorMessage(error), isError: true };
+              } finally {
+                releaseSlot();
+              }
+            })();
+            const promise = run.then((result) => ({
+              result,
+              durationMs: Date.now() - batchStarted,
+            }));
             return { ...entry, promise };
           });
           for (const entry of executions) {
@@ -629,7 +667,7 @@ export class Agent {
             snapshot = await this.captureUndo(args);
           }
           try {
-            result = await executeTool(call.name, args, toolContext(signal));
+            result = await this.toolRunner(call.name, args, toolContext(signal));
           } catch (error) {
             result = { content: errorMessage(error), isError: true };
           }

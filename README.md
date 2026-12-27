@@ -703,8 +703,9 @@ silently wrong defaults.
 The system prompt includes concise tool-use guidance (search before reading,
 read before editing, batch independent calls, prefer dedicated file tools over
 shell file edits, pass `timeout_ms` for long commands, and verify with real test
-output). Independent `read`/`grep`/`glob` calls in one assistant step run
-concurrently; write/edit/bash/question calls stay sequential. `grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
+output). When one assistant step contains only `read`/`grep`/`glob` calls,
+up to four run concurrently; any step that also includes write/edit/bash or
+question calls runs entirely sequentially. `grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
 `.next`, `.turbo`, `.cache` and symlinks, and cap results/lines/bytes. `grep`
 skips binary files by content; `glob` matches file names without reading file
 contents.
