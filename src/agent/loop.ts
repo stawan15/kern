@@ -7,10 +7,22 @@ import { resolveWorkspacePath } from "../util/paths.ts";
 import { isSensitivePath } from "../util/sensitive.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
+import type { AskUser } from "../tools/question.ts";
 import type { ToolResult } from "../tools/types.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
-import type { AssistantMessage, Effort, Message, Mode, Provider, RetryInfo, ToolCall, ToolMessage, Usage } from "../types.ts";
+import type {
+  AssistantMessage,
+  Effort,
+  Message,
+  Mode,
+  Provider,
+  RetryInfo,
+  ToolCall,
+  ToolMessage,
+  ToolSchema,
+  Usage,
+} from "../types.ts";
 
 export interface AgentChange {
   path: string;
@@ -42,6 +54,8 @@ export interface AgentOptions {
   allowSensitive?: boolean;
   bashSandbox?: boolean;
   effort?: Effort;
+  /** Asks the user structured questions; enables the question tool when provided. */
+  askUser?: AskUser;
   onRetry?: (info: RetryInfo) => void;
 }
 
@@ -84,6 +98,7 @@ export class Agent {
   private systemPrompt: string;
   private allowSensitive: boolean;
   private bashSandbox: boolean;
+  private askUser?: AskUser;
   private onRetry?: (info: RetryInfo) => void;
   private readonly maxSteps: number;
   private readonly changes = new Map<string, AgentChange>();
@@ -100,13 +115,31 @@ export class Agent {
     this.effort = opts.effort;
     this.allowSensitive = opts.allowSensitive ?? false;
     this.bashSandbox = opts.bashSandbox ?? false;
+    this.askUser = opts.askUser;
     this.onRetry = opts.onRetry;
     this.maxSteps = opts.maxSteps ?? 100;
-    this.systemPrompt = buildSystemPrompt({
-      cwd: opts.cwd,
+    this.systemPrompt = this.buildPrompt();
+  }
+
+  private buildPrompt(): string {
+    return buildSystemPrompt({
+      cwd: this.opts.cwd,
       mode: this.mode,
-      ...(opts.projectInstructions ? { projectInstructions: opts.projectInstructions } : {}),
+      interactiveQuestions: Boolean(this.askUser),
+      ...(this.opts.projectInstructions ? { projectInstructions: this.opts.projectInstructions } : {}),
     });
+  }
+
+  private activeToolSchemas(): ToolSchema[] {
+    return this.askUser
+      ? TOOL_SCHEMAS
+      : TOOL_SCHEMAS.filter((definition) => definition.name !== "question");
+  }
+
+  setAskUser(askUser?: AskUser): void {
+    if (this.askUser === askUser) return;
+    this.askUser = askUser;
+    this.systemPrompt = this.buildPrompt();
   }
 
   setSession(session?: SessionWriter): void {
@@ -120,11 +153,7 @@ export class Agent {
   setMode(mode: Mode): void {
     if (this.mode === mode) return;
     this.mode = mode;
-    this.systemPrompt = buildSystemPrompt({
-      cwd: this.opts.cwd,
-      mode,
-      ...(this.opts.projectInstructions ? { projectInstructions: this.opts.projectInstructions } : {}),
-    });
+    this.systemPrompt = this.buildPrompt();
   }
 
   setModel(model: string): void {
@@ -173,7 +202,7 @@ export class Agent {
   }
 
   estimateContextTokens(): number {
-    return estimateContextTokensFor(this.messages, this.systemPrompt, TOOL_SCHEMAS);
+    return estimateContextTokensFor(this.messages, this.systemPrompt, this.activeToolSchemas());
   }
 
   loadMessages(messages: readonly Message[]): void {
@@ -266,7 +295,7 @@ export class Agent {
       firstKept?.role === "user"
         ? [{ role: "user", content: `${summaryText}\n\n${firstKept.content}` }, ...kept.slice(1)]
         : [{ role: "user", content: summaryText }, ...kept];
-    const after = estimateContextTokensFor(nextMessages, this.systemPrompt, TOOL_SCHEMAS);
+    const after = estimateContextTokensFor(nextMessages, this.systemPrompt, this.activeToolSchemas());
     if (this.session) await this.session.replace(nextMessages);
     this.messages.length = 0;
     this.messages.push(...nextMessages);
@@ -449,7 +478,7 @@ export class Agent {
           model: this.model,
           system: this.systemPrompt,
           messages: this.messages,
-          tools: TOOL_SCHEMAS,
+          tools: this.activeToolSchemas(),
           ...(this.effort ? { effort: this.effort } : {}),
           ...(this.sessionId ? { sessionId: this.sessionId } : {}),
           ...(this.onRetry ? { onRetry: this.onRetry } : {}),
@@ -534,6 +563,7 @@ export class Agent {
               allowSensitive: this.allowSensitive,
               sandbox: this.bashSandbox,
               ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
+              ...(this.askUser ? { askUser: this.askUser } : {}),
               ...(signal ? { signal } : {}),
             });
           } catch (error) {

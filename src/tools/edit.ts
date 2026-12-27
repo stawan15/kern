@@ -9,7 +9,7 @@ export const editTool: Tool = {
   definition: {
     name: "edit",
     description:
-      "Replace an exact string in a workspace file. The old text must occur exactly once unless replace_all is true.",
+      "Replace an exact string in an existing workspace file. Read the file first and copy old_string exactly (including whitespace); it must occur exactly once unless replace_all is true.",
     parameters: {
       type: "object",
       properties: {
@@ -44,7 +44,11 @@ export const editTool: Tool = {
       count++;
       from = found + oldString.length;
     }
-    if (count === 0) throw new Error(`old_string was not found in ${input}`);
+    if (count === 0) {
+      throw new Error(
+        `old_string was not found in ${input}. Read the file again and copy the exact text (including whitespace).`,
+      );
+    }
     if (count > 1 && !replaceAll) {
       throw new Error(`old_string occurs ${count} times in ${input}; make it unique or set replace_all`);
     }

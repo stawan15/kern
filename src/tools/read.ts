@@ -12,7 +12,7 @@ export const readTool: Tool = {
   definition: {
     name: "read",
     description:
-      "Read a UTF-8 text file inside the workspace. Returns numbered lines. Use offset and limit for large files.",
+      "Read a UTF-8 text file inside the workspace. Returns numbered lines. Use offset and limit to page through large files; copy exact text from here before editing.",
     parameters: {
       type: "object",
       properties: {

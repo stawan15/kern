@@ -2121,6 +2121,39 @@ test("runTuiCommand shows /usage detail, refresh, errors and availability", asyn
   expect(lastNoticeLines(unavailable.model).join("\n")).toContain("available only for opencode-go");
 });
 
+test("renderTuiFrame renders a question panel with optional custom answer input", () => {
+  const model = new TuiModel();
+  model.busy = true;
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      question: {
+        lines: ["┌─ Question ─┐", "│ Continue?  │", "└────────────┘"],
+        hint: "up/down move · enter select · esc dismiss",
+        focus: 1,
+        input: { text: "custom", cursor: 3 },
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("Continue?");
+  expect(text).toContain("up/down move");
+  expect(frame.cursorVisible).toBe(true);
+  expect(frame.cursorRow).toBeGreaterThan(0);
+  expect(frame.cursorCol).toBeGreaterThan(0);
+
+  const waiting = renderTuiFrame(
+    frameOptions(model, {
+      question: {
+        lines: ["┌─ Question ─┐", "│ Continue?  │", "└────────────┘"],
+        hint: "enter select · esc dismiss",
+        focus: 1,
+      },
+    }),
+  );
+  expect(waiting.lines.join("\n")).toContain("answer question");
+  expect(waiting.cursorVisible).toBe(false);
+});
+
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {
   const ttyIn = { isTTY: true, setRawMode: () => true };
   const ttyOut = { isTTY: true };

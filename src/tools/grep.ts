@@ -22,7 +22,7 @@ export const grepTool: Tool = {
   definition: {
     name: "grep",
     description:
-      "Search workspace file contents line-by-line with a regular expression. Returns path:line: text matches. Skips .git, node_modules, build/dist dirs, binary files and sensitive credential files by default. Use glob to filter files relative to the search path.",
+      "Search workspace file contents line-by-line with a JavaScript regular expression. Use it to locate code or text before reading files; escape regex special characters for literal matches. Returns path:line: text matches. Skips .git, node_modules, build/dist dirs, binary files and sensitive credential files by default. Use glob to filter files relative to the search path.",
     parameters: {
       type: "object",
       properties: {

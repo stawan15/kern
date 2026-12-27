@@ -3,7 +3,7 @@ import { realpathSync } from "node:fs";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { executeTool, TOOLS } from "../src/tools/index.ts";
+import { executeTool, describeTool, describeToolTarget, TOOLS } from "../src/tools/index.ts";
 import { grepTool } from "../src/tools/grep.ts";
 import { createSandboxLaunch } from "../src/tools/sandbox.ts";
 import { formatSearchOutput, OUTPUT_MAX_LINES } from "../src/tools/search.ts";
@@ -364,11 +364,156 @@ describe("bash tool", () => {
   });
 });
 
-test("registry exposes six tools with object schemas", () => {
-  expect(TOOLS.map((tool) => tool.definition.name)).toEqual(["read", "write", "edit", "bash", "grep", "glob"]);
+test("registry exposes seven tools with object schemas", () => {
+  expect(TOOLS.map((tool) => tool.definition.name)).toEqual([
+    "read",
+    "write",
+    "edit",
+    "bash",
+    "grep",
+    "glob",
+    "question",
+  ]);
   for (const tool of TOOLS) {
     expect(tool.definition.parameters.type).toBe("object");
   }
+});
+
+describe("question tool", () => {
+  test("asks the user, normalizes arguments and formats answers", async () => {
+    const seen: unknown[] = [];
+    const ctx = {
+      cwd: workspace,
+      mode: "auto" as const,
+      askUser: async (questions: Array<{ header: string; question: string; options: Array<{ label: string; description: string }>; multiple?: boolean }>) => {
+        seen.push(questions);
+        return [["Build"], ["Dev", "Prod"], []];
+      },
+    };
+    const result = await executeTool(
+      "question",
+      {
+        questions: [
+          {
+            header: "Action",
+            question: "What should happen?",
+            options: [{ label: "Build", description: "Build it" }],
+          },
+          {
+            header: "Environment",
+            question: "Which environments?",
+            options: [
+              { label: "Dev", description: "Development" },
+              { label: "Prod" },
+            ],
+            multiple: true,
+          },
+          { question: "Anything else?", options: [] },
+        ],
+      },
+      ctx,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(seen).toEqual([
+      [
+        {
+          header: "Action",
+          question: "What should happen?",
+          options: [{ label: "Build", description: "Build it" }],
+        },
+        {
+          header: "Environment",
+          question: "Which environments?",
+          options: [
+            { label: "Dev", description: "Development" },
+            { label: "Prod", description: "" },
+          ],
+          multiple: true,
+        },
+        { header: "Question", question: "Anything else?", options: [] },
+      ],
+    ]);
+    expect(result.content).toBe(
+      'User has answered your questions: "What should happen?"="Build", "Which environments?"="Dev, Prod", "Anything else?"="Unanswered". You can now continue with the user\'s answers in mind.',
+    );
+    expect(result.meta?.answers).toEqual([["Build"], ["Dev", "Prod"], []]);
+  });
+
+  test("is unavailable without an interactive callback and validates arguments", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const unavailable = await executeTool(
+      "question",
+      {
+        questions: [
+          { header: "Action", question: "Continue?", options: [{ label: "Yes", description: "" }] },
+        ],
+      },
+      ctx,
+    );
+    expect(unavailable.isError).toBe(true);
+    expect(unavailable.content).toContain("not available");
+
+    let called = false;
+    const askCtx = {
+      cwd: workspace,
+      mode: "auto" as const,
+      askUser: async () => {
+        called = true;
+        return [];
+      },
+    };
+    for (const args of [
+      { questions: [] },
+      { questions: "bad" },
+      { questions: [{ header: "A", question: " ", options: [] }] },
+      { questions: [{ header: "A", question: "Q", options: [{ label: "" }] }] },
+      { questions: [{ header: "A", question: "Q", options: [], multiple: "yes" }] },
+    ]) {
+      const invalid = await executeTool("question", args as Record<string, unknown>, askCtx);
+      expect(invalid.isError).toBe(true);
+    }
+    expect(called).toBe(false);
+  });
+
+  test("reports dismissal as a tool error and is allowed in plan mode", async () => {
+    const ctx = {
+      cwd: workspace,
+      mode: "plan" as const,
+      askUser: async () => {
+        throw new Error("The user dismissed the question");
+      },
+    };
+    const args = {
+      questions: [
+        { header: "Plan", question: "Proceed?", options: [{ label: "Yes", description: "" }] },
+      ],
+    };
+    const result = await executeTool("question", args, ctx);
+    expect(result.isError).toBe(true);
+    expect(result.content).toBe("The user dismissed the question");
+  });
+
+  test("describes question targets and answer counts", () => {
+    const args = {
+      questions: [
+        { header: "Action", question: "What should happen?", options: [] },
+        { header: "Other", question: "Anything else?", options: [] },
+      ],
+    };
+    expect(describeToolTarget("question", args)).toBe("Action: What should happen? (+1 more)");
+    const display = describeTool(
+      "question",
+      args,
+      { content: "ok", meta: { answers: [["Build"], []] } },
+      5,
+    );
+    expect(display).toMatchObject({
+      name: "question",
+      target: "Action: What should happen? (+1 more)",
+      detail: "1/2 answered",
+      ok: true,
+    });
+  });
 });
 
 describe("sensitive credential paths", () => {

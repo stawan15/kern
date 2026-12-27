@@ -7,7 +7,8 @@ import { requireString, type Tool, type ToolResult } from "./types.ts";
 export const writeTool: Tool = {
   definition: {
     name: "write",
-    description: "Create or replace a UTF-8 text file inside the workspace, creating parent directories as needed.",
+    description:
+      "Create or replace a UTF-8 text file inside the workspace, creating parent directories as needed. Use edit instead for focused changes to an existing file.",
     parameters: {
       type: "object",
       properties: {
