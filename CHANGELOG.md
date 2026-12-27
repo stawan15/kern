@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Expanded default sensitive-path blocking: `.git-credentials`, `.htpasswd`,
+  `credentials.json`, `.docker`/`.kube`/`.azure` directories and
+  `*.p8`/`*.jks`/`*.keystore`/`*.ppk` private-key files.
 - TUI experience polish: richer welcome card with quick-start hints, compact
   context-usage label in the footer, elapsed time for busy turns, and
   diff-colored fenced code blocks in the transcript, and warning tones on the

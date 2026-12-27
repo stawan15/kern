@@ -866,6 +866,44 @@ describe("sensitive credential paths", () => {
   });
 });
 
+describe("expanded sensitive credential paths", () => {
+  test("blocks common credential stores and private key formats unless allowed", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const blocked = [
+      ".git-credentials",
+      ".htpasswd",
+      "credentials.json",
+      ".docker/config.json",
+      ".kube/config",
+      ".azure/accessTokens.json",
+      "apple.p8",
+      "release.jks",
+      "signing.keystore",
+      "putty.ppk",
+      "nested/.git-credentials",
+    ];
+    for (const file of blocked) {
+      const result = await executeTool("write", { path: file, content: "secret\n" }, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain("sensitive credential path");
+    }
+    expect((await executeTool("write", { path: "notes.md", content: "ok\n" }, ctx)).isError).toBeFalsy();
+    const allowed = await executeTool(
+      "write",
+      { path: ".git-credentials", content: "https://user:token@example.com\n" },
+      { ...ctx, allowSensitive: true },
+    );
+    expect(allowed.isError).toBeFalsy();
+    const readAllowed = await executeTool(
+      "read",
+      { path: ".git-credentials" },
+      { ...ctx, allowSensitive: true },
+    );
+    expect(readAllowed.isError).toBeFalsy();
+    expect(readAllowed.content).toContain("https://user:token@example.com");
+  });
+});
+
 describe("grep and glob search tools", () => {
   beforeEach(async () => {
     await fs.mkdir(path.join(workspace, "src"), { recursive: true });

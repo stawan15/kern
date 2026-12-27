@@ -2,9 +2,17 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import type { ToolContext } from "../tools/types.ts";
 
-const SENSITIVE_NAMES = new Set([".netrc", ".npmrc", ".pypirc", "credentials"]);
+const SENSITIVE_NAMES = new Set([
+  ".netrc",
+  ".npmrc",
+  ".pypirc",
+  ".git-credentials",
+  ".htpasswd",
+  "credentials",
+  "credentials.json",
+]);
 const PUBLIC_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
-const SENSITIVE_DIRS = new Set([".ssh", ".aws", ".gnupg"]);
+const SENSITIVE_DIRS = new Set([".ssh", ".aws", ".gnupg", ".docker", ".kube", ".azure"]);
 
 /** True for credential-like workspace paths; public examples are allowed outside sensitive dirs. */
 export function isSensitivePath(relPath: string): boolean {
@@ -26,7 +34,7 @@ export function isSensitivePath(relPath: string): boolean {
   if (PUBLIC_EXAMPLES.has(base)) return false;
   if (base === ".env" || base.startsWith(".env.")) return true;
   if (/^(?:id_rsa|id_ed25519|id_ecdsa|id_dsa)(?:\.|$)/.test(base)) return true;
-  if (/\.(?:pem|key|p12|pfx)$/i.test(base)) return true;
+  if (/\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)$/i.test(base)) return true;
   return SENSITIVE_NAMES.has(base);
 }
 
