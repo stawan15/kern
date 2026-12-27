@@ -220,6 +220,14 @@ Notes:
   standard-library Python tests:
   `python3 -m unittest benchmarks.harbor.test_kern_args benchmarks.harbor.test_kern_agent`.
 
+## Recorded results
+
+See `results/2026-12-27-v0.1.0/README.md` for measured baseline/after results
+(Harbor Terminal-Bench 2.0 5-task subset, SWE-bench Lite 10-task subset with
+official evaluator report, and local harness overhead), including model,
+commands, environment caveats, and sanitized metrics/predictions. Raw logs and
+credentials are intentionally not stored.
+
 ## Fairness checklist
 
 - Fix one model/version per comparison, plus effort/thinking settings.
