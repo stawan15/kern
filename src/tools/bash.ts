@@ -15,10 +15,9 @@ const MAX_OUTPUT_BYTES = 32_000;
 const KILL_FALLBACK_MS = 1500;
 
 function buildChildEnv(
-  cwd: string,
+  workspaceRoot: string,
   secrets: string[] = [],
   sandboxed = false,
-  workspaceRoot = cwd,
 ): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env, KERN_WORKSPACE: workspaceRoot };
   if (sandboxed) env.KERN_SANDBOXED = "1";
@@ -82,7 +81,7 @@ export const bashTool: Tool = {
     return await new Promise<ToolResult>((resolve, reject) => {
       const child = launch
         ? spawn(launch.file, launch.args, {
-            cwd: ctx.cwd,
+            cwd: workDir,
             env: buildChildEnv(ctx.cwd, ctx.secrets, true),
             stdio: ["ignore", "pipe", "pipe"],
             detached: process.platform !== "win32",
@@ -91,7 +90,7 @@ export const bashTool: Tool = {
         : spawn(command, {
             cwd: workDir,
             shell: true,
-            env: buildChildEnv(workDir, ctx.secrets, false, ctx.cwd),
+            env: buildChildEnv(ctx.cwd, ctx.secrets, false),
             stdio: ["ignore", "pipe", "pipe"],
             detached: process.platform !== "win32",
             windowsHide: true,

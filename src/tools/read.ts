@@ -18,7 +18,12 @@ export const readTool: Tool = {
       type: "object",
       properties: {
         path: { type: "string", description: "File path relative to the workspace root" },
-        offset: { type: "integer", minimum: 1, description: "1-based first line to return (default 1)" },
+        offset: {
+          type: "integer",
+          minimum: 1,
+          maximum: 1_000_000,
+          description: "1-based first line to return (default 1)",
+        },
         limit: { type: "integer", minimum: 1, maximum: 2000, description: "Maximum lines to return (default 400)" },
       },
       required: ["path"],
@@ -60,16 +65,20 @@ export const readTool: Tool = {
           `... skipped ${skippedSensitive} sensitive credential ${skippedSensitive === 1 ? "entry" : "entries"} (pass --allow-sensitive to include them)`,
         );
       }
-      let content =
+      let body =
         shown.length > 0
           ? `directory ${input} (${total} entries):\n${shown.join("\n")}`
           : offset - 1 >= total && total > 0
             ? `(no entries at offset ${offset}; directory has ${total} entries)`
             : `(empty directory: ${input})`;
-      if (notes.length > 0) content += `\n${notes.join("\n")}`;
-      if (content.length > MAX_OUTPUT_CHARS) {
-        content = clipTextLength(content, MAX_OUTPUT_CHARS) + "\n... output truncated (narrow with offset/limit)";
+      const notesText = notes.length > 0 ? `\n${notes.join("\n")}` : "";
+      const marker = "\n... output truncated (narrow with offset/limit)";
+      if (body.length + notesText.length > MAX_OUTPUT_CHARS) {
+        // Reserve room for paging/sensitive notes so they survive clipping.
+        const budget = Math.max(1, MAX_OUTPUT_CHARS - notesText.length - marker.length);
+        body = clipTextLength(body, budget) + marker;
       }
+      const content = body + notesText;
       return {
         content,
         meta: { entries: total, shown: shown.length, ...(skippedSensitive > 0 ? { skippedSensitive } : {}) },

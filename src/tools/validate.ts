@@ -61,17 +61,17 @@ function validateValue(value: unknown, schema: Schema, path: string, errors: str
       ? schema.required.filter((entry): entry is string => typeof entry === "string")
       : [];
     for (const key of required) {
-      if (!(key in record) || record[key] === undefined) {
+      if (!Object.hasOwn(record, key) || record[key] === undefined) {
         errors.push(`${joinPath(path, key)} is required`);
       }
     }
     if (schema.additionalProperties === false) {
       for (const key of Object.keys(record)) {
-        if (!(key in properties)) errors.push(`${joinPath(path, key)} is not allowed`);
+        if (!Object.hasOwn(properties, key)) errors.push(`${joinPath(path, key)} is not allowed`);
       }
     }
     for (const [key, propSchema] of Object.entries(properties)) {
-      if (!(key in record) || record[key] === undefined) continue;
+      if (!Object.hasOwn(record, key) || record[key] === undefined) continue;
       if (propSchema && typeof propSchema === "object" && !Array.isArray(propSchema)) {
         validateValue(record[key], propSchema as Schema, joinPath(path, key), errors);
       }

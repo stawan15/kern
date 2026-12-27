@@ -151,6 +151,7 @@ export const questionTool: Tool = {
               },
               options: {
                 type: "array",
+                maxItems: MAX_OPTIONS,
                 description:
                   "Available choices; a free-form Type your own answer option is always added automatically",
                 items: {

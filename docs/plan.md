@@ -67,13 +67,14 @@ src/doctor.ts              --doctor diagnostics (config, provider, model list, s
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
 src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Credential Manager)
 src/tools/
-  types.ts                 Tool interfaces + argument validation helpers
+  types.ts                 Tool interfaces + shared argument coercion helpers
+  validate.ts              JSON-schema argument validation before execution
   index.ts                 read/write/edit/bash/grep/glob/question registry + schemas
-  read.ts                  workspace-confined file read (offset/limit)
+  read.ts                  workspace-confined file read / directory listing (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
-  bash.ts                  shell command with timeout/output cap, optional sandbox
-  grep.ts                  regex content search with caps/filters
+  bash.ts                  shell command with timeout/output cap, workdir, optional sandbox
+  grep.ts                  regex or literal content search with caps/filters
   glob.ts                  sorted workspace file matching with caps
   question.ts              structured user question tool + validation/formatting
   search.ts                shared file-tree walker (ignored dirs, symlinks)
