@@ -31,13 +31,16 @@ export const readTool: Tool = {
     },
   },
   async execute(args, ctx): Promise<ToolResult> {
+    if (ctx.signal?.aborted) throw new Error("aborted");
     const input = requireString(args, "path");
     const offset = optionalInteger(args, "offset", 1, 1_000_000) ?? 1;
     const limit = optionalInteger(args, "limit", 1, 2000) ?? DEFAULT_LINES;
     const full = await resolveWorkspacePath(ctx.cwd, input);
     await assertWorkspaceFileAllowed(ctx.cwd, full, ctx, "read");
+    if (ctx.signal?.aborted) throw new Error("aborted");
 
     const stat = await fs.stat(full);
+    if (ctx.signal?.aborted) throw new Error("aborted");
     if (stat.isDirectory()) {
       const entries = (await fs.readdir(full, { withFileTypes: true })).sort((a, b) =>
         a.name.localeCompare(b.name),
@@ -88,6 +91,7 @@ export const readTool: Tool = {
     if (stat.size > MAX_BYTES) throw new Error(`file is too large (${stat.size} bytes): ${input}`);
 
     const text = await fs.readFile(full, "utf8");
+    if (ctx.signal?.aborted) throw new Error("aborted");
     if (text.includes("\u0000")) throw new Error(`binary file is not readable as text: ${input}`);
 
     const lines = text.split("\n");

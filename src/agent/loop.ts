@@ -8,7 +8,7 @@ import { isSensitivePath } from "../util/sensitive.ts";
 import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { AskUser } from "../tools/question.ts";
-import type { ToolResult } from "../tools/types.ts";
+import type { ToolContext, ToolResult } from "../tools/types.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
 import type {
@@ -23,6 +23,15 @@ import type {
   ToolSchema,
   Usage,
 } from "../types.ts";
+
+const READ_ONLY_TOOLS = new Set(["read", "grep", "glob"]);
+const MAX_PARALLEL_READ_TOOLS = 4;
+
+export type ToolRunner = (
+  name: string,
+  args: Record<string, unknown>,
+  ctx: ToolContext,
+) => Promise<ToolResult>;
 
 export interface AgentChange {
   path: string;
@@ -57,6 +66,8 @@ export interface AgentOptions {
   /** Asks the user structured questions; enables the question tool when provided. */
   askUser?: AskUser;
   onRetry?: (info: RetryInfo) => void;
+  /** Optional tool executor override (defaults to the registered tools). */
+  toolRunner?: ToolRunner;
 }
 
 export type AgentEvent =
@@ -101,6 +112,7 @@ export class Agent {
   private askUser?: AskUser;
   private onRetry?: (info: RetryInfo) => void;
   private readonly maxSteps: number;
+  private readonly toolRunner: ToolRunner;
   private readonly changes = new Map<string, AgentChange>();
   private readonly undoStack: UndoEntry[] = [];
   private undoInFlight = false;
@@ -118,6 +130,7 @@ export class Agent {
     this.askUser = opts.askUser;
     this.onRetry = opts.onRetry;
     this.maxSteps = opts.maxSteps ?? 100;
+    this.toolRunner = opts.toolRunner ?? executeTool;
     this.systemPrompt = this.buildPrompt();
   }
 
@@ -459,6 +472,15 @@ export class Agent {
     const usage: Usage = {};
     let toolCount = 0;
     let steps = 0;
+    const toolContext = (signal?: AbortSignal) => ({
+      cwd: this.opts.cwd,
+      mode: this.mode,
+      allowSensitive: this.allowSensitive,
+      sandbox: this.bashSandbox,
+      ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
+      ...(this.askUser ? { askUser: this.askUser } : {}),
+      ...(signal ? { signal } : {}),
+    });
 
     const user: Message = { role: "user", content: userText };
     this.messages.push(user);
@@ -532,6 +554,94 @@ export class Agent {
         return;
       }
 
+      // Independent read-only calls can run concurrently; write/edit/bash and
+      // question calls stay sequential and in order.
+      if (
+        calls.length > 1 &&
+        calls.every((call) => call && READ_ONLY_TOOLS.has(call.name))
+      ) {
+        let batch:
+          | Array<{ call: ToolCall; args: Record<string, unknown> }>
+          | undefined;
+        try {
+          batch = calls.map((call) => ({
+            call,
+            args: parseToolArguments(call.arguments),
+          }));
+        } catch {
+          batch = undefined;
+        }
+        if (batch) {
+          if (signal?.aborted) {
+            await this.persistSkipped(calls);
+            yield { type: "error", message: "interrupted" };
+            return;
+          }
+          const batchEntries = batch;
+          const batchStarted = Date.now();
+          let active = 0;
+          const waiters: Array<() => void> = [];
+          const acquireSlot = (): Promise<void> => {
+            if (active < MAX_PARALLEL_READ_TOOLS) {
+              active++;
+              return Promise.resolve();
+            }
+            return new Promise((resolve) => waiters.push(resolve));
+          };
+          const releaseSlot = (): void => {
+            const next = waiters.shift();
+            if (next) next();
+            else active--;
+          };
+          const executions = batchEntries.map((entry) => {
+            const run = (async () => {
+              await acquireSlot();
+              try {
+                return await this.toolRunner(entry.call.name, entry.args, toolContext(signal));
+              } catch (error) {
+                return { content: errorMessage(error), isError: true };
+              } finally {
+                releaseSlot();
+              }
+            })();
+            const promise = run.then((result) => ({
+              result,
+              durationMs: Date.now() - batchStarted,
+            }));
+            return { ...entry, promise };
+          });
+          for (const entry of executions) {
+            yield {
+              type: "tool_start",
+              name: entry.call.name,
+              target: describeToolTarget(entry.call.name, entry.args),
+            };
+          }
+          for (const entry of executions) {
+            const { result, durationMs } = await entry.promise;
+            toolCount++;
+            const toolMessage: ToolMessage = {
+              role: "tool",
+              toolCallId: entry.call.id,
+              toolName: entry.call.name,
+              content: result.content,
+              ...(result.isError ? { isError: true } : {}),
+            };
+            this.messages.push(toolMessage);
+            await this.persist(toolMessage);
+            yield {
+              type: "tool",
+              display: describeTool(entry.call.name, entry.args, result, durationMs),
+            };
+          }
+          if (signal?.aborted) {
+            yield { type: "error", message: "interrupted" };
+            return;
+          }
+          continue;
+        }
+      }
+
       for (let index = 0; index < calls.length; index++) {
         const call = calls[index];
         if (!call) continue;
@@ -557,15 +667,7 @@ export class Agent {
             snapshot = await this.captureUndo(args);
           }
           try {
-            result = await executeTool(call.name, args, {
-              cwd: this.opts.cwd,
-              mode: this.mode,
-              allowSensitive: this.allowSensitive,
-              sandbox: this.bashSandbox,
-              ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
-              ...(this.askUser ? { askUser: this.askUser } : {}),
-              ...(signal ? { signal } : {}),
-            });
+            result = await this.toolRunner(call.name, args, toolContext(signal));
           } catch (error) {
             result = { content: errorMessage(error), isError: true };
           }

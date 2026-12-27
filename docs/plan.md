@@ -215,8 +215,9 @@ Tools (six core + TUI question):
 Tool arguments are validated against the advertised JSON schemas (types,
 required fields, nested objects/arrays, unknown keys) before execution.
 Tool-use guidance lives in the system prompt (search before reading, read
-before editing, batch independent calls, prefer dedicated file tools over shell
-file edits, pass `timeout_ms` for long commands, verify with real test output).
+before editing, batch independent calls (all-read-only `read`/`grep`/`glob`
+steps run up to four concurrent calls; steps with write/edit/bash/question run
+entirely sequentially), prefer dedicated file tools over shell file edits, pass `timeout_ms` for long commands, verify with real test output).
 Search tools skip `.git`, `node_modules`, build/dist dirs and symlinks; `grep`
 skips binary files by content, while `glob` matches file names without reading
 contents. Workspace boundary: file tools resolve paths against the workspace and
