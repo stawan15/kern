@@ -11,7 +11,10 @@ const html = readFileSync(path.join(siteDir, "index.html"), "utf8");
 const css = readFileSync(path.join(siteDir, "styles.css"), "utf8");
 const js = readFileSync(path.join(siteDir, "script.js"), "utf8");
 const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
-const pagesWorkflow = readFileSync(path.join(repoRoot, ".github/workflows/pages.yml"), "utf8");
+const pagesWorkflow = readFileSync(path.join(repoRoot, ".github/workflows/pages.yml"), "utf8").replace(
+  /\r\n/g,
+  "\n",
+);
 const png = readFileSync(path.join(siteDir, "assets/og-image.png"));
 const ogSvg = readFileSync(path.join(siteDir, "assets/og-image.svg"), "utf8");
 const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { version: string };
