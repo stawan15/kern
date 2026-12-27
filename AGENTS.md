@@ -23,10 +23,14 @@ honest. This repository follows the workflow:
   runs and `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII
   scrollback UI (`> `, `ok`, `failed`, `-`, `*`).
 - **Privacy:** no telemetry, update checks or hidden network calls. The only
-  outbound requests are to the user-configured model provider. API keys come
-  from env vars and are never written to disk or logs. Sessions are written
-  0600 and keys are redacted. Bash strips provider credential env vars and
-  configured secret values by default (`KERN_BASH_PASS_SECRETS=1` opts out).
+  outbound requests are to the user-configured model provider, the opt-out
+  OpenCode Go quota lookup (`--no-usage`/`KERN_USAGE=0`), and explicit
+  model-list requests (`/model`, `--doctor`). API keys come from environment
+  variables, session-only menu entry, or the opt-in OS keychain (`--keychain`);
+  they are never written to Kern config, session/export files, or logs.
+  Sessions and exports are written 0600 and keys are redacted. Bash strips
+  provider credential env vars and configured secret values by default
+  (`KERN_BASH_PASS_SECRETS=1` opts out).
 - **Safety:** file tools stay inside the workspace; plan mode is read-only;
   tool outputs are capped. Never weaken these without tests.
 - **Tests:** unit tests for parsing, providers (mock HTTP/SSE, retries,
