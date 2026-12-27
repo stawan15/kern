@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { HELP } from "../src/args.ts";
+import { TUI_COMMANDS } from "../src/terminal/tui.ts";
 import { VERSION } from "../src/version.ts";
 
 const CLI = path.resolve(import.meta.dir, "../src/cli.ts");
@@ -206,7 +208,33 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
+    expect(help.stdout).toContain("TUI commands: /help, /provider");
+    expect(help.stdout).toContain("/diff, /export [path], /undo");
+    expect(help.stdout).toContain("Scrollback commands:");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
+    const tuiSection = help.stdout.slice(
+      help.stdout.indexOf("TUI commands:"),
+      help.stdout.indexOf("Scrollback commands:"),
+    );
+    const tuiTokens = [...tuiSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0]);
+    expect(tuiTokens.sort()).toEqual([...TUI_COMMANDS.map((command) => command.name), "/quit"].sort());
+    const scrollbackSection = help.stdout.slice(
+      help.stdout.indexOf("Scrollback commands:"),
+      help.stdout.indexOf("End a line with"),
+    );
+    expect([...scrollbackSection.matchAll(/\/[a-z-]+/g)].map((match) => match[0])).toEqual([
+      "/help",
+      "/mode",
+      "/status",
+      "/diff",
+      "/export",
+      "/undo",
+      "/compact",
+      "/clear",
+      "/exit",
+      "/quit",
+    ]);
+    expect(HELP).toContain("TUI commands:");
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);
