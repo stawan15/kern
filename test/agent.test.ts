@@ -103,6 +103,7 @@ describe("agent loop", () => {
         ],
       },
       { events: [{ type: "text", text: "continuing" }] },
+      { events: [{ type: "text", text: "after removal" }] },
     ]);
     const agent = new Agent({
       provider,
@@ -140,6 +141,19 @@ describe("agent loop", () => {
 
     // Removing the callback updates both the prompt and advertised tools.
     agent.setAskUser(undefined);
+    const after = await collect(agent, "again");
+    expect(after.at(-1)).toMatchObject({ type: "turn_end", text: "after removal" });
+    const request = provider.requests.at(-1);
+    expect(request?.tools.map((t) => t.name)).toEqual([
+      "read",
+      "write",
+      "edit",
+      "bash",
+      "grep",
+      "glob",
+    ]);
+    expect(request?.system).not.toContain("question tool");
+    expect(request?.system).not.toContain("plus question");
     expect(agent.estimateContextTokens()).toBeGreaterThan(0);
   });
 
@@ -966,5 +980,12 @@ describe("prompt", () => {
     expect(interactive).toContain("plus question to ask the user");
     expect(interactive).toContain("Use the question tool only when");
     expect(interactive).toContain("recommendation first");
+    const interactivePlan = buildSystemPrompt({
+      cwd: "/w",
+      mode: "plan",
+      interactiveQuestions: true,
+    });
+    expect(interactivePlan).toContain("plus question to clarify requirements");
+    expect(interactivePlan).toContain("Do not make changes");
   });
 });

@@ -197,9 +197,12 @@ Tools (six core + TUI question):
    file names without reading contents.
 7. **question** — ask the user one or more multiple-choice questions with an
    always-available free-form answer row; TUI panel supports single/multiple
-   selection, custom answers, Esc dismissal and Ctrl-C interrupt. Advertised
-   only when an interactive callback exists (full-screen TUI); question is
-   allowed in plan mode; answers are persisted as a normal tool message.
+   selection, custom answers, adaptive hints, viewport scrolling
+   (PgUp/PgDn/wheel), Esc dismissal and Ctrl-C interrupt. Fields are
+   normalized and length-capped, answers JSON-escaped, output capped; duplicate
+   option labels are rejected. Advertised only when an interactive callback
+   exists (full-screen TUI); question is allowed in plan mode; answers are
+   persisted as a normal tool message.
 Tool-use guidance lives in the system prompt (search before reading, read
 before editing, batch independent calls, prefer dedicated file tools over shell
 file edits, pass `timeout_ms` for long commands, verify with real test output).

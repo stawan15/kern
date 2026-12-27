@@ -20,6 +20,15 @@ export interface QuestionPanel {
   focus: number;
 }
 
+export type QuestionHostKeyResult =
+  | "inactive"
+  | "update"
+  | "submitted"
+  | "dismissed"
+  | "interrupted";
+
+type QuestionOutcome = { answers: string[][] } | { error: Error };
+
 const MAX_CUSTOM_GRAPHEMES = 4000;
 const CUSTOM_LABEL = "Type your own answer";
 
@@ -40,6 +49,10 @@ export class QuestionPromptModel {
   customMode = false;
   customChars: string[] = [];
   customCursor = 0;
+  scrollOffset = 0;
+  private manualScroll = false;
+  private lastViewportHeight = 0;
+  private lastMaxScroll = 0;
   private answers: string[][] = [];
 
   constructor(questions: QuestionSpec[]) {
@@ -105,6 +118,8 @@ export class QuestionPromptModel {
       this.customMode = false;
       this.customChars = [];
       this.customCursor = 0;
+      this.scrollOffset = 0;
+      this.manualScroll = false;
       return { action: "update" };
     }
     return { action: "submit", answers: this.answers.map((entry) => [...entry]) };
@@ -116,6 +131,22 @@ export class QuestionPromptModel {
   }
 
   handleKey(key: QuestionKey): QuestionPromptResult {
+    if (
+      key.name === "pageup" ||
+      key.name === "pagedown" ||
+      key.name === "wheelup" ||
+      key.name === "wheeldown"
+    ) {
+      if (this.lastMaxScroll > 0) {
+        const page = key.name === "pageup" || key.name === "pagedown";
+        const step = page ? Math.max(1, this.lastViewportHeight) : 3;
+        const delta = key.name === "pageup" || key.name === "wheelup" ? -step : step;
+        this.scrollOffset = Math.max(0, Math.min(this.lastMaxScroll, this.scrollOffset + delta));
+        this.manualScroll = true;
+      }
+      return { action: "update" };
+    }
+    this.manualScroll = false;
     if (key.name === "esc") return { action: "cancel" };
 
     if (this.customMode) {
@@ -123,6 +154,13 @@ export class QuestionPromptModel {
         case "enter": {
           const text = this.customChars.join("").trim();
           if (!text) return { action: "update" };
+          const question = this.current();
+          if (question.multiple === true) {
+            const selected = question.options
+              .map((option) => option.label)
+              .filter((label) => this.checked.has(label));
+            return this.acceptAnswer([...selected, text]);
+          }
           return this.acceptAnswer([text]);
         }
         case "backspace":
@@ -138,12 +176,14 @@ export class QuestionPromptModel {
           this.customCursor = Math.min(this.customChars.length, this.customCursor + 1);
           return { action: "update" };
         case "home":
-        case "ctrl-u":
           this.customCursor = 0;
-          if (key.name === "ctrl-u") this.customChars = [];
           return { action: "update" };
         case "end":
           this.customCursor = this.customChars.length;
+          return { action: "update" };
+        case "ctrl-u":
+          this.customChars = [];
+          this.customCursor = 0;
           return { action: "update" };
         case "ctrl-k":
           this.customChars = this.customChars.slice(0, this.customCursor);
@@ -214,7 +254,30 @@ export class QuestionPromptModel {
     return null;
   }
 
-  renderPanel(cols: number, style: Style): QuestionPanel {
+  private renderHint(cols: number, maxScroll: number): string {
+    const available = Math.max(1, cols - 4);
+    const question = this.current();
+    let full: string;
+    let short: string;
+    if (this.customMode) {
+      full = "type answer · enter submit · esc dismiss · ctrl+c";
+      short = "enter submit · esc · ctrl+c";
+    } else if (question.multiple === true) {
+      full = "up/down move · space toggle · enter confirm · type custom · esc · ctrl+c";
+      short = "↑↓ · space · enter · esc · ctrl+c";
+    } else {
+      full = "up/down move · enter select · type custom · esc dismiss · ctrl+c";
+      short = "↑↓ move · enter · esc · ctrl+c";
+    }
+    let hint = displayWidth(full) <= available ? full : short;
+    if (maxScroll > 0) {
+      const withScroll = `${hint} · pgup/pgdn`;
+      if (displayWidth(withScroll) <= available) hint = withScroll;
+    }
+    return displayWidth(hint) <= available ? hint : truncateToWidth(hint, available);
+  }
+
+  renderPanel(cols: number, style: Style, viewportHeight?: number): QuestionPanel {
     const question = this.current();
     const panelWidth = Math.max(10, Math.min(Math.max(10, Math.floor(cols)), 76));
     const innerWidth = Math.max(1, panelWidth - 4);
@@ -280,11 +343,134 @@ export class QuestionPromptModel {
 
     lines.push(`${border("└")}${border("─".repeat(Math.max(0, panelWidth - 2)))}${border("┘")}`);
 
-    let hint: string;
-    if (this.customMode) hint = "type your answer · enter submit · esc dismiss";
-    else if (question.multiple === true) hint = "up/down move · space toggle · enter confirm · esc dismiss";
-    else hint = "up/down move · enter select · type for custom answer · esc dismiss";
+    const viewHeight =
+      viewportHeight !== undefined && Number.isFinite(viewportHeight)
+        ? Math.max(1, Math.floor(viewportHeight))
+        : 0;
+    const maxScroll = viewHeight > 0 ? Math.max(0, lines.length - viewHeight) : 0;
+    this.lastViewportHeight = viewHeight;
+    this.lastMaxScroll = maxScroll;
+    if (viewHeight > 0) {
+      if (!this.manualScroll) {
+        if (focus < this.scrollOffset) this.scrollOffset = focus;
+        else if (focus >= this.scrollOffset + viewHeight) this.scrollOffset = focus - viewHeight + 1;
+      }
+      this.scrollOffset = Math.max(0, Math.min(maxScroll, this.scrollOffset));
+    } else {
+      this.scrollOffset = 0;
+    }
+    const visibleLines =
+      viewHeight > 0 ? lines.slice(this.scrollOffset, this.scrollOffset + viewHeight) : lines;
+    const visibleFocus = Math.max(
+      0,
+      Math.min(Math.max(0, visibleLines.length - 1), focus - this.scrollOffset),
+    );
 
-    return { lines, hint, focus };
+    return {
+      lines: visibleLines,
+      hint: this.renderHint(cols, maxScroll),
+      focus: visibleFocus,
+    };
+  }
+}
+
+/**
+ * Owns one pending question request: promise settlement, abort-listener
+ * cleanup, and keyboard handoff to the active QuestionPromptModel. Keeping
+ * this separate from the TUI makes dismissal/interrupt/cleanup testable.
+ */
+export class QuestionHost {
+  prompt?: QuestionPromptModel;
+  private pending:
+    | {
+        resolve: (answers: string[][]) => void;
+        reject: (error: Error) => void;
+        signal?: AbortSignal;
+        onAbort?: () => void;
+      }
+    | undefined;
+
+  constructor(private readonly onChange?: () => void) {}
+
+  get active(): boolean {
+    return Boolean(this.prompt || this.pending);
+  }
+
+  private notify(): void {
+    this.onChange?.();
+  }
+
+  private finish(outcome: QuestionOutcome): boolean {
+    const pending = this.pending;
+    const hadPrompt = this.prompt !== undefined;
+    this.prompt = undefined;
+    this.pending = undefined;
+    if (pending) {
+      if (pending.signal && pending.onAbort) {
+        pending.signal.removeEventListener("abort", pending.onAbort);
+      }
+      if ("answers" in outcome) pending.resolve(outcome.answers);
+      else pending.reject(outcome.error);
+    }
+    return hadPrompt || pending !== undefined;
+  }
+
+  ask(questions: QuestionSpec[], signal?: AbortSignal): Promise<string[][]> {
+    return new Promise<string[][]>((resolve, reject) => {
+      if (this.active) {
+        reject(new Error("another question is already active"));
+        return;
+      }
+      if (signal?.aborted) {
+        reject(new Error("question interrupted"));
+        return;
+      }
+      const prompt = new QuestionPromptModel(questions);
+      const onAbort = () => {
+        if (this.pending?.onAbort !== onAbort) return;
+        this.finish({ error: new Error("question interrupted") });
+        this.notify();
+      };
+      this.prompt = prompt;
+      this.pending = {
+        resolve,
+        reject,
+        ...(signal ? { signal } : {}),
+        onAbort,
+      };
+      signal?.addEventListener("abort", onAbort, { once: true });
+      this.notify();
+    });
+  }
+
+  handleKey(key: QuestionKey): QuestionHostKeyResult {
+    const prompt = this.prompt;
+    if (!prompt) return "inactive";
+    if (key.name === "ctrl-c") {
+      this.finish({ error: new Error("question interrupted") });
+      this.notify();
+      return "interrupted";
+    }
+    const result = prompt.handleKey(key);
+    if (result?.action === "submit") {
+      this.finish({ answers: result.answers });
+      this.notify();
+      return "submitted";
+    }
+    if (result?.action === "cancel") {
+      this.finish({ error: new Error("The user dismissed the question") });
+      this.notify();
+      return "dismissed";
+    }
+    this.notify();
+    return "update";
+  }
+
+  /** Rejects any pending question and removes abort listeners; used on cleanup. */
+  dispose(error = new Error("question cancelled")): boolean {
+    if (!this.active) return false;
+    this.finish({ error });
+    this.notify();
+    return true;
   }
 }

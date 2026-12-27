@@ -20,6 +20,7 @@ import {
   providerMenuCloseAction,
   renderTuiFrame,
   parseTuiModeArg,
+  questionViewportHeight,
   runTuiCommand,
   UndoAbortGuard,
   setTuiMode,
@@ -2152,6 +2153,21 @@ test("renderTuiFrame renders a question panel with optional custom answer input"
   );
   expect(waiting.lines.join("\n")).toContain("answer question");
   expect(waiting.cursorVisible).toBe(false);
+  expect(questionViewportHeight(24)).toBe(14);
+  expect(questionViewportHeight(10)).toBe(1);
+  const narrow = renderTuiFrame(
+    frameOptions(model, {
+      width: 40,
+      height: 16,
+      question: {
+        lines: ["Question", "> Option A", "  Option B"],
+        hint: "↑↓ · enter · esc · ctrl+c",
+        focus: 1,
+      },
+    }),
+  );
+  expect(narrow.lines.join("\n")).toContain("ctrl+c");
+  expect(narrow.lines.some((line) => displayWidth(line) > 40)).toBe(false);
 });
 
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {

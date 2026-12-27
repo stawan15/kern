@@ -16,7 +16,7 @@ import { formatContextUsage, hasCompactableHistory, shouldAutoCompact } from "..
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
-import { QuestionPromptModel } from "./question-prompt.ts";
+import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
@@ -960,6 +960,14 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 }
 
 const MAX_INPUT_ROWS = 4;
+
+/** Visible transcript rows available to the question panel for a terminal height. */
+export function questionViewportHeight(totalRows: number): number {
+  const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
+  const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
+  const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
+  return Math.max(0, ruleTopRow - headerRows);
+}
 
 /** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
 function menuWindowStart(
@@ -2164,18 +2172,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   const usageState: { snapshot?: UsageSnapshot; error?: string } = {};
   let lastFrame: TuiFrame | undefined;
   let finished = false;
+  const questionHost = new QuestionHost(() => {
+    if (!finished) scheduleRender();
+  });
   let restored = false;
   let clearing = false;
   let undoing = false;
-  let questionPrompt: QuestionPromptModel | undefined;
-  let pendingQuestion:
-    | {
-        resolve: (answers: string[][]) => void;
-        reject: (error: Error) => void;
-        signal?: AbortSignal;
-        onAbort?: () => void;
-      }
-    | undefined;
   const undoGuard = new UndoAbortGuard();
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
@@ -2241,10 +2243,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   function render(): void {
     if (finished) return;
-    const questionPanel = questionPrompt
+    const questionPanel = questionHost.prompt
       ? (() => {
-          const panel = questionPrompt.renderPanel(cols, opts.style);
-          const input = questionPrompt.customInput();
+          const panel = questionHost.prompt!.renderPanel(
+            cols,
+            opts.style,
+            questionViewportHeight(rows),
+          );
+          const input = questionHost.prompt!.customInput();
           return input ? { ...panel, input } : panel;
         })()
       : undefined;
@@ -2316,51 +2322,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }, 16);
   }
 
-  function settleQuestion(result: { answers: string[][] } | { error: Error }): boolean {
-    const pending = pendingQuestion;
-    const hadPrompt = questionPrompt !== undefined;
-    questionPrompt = undefined;
-    pendingQuestion = undefined;
-    if (pending) {
-      if (pending.signal && pending.onAbort) {
-        pending.signal.removeEventListener("abort", pending.onAbort);
-      }
-      if ("answers" in result) pending.resolve(result.answers);
-      else pending.reject(result.error);
-    }
-    return hadPrompt;
-  }
-
   function askUser(questions: QuestionSpec[], signal?: AbortSignal): Promise<string[][]> {
-    return new Promise<string[][]>((resolve, reject) => {
-      if (finished) {
-        reject(new Error("question interrupted"));
-        return;
-      }
-      if (questionPrompt || pendingQuestion) {
-        reject(new Error("another question is already active"));
-        return;
-      }
-      if (signal?.aborted) {
-        reject(new Error("question interrupted"));
-        return;
-      }
-      questionPrompt = new QuestionPromptModel(questions);
-      const onAbort = () => {
-        if (pendingQuestion?.onAbort !== onAbort) return;
-        settleQuestion({ error: new Error("question interrupted") });
-        if (!finished) safeRender();
-      };
-      pendingQuestion = {
-        resolve,
-        reject,
-        ...(signal ? { signal } : {}),
-        onAbort,
-      };
-      signal?.addEventListener("abort", onAbort, { once: true });
-      model.scrollOffset = 0;
-      safeRender();
-    });
+    model.scrollOffset = 0;
+    return questionHost.ask(questions, signal);
   }
 
   function stopSpinner(): void {
@@ -2380,7 +2344,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function cleanup(): void {
-    settleQuestion({ error: new Error("question cancelled") });
+    questionHost.dispose();
     opts.agent.setAskUser(undefined);
     stopSpinner();
     if (escTimer) {
@@ -2503,7 +2467,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } catch (error) {
       if (!finished) model.pushItem({ kind: "error", message: errorMessage(error) });
     } finally {
-      if (questionPrompt) settleQuestion({ error: new Error("question cancelled") });
+      questionHost.dispose();
       model.activeTool = undefined;
       clearRetry();
       model.busy = false;
@@ -2794,29 +2758,15 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       }
       if (undoGuard.handleKey(key.name, undoing) !== null) continue;
       if (switchingProvider || sessionBusy) continue;
-      if (questionPrompt) {
-        if (key.name === "ctrl-c") {
-          settleQuestion({ error: new Error("question interrupted") });
+      if (questionHost.active) {
+        const result = questionHost.handleKey(key);
+        if (result === "interrupted") {
           try {
             controller?.abort();
           } catch {
             // ignore abort errors
           }
-          safeRender();
-          continue;
         }
-        const result = questionPrompt.handleKey(key);
-        if (result?.action === "submit") {
-          settleQuestion({ answers: result.answers });
-          safeRender();
-          continue;
-        }
-        if (result?.action === "cancel") {
-          settleQuestion({ error: new Error("The user dismissed the question") });
-          safeRender();
-          continue;
-        }
-        if (result) safeRender();
         continue;
       }
       if (sessionMenu) {

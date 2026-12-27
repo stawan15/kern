@@ -338,8 +338,9 @@ Full-screen TUI keys:
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
 - question panel: `Up`/`Down` move, `Enter` choose/confirm, `Space` toggle
-  multiple choices, type to enter a custom answer, `Esc` dismiss the question
-  (tool gets a dismissed error), `Ctrl-C` interrupt the turn
+  multiple choices, type to enter a custom answer, `PgUp`/`PgDn` or wheel
+  scroll tall panels, `Esc` dismiss the question (tool gets a dismissed
+  error), `Ctrl-C` interrupt the turn; footer hints shorten on narrow terminals
 - `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit by grapheme cluster
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
 - `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies
@@ -624,12 +625,17 @@ Tools:
 - `question` — (full-screen TUI only) ask the user one or more multiple-choice
   questions while working, with a free-form "Type your own answer" row always
   available. Each question has a short `header`, a `question`, `options`
-  (`label` + `description`) and optional `multiple`. The TUI shows a panel with
-  Up/Down to move, Enter to choose/confirm, Space to toggle multiple choices,
-  typing to enter a custom answer, Esc to dismiss the question (reported to the
-  model as a tool error), and Ctrl-C to interrupt the turn. OpenCode-style
-  guidance tells the model to use it only when a decision or requirement cannot
-  be resolved by inspecting the workspace. In non-interactive runs (`-p`, piped
+  (`label` + `description`) and optional `multiple`. The TUI shows a bordered
+  panel with Up/Down to move, Enter to choose/confirm, Space to toggle multiple
+  choices, typing to enter a custom answer, Esc to dismiss the question
+  (reported to the model as a tool error), Ctrl-C to interrupt the turn, and
+  PgUp/PgDn or mouse wheel scrolling when the panel is taller than the
+  viewport. Hints shorten adaptively on narrow terminals while keeping
+  essential controls visible. OpenCode-style guidance tells the model to use
+  it only when a decision or requirement cannot be resolved by inspecting the
+  workspace. Fields are whitespace-normalized and length-capped; answers are
+  JSON-escaped in the tool output and output is capped at 16k characters. In
+  non-interactive runs (`-p`, piped
   output) and the plain scrollback REPL the tool is not advertised; if a model
   still calls it, it gets a clear unavailable error. Answers are returned as a
   `User has answered your questions: ...` tool message and stored in the session

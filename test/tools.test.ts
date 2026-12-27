@@ -493,6 +493,144 @@ describe("question tool", () => {
     expect(result.content).toBe("The user dismissed the question");
   });
 
+  test("rejects duplicate option labels", async () => {
+    let called = false;
+    const ctx = {
+      cwd: workspace,
+      mode: "auto" as const,
+      askUser: async () => {
+        called = true;
+        return [];
+      },
+    };
+    const result = await executeTool(
+      "question",
+      {
+        questions: [
+          {
+            header: "Pick",
+            question: "Which?",
+            options: [
+              { label: "Yes", description: "one" },
+              { label: " Yes ", description: "two" },
+            ],
+          },
+        ],
+      },
+      ctx,
+    );
+    expect(result.isError).toBe(true);
+    expect(result.content).toContain("duplicates another option label");
+    expect(called).toBe(false);
+  });
+
+  test("normalizes and caps long fields, escapes quotes and caps tool output", async () => {
+    let seen: unknown;
+    const ctx = {
+      cwd: workspace,
+      mode: "auto" as const,
+      askUser: async (questions: unknown) => {
+        seen = questions;
+        return [
+          ['say "hi"\nnow'],
+          ...Array.from({ length: 9 }, () => ["x".repeat(2000)]),
+        ];
+      },
+    };
+    const longQuestion = `Question "with" quotes\nand newline ${"q".repeat(2500)}`;
+    const questions = [
+      {
+        header: `H${"e".repeat(100)}`,
+        question: longQuestion,
+        options: [
+          { label: `L${"a".repeat(150)}`, description: `D${"b".repeat(600)}` },
+        ],
+      },
+      ...Array.from({ length: 9 }, (_, index) => ({
+        header: `Q${index + 2}`,
+        question: `Question ${index + 2} ${"z".repeat(2000)}`,
+        options: [],
+      })),
+    ];
+    const result = await executeTool("question", { questions }, ctx);
+    const normalized = seen as Array<{
+      header: string;
+      question: string;
+      options: Array<{ label: string; description: string }>;
+    }>;
+    expect(normalized[0]!.header.length).toBe(60);
+    expect(normalized[0]!.question.length).toBe(2000);
+    expect(normalized[0]!.question).not.toContain("\n");
+    expect(normalized[0]!.options[0]!.label.length).toBe(120);
+    expect(normalized[0]!.options[0]!.description.length).toBe(500);
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain('\\"with\\" quotes');
+    expect(result.content).toContain('say \\"hi\\" now');
+    expect(result.content.length).toBeLessThan(16_200);
+    expect(result.content).toContain("output truncated");
+    expect((result.meta?.answers as string[][])[0]).toEqual(['say "hi" now']);
+  });
+
+  test("reports indexed validation errors and count limits", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [
+        { questions: [{ header: 1, question: "Q", options: [] }] },
+        "questions[0].header must be a string",
+      ],
+      [
+        { questions: [{ header: "H", question: 1, options: [] }] },
+        "questions[0].question must be a string",
+      ],
+      [
+        {
+          questions: [
+            { header: "H", question: "Q", options: [{ label: 1, description: "" }] },
+          ],
+        },
+        "questions[0].options[0].label must be a string",
+      ],
+      [
+        {
+          questions: [
+            { header: "H", question: "Q", options: [{ label: "A", description: 1 }] },
+          ],
+        },
+        "questions[0].options[0].description must be a string",
+      ],
+      [
+        {
+          questions: Array.from({ length: 11 }, () => ({
+            header: "H",
+            question: "Q",
+            options: [],
+          })),
+        },
+        "at most 10 questions",
+      ],
+      [
+        {
+          questions: [
+            {
+              header: "H",
+              question: "Q",
+              options: Array.from({ length: 21 }, (_, index) => ({
+                label: `L${index}`,
+                description: "",
+              })),
+            },
+          ],
+        },
+        "at most 20 options",
+      ],
+    ];
+    for (const [args, expected] of cases) {
+      const result = await executeTool("question", args, ctx);
+      expect(result.isError).toBe(true);
+      expect(result.content).toContain(expected);
+    }
+  });
+
   test("describes question targets and answer counts", () => {
     const args = {
       questions: [
