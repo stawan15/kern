@@ -282,8 +282,9 @@
               <code>--no-usage</code> or <code>KERN_USAGE=0</code>) and explicit model fetches.
             </p>
             <ul class="check-list">
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Sessions written 0600 with secret redaction</span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Bash strips credential env vars and secrets by default (<code>KERN_BASH_PASS_SECRETS=1</code> opts out)</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Sessions and exports written 0600 (macOS/Linux) with secret redaction</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Credential-like paths blocked for file, search and export tools by default (<code>--allow-sensitive</code> opts in)</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Bash strips provider credential env vars and configured secrets by default (<code>KERN_BASH_PASS_SECRETS=1</code> opts out)</span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Optional <code>--bash-sandbox</code> and <code>--keychain</code></span></li>
             </ul>
           </article>
@@ -297,7 +298,8 @@
                 (<code>--no-session</code> opts out). Resume with <code>--continue</code>
                 or <code>/sessions</code>, roll back files with
                 <code>/undo</code>, summarize history with <code>/compact</code>, review edits
-                with <code>/diff</code>, and switch between <code>auto</code> and read-only
+                with <code>/diff</code>, export a redacted Markdown transcript with
+                <code>/export</code>, and switch between <code>auto</code> and read-only
                 <code>plan</code> modes with <code>Shift+Tab</code>.
               </p>
             </div>
