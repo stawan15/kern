@@ -1,0 +1,141 @@
+import { expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
+
+const repoRoot = path.resolve(import.meta.dir, "..");
+const siteDir = path.join(repoRoot, "site");
+const html = readFileSync(path.join(siteDir, "index.html"), "utf8");
+const css = readFileSync(path.join(siteDir, "styles.css"), "utf8");
+const js = readFileSync(path.join(siteDir, "script.js"), "utf8");
+const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
+const png = readFileSync(path.join(siteDir, "assets/og-image.png"));
+
+const decoded = html.replaceAll("&amp;", "&").replaceAll("&lt;", "<").replaceAll("&gt;", ">");
+const normalized = (value: string) => value.replace(/\\\r?\n/g, " ").replace(/\s+/g, " ").trim();
+
+test("landing page contains the required sections and local navigation targets", () => {
+  expect(html).toContain('<html lang="en">');
+  expect(html).toContain('name="viewport"');
+  expect(html).toContain("<title>Kern — a small, clean coding harness for the terminal</title>");
+  expect(html).toContain('rel="icon"');
+
+  for (const id of ["main", "features", "workflow", "benchmarks", "install", "top"]) {
+    expect(html).toContain(`id="${id}"`);
+  }
+  const fragmentLinks = [...html.matchAll(/href="#([^"]+)"/g)].map((match) => match[1]!);
+  expect(fragmentLinks.length).toBeGreaterThan(5);
+  for (const target of fragmentLinks) {
+    expect(html).toContain(`id="${target}"`);
+  }
+});
+
+test("landing page install command is safe, complete and targets the public release", () => {
+  expect(decoded).toContain("https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh");
+  expect(decoded).toContain('script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1');
+  expect(decoded).toContain("trap 'rm -f \"$script\"' EXIT HUP INT TERM");
+  expect(decoded).toContain('-o "$script" && sh "$script"');
+  expect(decoded).toContain("https://github.com/stawan15/kern/releases/tag/v0.1.0");
+  expect(decoded).toContain("KERN_INSTALL_DIR");
+  expect(decoded).toContain("OPENCODE_API_KEY");
+  // Visible quick-install, hidden CTA copy source, and README command stay in sync.
+  const visible = decoded.match(/<code id="install-command">([\s\S]*?)<\/code>/)?.[1]?.trim();
+  const hidden = decoded.match(/<code id="cta-command"[^>]*>([\s\S]*?)<\/code>/)?.[1]?.trim();
+  const readmeQuick = readme.match(/### Quick install[\s\S]*?```sh\n([\s\S]*?)```/)?.[1]?.trim();
+  expect(visible).toBeTruthy();
+  expect(hidden).toBe(visible);
+  expect(readmeQuick).toBeTruthy();
+  expect(normalized(visible ?? "")).toBe(normalized(readmeQuick ?? ""));
+});
+
+test("landing page is self-contained and makes no third-party runtime requests", () => {
+  expect(html).not.toMatch(/<script[^>]+src=["']https?:/i);
+  expect(html).not.toMatch(/<link[^>]+href=["']https?:/i);
+  expect(html).not.toMatch(/<iframe\b/i);
+  expect(html).not.toMatch(/\bsrc=["']https?:/i);
+  expect(html).not.toMatch(/@import\s+url\(/i);
+  expect(css).not.toMatch(/url\(\s*["']?https?:/i);
+  expect(css).not.toMatch(/@font-face/i);
+  expect(js).not.toMatch(/\b(fetch|XMLHttpRequest|sendBeacon)\b/);
+  expect(html).not.toMatch(/google-analytics|googletagmanager|plausible|segment\.|hotjar|facebook\.net/i);
+  expect(html).not.toMatch(/plus opt-in quota|never written to disk/i);
+
+  const localRefs = [
+    ...[...html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)].map((match) => match[1]!),
+  ];
+  expect(localRefs.length).toBeGreaterThan(0);
+  for (const ref of localRefs) {
+    expect(existsSync(path.join(siteDir, ref))).toBe(true);
+  }
+  for (const file of ["assets/logo.svg", "assets/logo-mark.svg", "assets/og-image.svg", "assets/og-image.png"]) {
+    expect(existsSync(path.join(siteDir, file))).toBe(true);
+  }
+  expect(statSync(path.join(siteDir, "assets/og-image.png")).size).toBeGreaterThan(10_000);
+
+  const externalLinks = [...html.matchAll(/href="(https?:\/\/[^"]+)"/g)].map((match) => match[1]!);
+  for (const link of externalLinks) {
+    expect(
+      link.startsWith("https://github.com/stawan15/kern") ||
+        link.startsWith("https://raw.githubusercontent.com/stawan15/kern/"),
+    ).toBe(true);
+  }
+});
+
+test("landing page includes accessibility and responsive safeguards", () => {
+  expect(html).toContain('class="skip-link" href="#main"');
+  expect(html).toContain('aria-label="Main navigation"');
+  expect(html).toContain('aria-expanded="false"');
+  expect(html).toContain('aria-live="polite"');
+  expect(html).toContain('alt=""');
+  expect(html).toContain('<main id="main" tabindex="-1">');
+  expect(html).toContain('aria-labelledby="hero-stats-title"');
+  expect(css).toContain(":focus-visible");
+  expect(css).toContain("prefers-reduced-motion");
+  expect(css).toContain("@media (max-width: 620px)");
+  expect(css).toContain("@media (max-width: 860px)");
+  expect(css).toContain("min-width: 0");
+  expect(js).toContain("navigator.clipboard");
+  expect(js).toContain("execCommand(\"copy\")");
+  expect(js).toContain("aria-expanded");
+  expect(js).toContain("Escape");
+  expect(js).toContain("WeakMap");
+  expect(js).toContain("originalLabel");
+  expect(js).toContain("originalAria");
+  expect(js).toContain("copy-status");
+  expect(js).toContain("try {");
+  expect(js).toContain("finally {");
+  expect(js).not.toContain("statusRegion");
+});
+
+test("landing page metadata, assets and references are internally consistent", () => {
+  expect(html).toContain('property="og:image:width" content="1200"');
+  expect(html).toContain('property="og:image:height" content="630"');
+  expect(html).toContain('property="og:image:alt"');
+  expect(html).toContain('name="twitter:image:alt"');
+  expect(html).toContain("https://raw.githubusercontent.com/stawan15/kern/main/site/assets/og-image.png");
+
+  // PNG signature + IHDR dimensions.
+  expect([...png.subarray(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+  expect(png.readUInt32BE(16)).toBe(1200);
+  expect(png.readUInt32BE(20)).toBe(630);
+
+  // Every inline SVG <use> target exists and every <img> has alt text.
+  const symbolIds = new Set([...html.matchAll(/<symbol id="([^"]+)"/g)].map((m) => m[1]!));
+  const useIds = [...html.matchAll(/<use href="#([^"]+)"/g)].map((m) => m[1]!);
+  expect(useIds.length).toBeGreaterThan(5);
+  for (const id of useIds) expect(symbolIds.has(id)).toBe(true);
+  for (const tag of html.match(/<img\b[^>]*>/g) ?? []) {
+    expect(tag).toMatch(/\balt="/);
+  }
+
+  // IDs are unique, and every new-tab link announces it to screen readers.
+  const ids = [...html.matchAll(/\bid="([^"]+)"/g)].map((m) => m[1]!);
+  expect(new Set(ids).size).toBe(ids.length);
+  for (const anchor of html.match(/<a\b[^>]*target="_blank"[^>]*>[\s\S]*?<\/a>/g) ?? []) {
+    expect(anchor).toContain("opens in a new tab");
+  }
+
+  // Copy buttons have per-card status regions and descriptive success feedback.
+  expect([...html.matchAll(/data-copy="/g)].length).toBe(4);
+  expect([...html.matchAll(/data-copy-status/g)].length).toBe(4);
+  expect([...html.matchAll(/data-copy-success="/g)].length).toBe(4);
+});
