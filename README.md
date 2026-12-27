@@ -586,9 +586,11 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 
 Fenced code blocks marked `diff` color additions, removals, hunks and context
 in the transcript. While a turn is busy the input shows `working...` or the
-active tool name, the footer shows an ASCII spinner plus status (`grep
-running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`), `ctrl+c interrupt`
-and elapsed turn time; tool activity streams into the transcript. `/help` adds
+active tool name (plus `+N more` during a concurrent read-only batch), the
+footer shows an ASCII spinner plus status (`grep running...`,
+`grep +2 more running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`),
+`ctrl+c interrupt` and elapsed turn time; tool activity streams into the
+transcript. `/help` adds
 a dismissible commands card; `/status` shows the local per-session usage
 summary (turns, tokens in/out, cache and elapsed time); resuming a session
 shows a Session card. The footer's compact `ctx` label shows percentage of a

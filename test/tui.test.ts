@@ -69,6 +69,7 @@ function frameOptions(model: TuiModel, overrides: Partial<TuiFrameOptions> = {})
     scrollOffset: model.scrollOffset,
     hintArmed: model.hintArmed,
     activeTool: model.activeTool,
+    activeToolCount: model.activeToolCount,
     retryInfo: model.retryInfo,
     ...overrides,
   };
@@ -387,6 +388,38 @@ test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   const armed = renderTuiFrame(frameOptions(model));
   expect(armed.lines[23]).toContain("Press Ctrl-C again to exit");
   expect(armed.lines.join("\n")).not.toContain("A small, clean coding harness");
+});
+
+test("applyTurnEvent and footer report concurrent active tool counts", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const state: { assistant?: Extract<TuiItem, { kind: "assistant" }> } = {};
+  const display = (name: string) => ({
+    name,
+    target: "x",
+    detail: "1 line",
+    ok: true,
+    durationMs: 2,
+  });
+  applyTurnEvent(model, { type: "tool_start", name: "read", target: "a" }, state);
+  applyTurnEvent(model, { type: "tool_start", name: "grep", target: "b" }, state);
+  applyTurnEvent(model, { type: "tool_start", name: "glob", target: "c" }, state);
+  expect(model.activeTool).toEqual({ name: "glob", target: "c" });
+  expect(model.activeToolCount).toBe(3);
+  model.busy = true;
+  const busy = renderTuiFrame(frameOptions(model, { width: 110, busyElapsedMs: 2300 }));
+  expect(busy.lines[23]).toContain("glob +2 more running... · ctrl+c interrupt · 2.3s");
+  applyTurnEvent(model, { type: "tool", display: display("read") }, state);
+  expect(model.activeTool).toEqual({ name: "glob", target: "c" });
+  expect(model.activeToolCount).toBe(2);
+  applyTurnEvent(model, { type: "tool", display: display("grep") }, state);
+  applyTurnEvent(model, { type: "tool", display: display("glob") }, state);
+  expect(model.activeTool).toBeUndefined();
+  expect(model.activeToolCount).toBe(0);
+  applyTurnEvent(model, { type: "tool_start", name: "bash", target: "test" }, state);
+  applyTurnEvent(model, { type: "error", message: "boom" }, state);
+  expect(model.activeTool).toBeUndefined();
+  expect(model.activeToolCount).toBe(0);
 });
 
 test("renderTuiFrame shows compact context usage and busy elapsed time in the footer", () => {
@@ -1059,6 +1092,7 @@ test("applyTurnEvent reduces streamed text, tool status, receipts and errors", (
     "immediate",
   );
   expect(model.activeTool).toEqual({ name: "grep", target: "alpha in src" });
+  expect(model.activeToolCount).toBe(1);
   expect(model.retryInfo).toBeUndefined();
   expect(applyTurnEvent(model, { type: "text", text: "second" }, state)).toBe("render");
   expect(state.assistant?.text).toBe("second");
@@ -1075,6 +1109,7 @@ test("applyTurnEvent reduces streamed text, tool status, receipts and errors", (
     ),
   ).toBe("render");
   expect(model.activeTool).toBeUndefined();
+  expect(model.activeToolCount).toBe(0);
   expect(state.assistant).toBeUndefined();
 
   expect(
