@@ -554,6 +554,8 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 
   │ kern 0.1.0
   │ A small, clean coding harness for the terminal.
+  │ Ask for a change, a review or a question. Shift+Tab toggles auto / plan.
+  │ Quick start: /help · /model · /provider · /sessions · /status
   │ esc to dismiss · /help for commands
 
   > add a --json flag to the CLI
@@ -571,15 +573,20 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 ──────────────────────────────────────────────────────────────────────────────
   > Ask Kern to build, fix or explain...
 ──────────────────────────────────────────────────────────────────────────────
-  ? /help for commands                  auto · opencode-go/deepseek-v4.1-flash
+  ? /help for commands    auto · opencode-go/deepseek-v4.1-flash · ctx 4%
 ```
 
-While a turn is busy the input shows `working...` or the active tool name, the
-footer shows an ASCII spinner plus status (`grep running...`, `retry 1/2 in
-2.0s (HTTP 429 rate limited)`) and `ctrl+c interrupt`; tool activity streams
-into the transcript. `/help` adds a dismissible commands card; `/status` shows
-the local per-session usage summary (turns, tokens in/out, cache and elapsed
-time); resuming a session shows a Session card. The multiline input box grows
+Fenced code blocks marked `diff` color additions, removals, hunks and context
+in the transcript. While a turn is busy the input shows `working...` or the
+active tool name, the footer shows an ASCII spinner plus status (`grep
+running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`), `ctrl+c interrupt`
+and elapsed turn time; tool activity streams into the transcript. `/help` adds
+a dismissible commands card; `/status` shows the local per-session usage
+summary (turns, tokens in/out, cache and elapsed time); resuming a session
+shows a Session card. The footer's compact `ctx` label shows percentage of a
+known context limit (or estimated tokens when the limit is unknown) and
+refreshes after turns, compaction, resume, clear and provider/model changes.
+The multiline input box grows
 up to four rows; a draft with newlines pushes the top of the transcript area up
 and keeps the cursor row visible. GFM pipe tables render as aligned
 box-drawing previews with wrapped cells and column alignment; when the terminal

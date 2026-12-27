@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import {
   estimateContextTokens,
   estimateTokens,
+  formatContextCompact,
   formatContextUsage,
   hasCompactableHistory,
   shouldAutoCompact,
@@ -22,6 +23,11 @@ test("estimates tokens and formats context usage with or without limits", () => 
   expect(formatContextUsage(1234, 100_000)).toBe("~1,234 tokens / 100K (1%)");
   expect(formatContextUsage(500_000, 1_000_000)).toBe("~500,000 tokens / 1M (50%)");
   expect(formatContextUsage(999, 0)).toBe("~999 tokens (estimated)");
+  expect(formatContextCompact(1234, 100_000)).toBe("ctx 1%");
+  expect(formatContextCompact(85_000, 100_000)).toBe("ctx 85%");
+  expect(formatContextCompact(120_000, 100_000)).toBe("ctx 100%");
+  expect(formatContextCompact(1234)).toBe("ctx ~1.2K");
+  expect(formatContextCompact(0, 0)).toBe("ctx ~0");
 });
 
 test("auto-compact triggers only with a known limit, >4 messages and >=85% usage", () => {

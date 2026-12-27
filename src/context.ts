@@ -33,6 +33,15 @@ export function formatContextUsage(used: number, limit?: number): string {
   return `${usedText} / ${formatTokenAmount(limit)} (${percent}%)`;
 }
 
+/** Compact footer/header label for estimated context usage. */
+export function formatContextCompact(used: number, limit?: number): string {
+  if (limit && Number.isFinite(limit) && limit > 0) {
+    const percent = Math.max(0, Math.min(100, Math.round((used / limit) * 100)));
+    return `ctx ${percent}%`;
+  }
+  return `ctx ~${formatTokenAmount(Math.max(0, used))}`;
+}
+
 export function hasCompactableHistory(messages: readonly { role: string }[]): boolean {
   const userIndexes: number[] = [];
   for (let index = 0; index < messages.length; index++) {

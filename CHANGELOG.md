@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- TUI experience polish: richer welcome card with quick-start hints, compact
+  context-usage label in the footer, elapsed time for busy turns, and
+  diff-colored fenced code blocks in the transcript.
 - Tool harness upgrades: JSON-schema argument validation before execution
   (types, required fields, nested arrays/objects, unknown keys), `read` now
   lists directories with sorting/paging/sensitive-entry skipping, `bash`

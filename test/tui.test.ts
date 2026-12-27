@@ -321,6 +321,8 @@ test("renderTuiFrame lays out header, welcome, input box and footer", () => {
   expect(frame.lines[3]).toContain("/Users/you/kern");
   expect(text).toContain("│ kern 0.1.0");
   expect(text).toContain("A small, clean coding harness for the terminal.");
+  expect(text).toContain("Shift+Tab toggles auto / plan");
+  expect(text).toContain("Quick start: /help · /model");
   expect(text).toContain("esc to dismiss · /help for commands");
 
   expect(frame.lines[20]).toBe("─".repeat(80));
@@ -382,6 +384,33 @@ test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   const armed = renderTuiFrame(frameOptions(model));
   expect(armed.lines[23]).toContain("Press Ctrl-C again to exit");
   expect(armed.lines.join("\n")).not.toContain("A small, clean coding harness");
+});
+
+test("renderTuiFrame shows compact context usage and busy elapsed time in the footer", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const withContext = renderTuiFrame(
+    frameOptions(model, { info: { ...info, context: "ctx 12%" } }),
+  );
+  expect(withContext.lines[23]).toContain("auto · opencode-go/deepseek-v4.1-flash · ctx 12%");
+
+  const narrow = renderTuiFrame(
+    frameOptions(model, { width: 42, info: { ...info, context: "ctx 12%" } }),
+  );
+  expect(narrow.lines[23]).toContain("auto · opencode-go");
+  expect(narrow.lines[23]).not.toContain("ctx 12%");
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(42);
+
+  model.busy = true;
+  model.activeTool = { name: "bash", target: "bun test" };
+  const busy = renderTuiFrame(
+    frameOptions(model, { width: 90, busyElapsedMs: 12_300 }),
+  );
+  expect(busy.lines[23]).toContain("bash running... · ctrl+c interrupt · 12.3s");
+
+  model.activeTool = undefined;
+  const working = renderTuiFrame(frameOptions(model, { width: 110, busyElapsedMs: 900 }));
+  expect(working.lines[23]).toContain("working... · ctrl+c interrupt · 900ms");
 });
 
 test("renderTuiFrame keeps long input windowed and cursor in bounds", () => {

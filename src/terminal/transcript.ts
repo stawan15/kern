@@ -5,6 +5,8 @@ import type { Style } from "./style.ts";
 export interface LineState {
   inCode: boolean;
   lastBlank: boolean;
+  /** Current fenced code block language (lowercase), when present. */
+  codeLang?: string;
 }
 
 export function createLineState(): LineState {
@@ -255,7 +257,9 @@ export function isFenceLine(line: string): boolean {
 export function formatMarkdownLine(input: string, style: Style, state: LineState): string | null {
   const line = sanitizeTerminalText(input);
   if (isFenceLine(line)) {
+    const lang = line.match(/^\s*```(\S*)\s*$/)?.[1]?.toLowerCase();
     state.inCode = !state.inCode;
+    state.codeLang = state.inCode ? lang || undefined : undefined;
     state.lastBlank = false;
     return null;
   }
@@ -263,7 +267,16 @@ export function formatMarkdownLine(input: string, style: Style, state: LineState
   if (state.inCode) {
     if (line.trim() === "") return null;
     state.lastBlank = false;
-    return `  ${line.replace(/\s+$/, "")}`;
+    const raw = line.replace(/\s+$/, "");
+    const code = `  ${raw}`;
+    if (style.enabled && state.codeLang === "diff") {
+      if (raw.startsWith("+++") || raw.startsWith("---")) return `  ${style.bold(style.accent(raw))}`;
+      if (raw.startsWith("@@")) return `  ${style.accent(raw)}`;
+      if (raw.startsWith("+")) return `  ${style.ok(raw)}`;
+      if (raw.startsWith("-")) return `  ${style.err(raw)}`;
+      return `  ${style.muted(raw)}`;
+    }
+    return code;
   }
 
   if (line.trim() === "") {
