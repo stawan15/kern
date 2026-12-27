@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kern — a small, clean coding harness for the terminal</title>
   <meta name="description" content="Kern is a small, clean coding harness for the terminal. Full-screen TUI, six focused tools, structured questions, zero telemetry, zero runtime dependencies.">
-  <meta name="theme-color" content="#0D1117">
+  <meta name="theme-color" content="#07090c">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Kern — a small, clean coding harness for the terminal">
   <meta property="og:description" content="Full-screen TUI, six focused tools, structured questions. No telemetry. No hidden calls. Install in one verified command.">
@@ -41,15 +41,15 @@
     <symbol id="i-close" viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></symbol>
     <symbol id="i-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
     <symbol id="i-external" viewBox="0 0 24 24"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></symbol>
-    <symbol id="i-sliders" viewBox="0 0 24 24"><line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/><line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/><line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/><line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/></symbol>
+    <symbol id="i-spark" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/><path d="M19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></symbol>
   </svg>
 
   <header class="site-header" data-header>
     <div class="container nav-wrap">
       <a class="brand" href="#top" aria-label="Kern home">
-        <img src="./assets/logo-mark.svg" width="34" height="34" alt="">
+        <img src="./assets/logo-mark.svg" width="32" height="32" alt="">
         <span class="brand-name">kern</span>
-        <span class="brand-tag">v0.1.0</span>
+        <span class="brand-version">v0.1.0</span>
       </a>
 
       <button class="nav-toggle" type="button" aria-label="Open menu" aria-expanded="false" aria-controls="site-nav" data-nav-toggle>
@@ -73,15 +73,26 @@
 
   <main id="main" tabindex="-1">
     <section class="hero" id="top">
-      <div class="hero-glow" aria-hidden="true"></div>
-      <div class="container hero-grid">
-        <div class="hero-copy reveal">
-          <p class="eyebrow">
+      <div class="hero-backdrop" aria-hidden="true">
+        <div class="hero-grid-lines"></div>
+        <div class="hero-glow hero-glow-green"></div>
+        <div class="hero-glow hero-glow-blue"></div>
+      </div>
+
+      <div class="container hero-layout">
+        <div class="hero-copy">
+          <p class="hero-meta">
             <span class="pulse-dot" aria-hidden="true"></span>
-            v0.1.0 is public · macOS · Linux · Windows
+            <span>v0.1.0 · public release</span>
+            <span class="meta-slash" aria-hidden="true">/</span>
+            <span>macOS · Linux · Windows</span>
           </p>
-          <h1>Small harness.<br><span class="text-green">Serious work.</span></h1>
-          <p class="lede">
+          <h1 class="hero-title">
+            <span class="title-line">Small</span>
+            <span class="title-line">harness.</span>
+            <span class="title-line serif text-green">Serious work.</span>
+          </h1>
+          <p class="hero-lede">
             Kern is a small, clean coding harness for the terminal. It reads, edits, runs tests
             and asks before it guesses — in a calm full-screen TUI with zero telemetry and
             zero runtime dependencies.
@@ -97,6 +108,7 @@
               <span class="sr-only">(opens in a new tab)</span>
             </a>
           </div>
+
           <p class="sr-only" id="hero-stats-title">Kern at a glance</p>
           <dl class="hero-stats" aria-labelledby="hero-stats-title">
             <div>
@@ -105,11 +117,11 @@
             </div>
             <div>
               <dt>Core tools</dt>
-              <dd>6 + <span class="stat-note">question</span></dd>
+              <dd>6 <span class="stat-plus">+</span> <span class="stat-green">question</span></dd>
             </div>
             <div>
-              <dt>Provider presets</dt>
-              <dd>19</dd>
+              <dt>Providers</dt>
+              <dd>19 <span class="stat-plus">+</span> <span class="stat-muted">custom</span></dd>
             </div>
             <div>
               <dt>License</dt>
@@ -118,156 +130,172 @@
           </dl>
         </div>
 
-        <div class="hero-visual reveal">
-          <div class="terminal-shell">
-            <div class="terminal-chrome">
-              <span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="terminal-title">kern — ~/project</span>
-              <span class="terminal-mode">auto</span>
-            </div>
-            <div class="terminal-body" role="img" aria-label="Example Kern session: prompt to add rate limiting to /api/login; Kern searches, reads, edits, runs tests and replies with a receipt.">
-              <p class="term-line term-prompt"><span class="prompt-mark">&gt;</span> add rate limiting to /api/login and test it</p>
-              <p class="term-line term-tool"><span class="tool-tag">grep</span> rateLimit in src <span class="term-meta">4 matches</span></p>
-              <p class="term-line term-tool"><span class="tool-tag">read</span> src/routes/auth.ts <span class="term-meta">118 lines</span></p>
-              <p class="term-line term-tool"><span class="tool-tag">edit</span> src/routes/auth.ts <span class="term-meta">+24 -3</span></p>
-              <p class="term-line term-tool"><span class="tool-tag">bash</span> bun test auth <span class="term-ok">ok</span> <span class="term-meta">0.9s</span></p>
-              <p class="term-line term-answer">
-                Added a sliding-window limiter — 10 requests/min per IP, with
-                <code>429 Retry-After</code> responses. Tests pass.
-              </p>
-              <p class="term-line term-receipt"><span class="term-ok">ok</span> 4.8s · 4 tools · 2.4k in / 412 out</p>
-              <p class="term-line term-prompt term-typing"><span class="prompt-mark">&gt;</span><span class="cursor" aria-hidden="true"></span></p>
-            </div>
-          </div>
+        <div class="hero-visual">
+          <div class="hero-composition">
+            <span class="hero-chip hero-chip-a"><span class="chip-dot" aria-hidden="true"></span> no telemetry</span>
 
-          <div class="question-card" role="img" aria-label="Example Kern question tool panel asking where the limiter should store counters, with Redis recommended, In-memory, Postgres and a free-form answer option.">
-            <div class="question-head">
-              <span class="question-kicker">question</span>
-              <span class="question-index">1 / 1</span>
+            <div class="terminal-window">
+              <div class="terminal-top">
+                <span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="terminal-name">kern — ~/project</span>
+                <span class="terminal-mode">auto</span>
+              </div>
+              <div class="terminal-body" role="img" aria-label="Example Kern session: ask Kern to add rate limiting to /api/login and test it; Kern greps, reads, edits, runs tests and replies with a receipt.">
+                <p class="term-prompt"><span class="term-mark">&gt;</span> add rate limiting to /api/login and test it</p>
+                <div class="tool-row"><span class="tool-name">grep</span><span class="tool-detail">rateLimit in src</span><span class="tool-meta">4 matches</span></div>
+                <div class="tool-row"><span class="tool-name">read</span><span class="tool-detail">src/routes/auth.ts</span><span class="tool-meta">118 lines</span></div>
+                <div class="tool-row"><span class="tool-name">edit</span><span class="tool-detail">src/routes/auth.ts</span><span class="tool-meta">+24 -3</span></div>
+                <div class="tool-row"><span class="tool-name">bash</span><span class="tool-detail">bun test auth</span><span class="tool-meta"><b class="term-ok">ok</b> 0.9s</span></div>
+                <p class="term-answer">
+                  Added a sliding-window limiter — 10 requests/min per IP, with
+                  <code>429 Retry-After</code> responses. Tests pass.
+                </p>
+                <p class="term-receipt"><span class="term-ok">ok</span> 4.8s · 4 tools · 2.4k in / 412 out</p>
+                <p class="term-prompt term-cursor"><span class="term-mark">&gt;</span><span class="cursor" aria-hidden="true"></span></p>
+              </div>
             </div>
-            <p class="question-title">Where should the limiter store counters?</p>
-            <ul class="question-options">
-              <li class="is-selected"><span class="option-key">1</span> Redis <span class="option-rec">Recommended</span></li>
-              <li><span class="option-key">2</span> In-memory</li>
-              <li><span class="option-key">3</span> Postgres</li>
-            </ul>
-            <p class="question-custom">Type your own answer…</p>
-            <p class="question-hint"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>enter</kbd> select · <kbd>esc</kbd> dismiss</p>
+
+            <div class="question-card" role="img" aria-label="Example Kern question tool panel asking where the limiter should store counters, with Redis recommended, In-memory, Postgres and a free-form answer option.">
+              <div class="question-head">
+                <span class="question-kicker">question</span>
+                <span class="question-count">1 / 1</span>
+              </div>
+              <p class="question-title">Where should the limiter store counters?</p>
+              <ul class="question-options">
+                <li class="is-selected"><span class="option-index">1</span><span>Redis</span><span class="option-tag">Recommended</span></li>
+                <li><span class="option-index">2</span><span>In-memory</span></li>
+                <li><span class="option-index">3</span><span>Postgres</span></li>
+              </ul>
+              <p class="question-custom">Type your own answer…</p>
+              <p class="question-hint"><kbd>↑</kbd><kbd>↓</kbd> move <span>·</span> <kbd>enter</kbd> select <span>·</span> <kbd>esc</kbd> dismiss</p>
+            </div>
           </div>
         </div>
       </div>
     </section>
-    <section class="stat-band" aria-label="Product highlights">
-      <div class="container stat-band-inner reveal">
-        <span><b>0</b> telemetry &amp; hidden calls</span>
-        <span><b>6</b> core tools + TUI <code>question</code></span>
-        <span><b>19</b> provider presets + custom</span>
-        <span><b>100</b> default steps per turn</span>
+
+    <section class="ticker" aria-label="Kern capabilities">
+      <div class="ticker-track" aria-hidden="true">
+        <span>read</span><i>✦</i><span>grep</span><i>✦</i><span>glob</span><i>✦</i><span>edit</span><i>✦</i><span>write</span><i>✦</i><span>bash</span><i>✦</i><span class="ticker-green">question</span><i>✦</i><span>sessions</span><i>✦</i><span>undo</span><i>✦</i><span>compact</span><i>✦</i><span class="ticker-green">zero telemetry</span><i>✦</i><span>19 providers</span><i>✦</i>
+        <span>read</span><i>✦</i><span>grep</span><i>✦</i><span>glob</span><i>✦</i><span>edit</span><i>✦</i><span>write</span><i>✦</i><span>bash</span><i>✦</i><span class="ticker-green">question</span><i>✦</i><span>sessions</span><i>✦</i><span>undo</span><i>✦</i><span>compact</span><i>✦</i><span class="ticker-green">zero telemetry</span><i>✦</i><span>19 providers</span><i>✦</i>
       </div>
     </section>
-
-    <section class="section features" id="features">
+    <section class="section features-paper" id="features">
       <div class="container">
-        <div class="section-head reveal">
-          <p class="kicker">Why Kern</p>
-          <h2>A smaller harness.<br>Fewer surprises.</h2>
-          <p class="section-lede">
+        <header class="section-head split">
+          <div>
+            <p class="kicker ink">01 / Why Kern</p>
+            <h2>Everything you need.<br><span class="serif text-green-ink">Nothing you don't.</span></h2>
+          </div>
+          <p class="section-lede ink-muted">
             Everything you need for a real coding loop, and nothing watching over your shoulder.
             Kern is designed to be read, audited and understood in one sitting.
           </p>
-        </div>
+        </header>
 
-        <div class="feature-grid">
-          <article class="feature-card feature-wide reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-terminal"></use></svg></div>
-            <h3>Terminal-native TUI</h3>
-            <p>
-              A full-screen alt-screen interface with box-drawing borders, a quiet palette,
-              markdown tables, resizable layout and mouse-wheel scroll. Pipes, CI and
-              <code>--no-tui</code> fall back to clean ASCII scrollback.
+        <div class="bento">
+          <article class="bento-card bento-dark bento-7">
+            <div class="card-meta"><span class="card-index">01</span><span>Terminal-native TUI</span></div>
+            <h3>A calm cockpit, not a chat box.</h3>
+            <p class="card-copy">
+              Full-screen alt-screen interface with box-drawing borders, markdown tables,
+              resizable layout and mouse-wheel scroll. Pipes, CI and <code>--no-tui</code> fall
+              back to clean ASCII scrollback.
             </p>
-            <div class="tui-preview" aria-hidden="true">
-              <div class="tui-preview-header">
-                <span class="tui-brand">kern <span>0.1.0</span></span>
-                <span class="tui-meta">auto · /project</span>
+            <div class="tui-mock" aria-hidden="true">
+              <div class="tui-mock-top">
+                <span class="tui-mock-brand">kern <b>0.1.0</b></span>
+                <span>auto · ~/project</span>
               </div>
-              <div class="tui-preview-body">
-                <div class="tui-line"><span class="tui-accent">&gt;</span> find the timeout config and update tests</div>
-                <div class="tui-line dim"><span class="tui-tag">grep</span> DEFAULT_TIMEOUT in src <span>3 matches</span></div>
-                <div class="tui-line dim"><span class="tui-tag">edit</span> src/config.ts <span>+4 -2</span></div>
-                <div class="tui-line dim"><span class="tui-tag">bash</span> bun test <span class="tui-ok">ok</span> 1.1s</div>
-                <div class="tui-line"><span class="tui-spacer">│</span> <span class="tui-muted">ok 3.2s · 3 tools · 2.4k in / 412 out</span></div>
+              <div class="tui-mock-body">
+                <p><span class="tui-prompt">&gt;</span> find the timeout config and update tests</p>
+                <p><span class="tui-tag">grep</span> DEFAULT_TIMEOUT in src <span class="tui-meta">3 matches</span></p>
+                <p><span class="tui-tag">read</span> src/config.ts <span class="tui-meta">64 lines</span></p>
+                <p><span class="tui-tag">edit</span> src/config.ts <span class="tui-meta">+4 -2</span></p>
+                <p><span class="tui-tag">bash</span> bun test <span class="term-ok">ok</span> <span class="tui-meta">1.1s</span></p>
+                <p class="tui-receipt"><span class="term-ok">ok</span> 3.2s · 3 tools · 2.4k in / 412 out</p>
               </div>
             </div>
           </article>
 
-          <article class="feature-card question-feature reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-message"></use></svg></div>
-            <h3>Ask when it matters</h3>
-            <p>
-              A structured <code>question</code> tool in the full-screen TUI pauses the turn for
-              decisions, preferences or ambiguity. Single or multiple choice, with a free-form
-              answer always one keystroke away.
+          <article class="bento-card bento-paper bento-5">
+            <div class="card-meta"><span class="card-index">02</span><span>Structured questions</span></div>
+            <h3>Ask when it matters.</h3>
+            <p class="card-copy">
+              A <code>question</code> tool in the full-screen TUI pauses the turn for decisions,
+              preferences or ambiguity. Single or multiple choice — with a free-form answer
+              always one keystroke away.
             </p>
             <div class="mini-question" aria-hidden="true">
+              <div class="mini-question-top"><span>question</span><span>1 / 1</span></div>
               <p class="mini-question-title">Which storage should we use?</p>
-              <p class="mini-option is-active">Redis <span>Recommended</span></p>
-              <p class="mini-option">In-memory</p>
+              <p class="mini-option is-active"><span class="mini-dot"></span> Redis <span class="mini-rec">Recommended</span></p>
+              <p class="mini-option"><span class="mini-dot"></span> In-memory</p>
               <p class="mini-custom">Type your own answer…</p>
             </div>
           </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-tools"></use></svg></div>
-            <h3>Tools with boundaries</h3>
-            <p>
-              Six focused tools: <code>read</code>, <code>write</code>, <code>edit</code>,
-              <code>bash</code>, <code>grep</code> and <code>glob</code>. Workspace path checks,
-              sensitive-path blocking, output caps and an optional bash sandbox are built in.
-              Plan mode is read-only at the execution layer.
-            </p>
-            <ul class="chip-list" aria-label="Tools">
-              <li>read</li><li>write</li><li>edit</li><li>bash</li><li>grep</li><li>glob</li>
+          <article class="bento-card bento-paper bento-4">
+            <div class="card-meta"><span class="card-index">03</span><span>Six sharp tools</span></div>
+            <h3>Small surface. Wide reach.</h3>
+            <ul class="tool-list">
+              <li><span class="tool-num">01</span><code>read</code><span>numbered lines, offset / limit</span></li>
+              <li><span class="tool-num">02</span><code>write</code><span>create or replace, parent dirs</span></li>
+              <li><span class="tool-num">03</span><code>edit</code><span>exact replacement, safe uniqueness</span></li>
+              <li><span class="tool-num">04</span><code>bash</code><span>timeouts, output caps, optional sandbox</span></li>
+              <li><span class="tool-num">05</span><code>grep</code><span>regex search with path + glob filters</span></li>
+              <li><span class="tool-num">06</span><code>glob</code><span>sorted workspace file matching</span></li>
             </ul>
           </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-layers"></use></svg></div>
-            <h3>Bring your own model</h3>
-            <p>
-              19 provider presets plus custom OpenAI-compatible or Anthropic endpoints.
-              An explicit <code>/model</code> picker fetches live model metadata on request,
-              with optional effort levels and OpenCode Go quota display.
+          <article class="bento-card bento-paper bento-4">
+            <div class="card-meta"><span class="card-index">04</span><span>Bring your own model</span></div>
+            <h3>Your provider. Your key.</h3>
+            <p class="card-copy">
+              19 provider presets plus custom OpenAI-compatible or Anthropic endpoints. An
+              explicit <code>/model</code> picker fetches live metadata on request, with
+              optional effort and OpenCode Go quota display.
             </p>
-            <p class="feature-note">Keys come from env vars or stay in memory for the session. By default they are never written to session/config files; opt-in <code>--keychain</code> can persist menu-entered keys to the OS keychain.</p>
+            <ul class="provider-cloud" aria-label="Supported provider presets">
+              <li>openai</li><li>anthropic</li><li>opencode-go</li><li>openrouter</li><li>groq</li>
+              <li>deepseek</li><li>xai</li><li>mistral</li><li>gemini</li><li>moonshot</li>
+              <li>zai</li><li>minimax</li><li>together</li><li>fireworks</li><li>cerebras</li>
+              <li>perplexity</li><li>dashscope</li><li>ollama</li><li>lmstudio</li><li class="provider-custom">+ custom</li>
+            </ul>
+            <p class="card-note">Keys come from env vars or stay in memory for the session. By default they are never written to session/config files; opt-in <code>--keychain</code> can persist menu-entered keys to the OS keychain.</p>
           </article>
 
-          <article class="feature-card reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-shield"></use></svg></div>
-            <h3>Private by construction</h3>
-            <p>
-              No telemetry. No update checks. No hidden requests. The only outbound calls are
-              to the provider you configure, plus the OpenCode Go quota lookup (enabled by
-              default for <code>opencode-go</code> in the TUI; disable with <code>--no-usage</code>
-              or <code>KERN_USAGE=0</code>) and explicit model fetches. Bash strips credential
-              env vars and configured secrets before running.
+          <article class="bento-card bento-dark bento-4 privacy-card">
+            <div class="card-meta"><span class="card-index">05</span><span>Private by construction</span></div>
+            <h3>Quiet by default.</h3>
+            <div class="zero-block" aria-hidden="true">
+              <span class="zero-number">0</span>
+              <span class="zero-list">telemetry<br>update checks<br>hidden calls</span>
+            </div>
+            <p class="card-copy">
+              The only outbound calls are to your provider, plus the OpenCode Go quota lookup
+              (enabled by default for <code>opencode-go</code> in the TUI; disable with
+              <code>--no-usage</code> or <code>KERN_USAGE=0</code>) and explicit model fetches.
             </p>
             <ul class="check-list">
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Sessions written 0600 with secret redaction</span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>OS keychain opt-in <code>--keychain</code></span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Optional <code>--bash-sandbox</code></span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Bash strips credential env vars and secrets</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Optional <code>--bash-sandbox</code> and <code>--keychain</code></span></li>
             </ul>
           </article>
 
-          <article class="feature-card feature-wide feature-full reveal">
-            <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-history"></use></svg></div>
-            <h3>Pick up where you left off</h3>
-            <p>
-              Every conversation is a readable JSONL session. Resume with <code>--continue</code>
-              or <code>/sessions</code>, roll back files with <code>/undo</code>, summarize history
-              with <code>/compact</code>, review edits with <code>/diff</code>, and switch between
-              <code>auto</code> and read-only <code>plan</code> modes with <code>Shift+Tab</code>.
-            </p>
+          <article class="bento-card bento-sessions bento-12">
+            <div class="sessions-copy">
+              <div class="card-meta"><span class="card-index">06</span><span>Sessions &amp; control</span></div>
+              <h3>Pick up exactly where you left off.</h3>
+              <p class="card-copy">
+                Every conversation is a readable JSONL session. Resume with
+                <code>--continue</code> or <code>/sessions</code>, roll back files with
+                <code>/undo</code>, summarize history with <code>/compact</code>, review edits
+                with <code>/diff</code>, and switch between <code>auto</code> and read-only
+                <code>plan</code> modes with <code>Shift+Tab</code>.
+              </p>
+            </div>
             <div class="command-row" role="group" aria-label="Useful Kern commands">
               <code>/provider</code><code>/model</code><code>/mode plan</code><code>/sessions</code><code>/compact</code><code>/undo</code><code>/diff</code><code>/status</code>
             </div>
@@ -276,115 +304,121 @@
       </div>
     </section>
 
-    <section class="section workflow" id="workflow">
+    <section class="section dark-section workflow" id="workflow">
       <div class="container">
-        <div class="section-head reveal">
-          <p class="kicker">The loop</p>
-          <h2>Read. Change. Prove it.</h2>
+        <header class="section-head split">
+          <div>
+            <p class="kicker">02 / The loop</p>
+            <h2>Read. Change.<br><span class="serif text-green">Prove it.</span></h2>
+          </div>
           <p class="section-lede">
             A deliberate loop instead of a black box. Every step is a visible tool call with
             real output — and a clear error when something fails.
           </p>
-        </div>
+        </header>
 
         <ol class="steps">
-          <li class="step-card reveal">
-            <span class="step-number">01</span>
-            <h3>Scope</h3>
+          <li class="step">
+            <div class="step-top"><span class="step-number serif">01</span><span class="step-label">Scope</span></div>
+            <h3>Look before you leap.</h3>
             <p>
               Start with <code>grep</code> and <code>glob</code>, then read only the ranges that
-              matter. Kern is prompted to inspect before acting and to keep paths relative.
+              matter. Kern inspects before acting and keeps paths relative to the workspace.
             </p>
             <div class="step-terminal" aria-hidden="true">
-              <span class="tool-tag">grep</span> timeout in src <span class="term-meta">7 matches</span><br>
-              <span class="tool-tag">read</span> src/config.ts <span class="term-meta">64 lines</span>
+              <div><span class="tool-name">grep</span><span>timeout in src</span><span class="tool-meta">7 matches</span></div>
+              <div><span class="tool-name">read</span><span>src/config.ts</span><span class="tool-meta">64 lines</span></div>
             </div>
           </li>
-          <li class="step-card reveal">
-            <span class="step-number">02</span>
-            <h3>Change</h3>
+          <li class="step">
+            <div class="step-top"><span class="step-number serif">02</span><span class="step-label">Change</span></div>
+            <h3>Make the smallest correct edit.</h3>
             <p>
               Focused <code>edit</code> replacements and clean <code>write</code> calls. Every
-              change is checkpointed in memory so <code>/undo</code> can restore the exact bytes
-              and file modes.
+              change is checkpointed in memory so <code>/undo</code> can restore exact bytes and
+              file modes.
             </p>
             <div class="step-terminal" aria-hidden="true">
-              <span class="tool-tag">edit</span> src/config.ts <span class="term-meta">+4 -2</span><br>
-              <span class="tool-tag">write</span> tests/timeout.test.ts <span class="term-meta">18 lines</span>
+              <div><span class="tool-name">edit</span><span>src/config.ts</span><span class="tool-meta">+4 -2</span></div>
+              <div><span class="tool-name">write</span><span>tests/timeout.test.ts</span><span class="tool-meta">18 lines</span></div>
             </div>
           </li>
-          <li class="step-card reveal">
-            <span class="step-number">03</span>
-            <h3>Prove it</h3>
+          <li class="step">
+            <div class="step-top"><span class="step-number serif">03</span><span class="step-label">Prove it</span></div>
+            <h3>Real tests. Real output.</h3>
             <p>
               Run the relevant tests with <code>bash</code>, read the exit code and report what
               actually happened. For scripts and CI, <code>kern -p "..." --json</code> returns one
               machine-readable result object.
             </p>
             <div class="step-terminal" aria-hidden="true">
-              <span class="tool-tag">bash</span> bun test <span class="term-ok">ok</span> <span class="term-meta">1.1s</span><br>
-              <span class="term-ok">ok</span> 3.2s · 3 tools · 2.4k in / 412 out
+              <div><span class="tool-name">bash</span><span>bun test</span><span class="tool-meta"><b class="term-ok">ok</b> 1.1s</span></div>
+              <div><span class="term-ok">ok</span><span>3.2s · 3 tools · 2.4k in / 412 out</span><span></span></div>
             </div>
           </li>
         </ol>
 
-        <div class="mode-strip reveal">
+        <div class="mode-grid">
           <div class="mode-card">
-            <span class="mode-badge auto">auto</span>
-            <div>
-              <h3>Ship the change</h3>
-              <p>All tools run directly inside the workspace. No permission prompt fatigue.</p>
-            </div>
+            <div class="mode-head"><span class="mode-badge auto">auto</span><span class="mode-caption">default</span></div>
+            <h3>Ship the change</h3>
+            <p>All tools run directly inside the workspace. No permission prompt fatigue.</p>
           </div>
           <div class="mode-card">
-            <span class="mode-badge plan">plan</span>
-            <div>
-              <h3>Think it through</h3>
-              <p>Read-only mode: only <code>read</code>, <code>grep</code>, <code>glob</code> and <code>question</code> work.</p>
-            </div>
+            <div class="mode-head"><span class="mode-badge plan">plan</span><span class="mode-caption">read-only at execution</span></div>
+            <h3>Think it through</h3>
+            <p>Only <code>read</code>, <code>grep</code>, <code>glob</code> and <code>question</code> work. Everything else is refused clearly.</p>
           </div>
         </div>
       </div>
     </section>
 
-    <section class="section benchmarks" id="benchmarks">
+    <section class="section dark-section benchmarks" id="benchmarks">
       <div class="container">
-        <div class="section-head reveal">
-          <p class="kicker">Measured, not marketed</p>
-          <h2>Numbers with the caveats attached.</h2>
+        <header class="section-head split">
+          <div>
+            <p class="kicker">03 / Evidence</p>
+            <h2>Measured, with the<br><span class="serif text-green">caveats attached.</span></h2>
+          </div>
           <p class="section-lede">
             Real runs against real benchmarks — stored as sanitized JSON and metrics in the
             repository, not just screenshots.
           </p>
-        </div>
+        </header>
 
         <div class="bench-grid">
-          <article class="bench-card reveal">
-            <p class="bench-label">SWE-bench Lite · deterministic 10-task subset</p>
+          <article class="bench-card">
+            <div class="bench-top"><span class="bench-index serif">01</span><span class="bench-label">SWE-bench Lite<br>deterministic 10-task subset</span></div>
             <p class="bench-value">8<span>/10</span></p>
+            <div class="meter" aria-hidden="true"><span class="meter-fill meter-80"></span></div>
             <p class="bench-caption">resolved (80%) by the official evaluator · 0 infra failures · 0 empty patches</p>
             <a class="text-link" href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">
               Results &amp; metrics <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-             <span class="sr-only">(opens in a new tab)</span></a>
+              <span class="sr-only">(opens in a new tab)</span>
+            </a>
           </article>
-          <article class="bench-card reveal">
-            <p class="bench-label">Harbor · Terminal-Bench 2.0 · 5-task subset</p>
+          <article class="bench-card">
+            <div class="bench-top"><span class="bench-index serif">02</span><span class="bench-label">Harbor · Terminal-Bench 2.0<br>5-task subset</span></div>
             <p class="bench-value">0.60<span> mean</span></p>
-            <p class="bench-caption">0.60 mean · 3×1.0 (one AgentTimeoutError) / 2×0.0 · baseline 0.50 excluded one env-start error · rerun changed both max steps (40→100) and env timeout multiplier (1→3)</p>
+            <div class="meter" aria-hidden="true"><span class="meter-fill meter-60"></span></div>
+            <p class="bench-caption">3×1.0 (one AgentTimeoutError) / 2×0.0 · baseline 0.50 excluded one env-start error · rerun changed both max steps (40→100) and env timeout multiplier (1→3)</p>
             <a class="text-link" href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">
               Results &amp; caveats <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-             <span class="sr-only">(opens in a new tab)</span></a>
+              <span class="sr-only">(opens in a new tab)</span>
+            </a>
           </article>
-          <article class="bench-card reveal">
-            <p class="bench-label">Local harness overhead · 5 trials</p>
+          <article class="bench-card">
+            <div class="bench-top"><span class="bench-index serif">03</span><span class="bench-label">Local harness overhead<br>5 trials</span></div>
             <p class="bench-value">24–27<span> ms</span></p>
+            <div class="meter" aria-hidden="true"><span class="meter-fill meter-85"></span></div>
             <p class="bench-caption">median startup + text / write / tool-loop scenarios with compiled binary</p>
             <a class="text-link" href="https://github.com/stawan15/kern/blob/main/benchmarks/results/2026-12-27-v0.1.0/local-harness.json" target="_blank" rel="noopener noreferrer">
               Raw JSON <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-             <span class="sr-only">(opens in a new tab)</span></a>
+              <span class="sr-only">(opens in a new tab)</span>
+            </a>
           </article>
         </div>
-        <p class="bench-disclaimer reveal">
+        <p class="bench-disclaimer">
           Single-run subset measurements, not full-suite leaderboard claims. Task selection, model
           sampling and environment details matter — methods and raw metrics live in
           <a href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">benchmarks/results <span class="sr-only">(opens in a new tab)</span></a>.
@@ -392,13 +426,13 @@
       </div>
     </section>
 
-    <section class="section install" id="install">
+    <section class="section install-paper" id="install">
       <div class="container">
         <div class="install-layout">
-          <div class="install-copy reveal">
-            <p class="kicker">Get started</p>
-            <h2>One command.<br>SHA-256 verified.</h2>
-            <p class="section-lede">
+          <div class="install-copy">
+            <p class="kicker ink">04 / Install</p>
+            <h2>One command.<br><span class="serif text-green-ink">SHA-256 verified.</span></h2>
+            <p class="section-lede ink-muted">
               Kern ships as standalone binaries for macOS, Linux and Windows. No runtime,
               no package manager and no background updater required.
             </p>
@@ -406,19 +440,21 @@
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Detects macOS / Linux and arm64 / x64</span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Verifies the release binary checksum before touching your binary</span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Smoke-tests the binary version, then atomically installs <code>~/.local/bin/kern</code></span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Misses nothing: Windows uses the manual release asset</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Windows uses the manual prebuilt release asset</span></li>
             </ul>
             <div class="install-links">
-              <a class="btn btn-ghost btn-sm" href="https://github.com/stawan15/kern/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">
+              <a class="btn btn-ink" href="https://github.com/stawan15/kern/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">
                 Release v0.1.0 <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-               <span class="sr-only">(opens in a new tab)</span></a>
-              <a class="btn btn-ghost btn-sm" href="https://github.com/stawan15/kern#readme" target="_blank" rel="noopener noreferrer">
+                <span class="sr-only">(opens in a new tab)</span>
+              </a>
+              <a class="btn btn-outline-ink" href="https://github.com/stawan15/kern#readme" target="_blank" rel="noopener noreferrer">
                 Full documentation <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
-               <span class="sr-only">(opens in a new tab)</span></a>
+                <span class="sr-only">(opens in a new tab)</span>
+              </a>
             </div>
           </div>
 
-          <div class="install-cards reveal">
+          <div class="install-cards">
             <div class="code-card code-card-primary">
               <div class="code-head">
                 <span class="code-label"><span class="code-dot" aria-hidden="true"></span> Quick install · macOS &amp; Linux</span>
@@ -434,44 +470,43 @@
               <pre class="code-block"><code id="install-command">script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
 trap 'rm -f "$script"' EXIT HUP INT TERM
 curl -fsSL \
-  https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh \
-  -o "$script" &amp;&amp; sh "$script"</code></pre>
+https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh \
+-o "$script" &amp;&amp; sh "$script"</code></pre>
               <p class="code-note">Downloads the installer from <code>main</code> to a private temp file before running it; the installer verifies the release binary's SHA-256 and smoke-tests its version.</p>
             </div>
 
-            <div class="mini-cards">
-              <div class="code-card">
-                <div class="code-head">
-                  <span class="code-label">From a clone</span>
-                  <div class="code-actions">
-                    <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
-                    <button class="copy-btn" type="button" data-copy="#clone-command" data-copy-success="Clone install commands copied." aria-label="Copy clone install commands">
-                      <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                      <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
-                      <span class="copy-text">Copy</span>
-                    </button>
-                  </div>
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-label">From a clone</span>
+                <div class="code-actions">
+                  <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
+                  <button class="copy-btn" type="button" data-copy="#clone-command" data-copy-success="Clone install commands copied." aria-label="Copy clone install commands">
+                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                    <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+                    <span class="copy-text">Copy</span>
+                  </button>
                 </div>
-                <pre class="code-block code-block-small"><code id="clone-command">./scripts/install.sh v0.1.0
+              </div>
+              <pre class="code-block code-block-small"><code id="clone-command">./scripts/install.sh v0.1.0
 KERN_INSTALL_DIR="$HOME/bin" ./scripts/install.sh</code></pre>
-              </div>
-              <div class="code-card">
-                <div class="code-head">
-                  <span class="code-label">First run</span>
-                  <div class="code-actions">
-                    <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
-                    <button class="copy-btn" type="button" data-copy="#run-command" data-copy-success="First-run commands copied." aria-label="Copy first-run commands">
-                      <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                      <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
-                      <span class="copy-text">Copy</span>
-                    </button>
-                  </div>
+            </div>
+
+            <div class="code-card">
+              <div class="code-head">
+                <span class="code-label">First run</span>
+                <div class="code-actions">
+                  <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
+                  <button class="copy-btn" type="button" data-copy="#run-command" data-copy-success="First-run commands copied." aria-label="Copy first-run commands">
+                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                    <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+                    <span class="copy-text">Copy</span>
+                  </button>
                 </div>
-                <pre class="code-block code-block-small"><code id="run-command">kern                              # interactive TUI
-kern -p "summarize this repo"     # one-shot
-OPENCODE_API_KEY=... kern --provider opencode-go \
-  --model deepseek-v4.1-flash</code></pre>
               </div>
+              <pre class="code-block code-block-small"><code id="run-command">kern                           # interactive TUI
+kern -p "summarize this repo"  # one-shot
+OPENCODE_API_KEY=... kern \
+  --provider opencode-go --model deepseek-v4.1-flash</code></pre>
             </div>
           </div>
         </div>
@@ -480,11 +515,11 @@ OPENCODE_API_KEY=... kern --provider opencode-go \
 
     <section class="cta-section">
       <div class="container">
-        <div class="cta-card reveal">
-          <div>
+        <div class="cta-card">
+          <div class="cta-copy">
             <p class="kicker">Ready when you are</p>
-            <h2>Less harness. More shipped.</h2>
-            <p class="cta-copy">Install Kern in one command, then point it at the task you have been avoiding.</p>
+            <h2>Less harness.<br><span class="serif text-green">More shipped.</span></h2>
+            <p>Install Kern in one command, then point it at the task you have been avoiding.</p>
           </div>
           <div class="cta-actions">
             <button class="btn btn-primary" type="button" data-copy="#cta-command" data-copy-success="Install command copied to clipboard.">
@@ -494,14 +529,16 @@ OPENCODE_API_KEY=... kern --provider opencode-go \
             <a class="btn btn-ghost" href="https://github.com/stawan15/kern" target="_blank" rel="noopener noreferrer">
               <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
               Star on GitHub
-             <span class="sr-only">(opens in a new tab)</span></a>
+              <span class="sr-only">(opens in a new tab)</span>
+            </a>
           </div>
-          <p class="cta-hint" aria-live="polite" data-copy-status></p>
+          <p class="cta-hint" role="status" aria-live="polite" data-copy-status></p>
           <code id="cta-command" class="sr-only">script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
 trap 'rm -f "$script"' EXIT HUP INT TERM
 curl -fsSL \
-  https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh \
-  -o "$script" &amp;&amp; sh "$script"</code>
+https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh \
+-o "$script" &amp;&amp; sh "$script"</code>
+          <div class="cta-watermark" aria-hidden="true">&gt;_</div>
         </div>
       </div>
     </section>
@@ -511,7 +548,7 @@ curl -fsSL \
     <div class="container footer-grid">
       <div class="footer-brand">
         <a class="brand" href="#top" aria-label="Kern home">
-          <img src="./assets/logo-mark.svg" width="32" height="32" alt="">
+          <img src="./assets/logo-mark.svg" width="34" height="34" alt="">
           <span class="brand-name">kern</span>
         </a>
         <p>A small, clean coding harness for the terminal.</p>
@@ -531,6 +568,7 @@ curl -fsSL \
         <a href="https://github.com/stawan15/kern/blob/main/README.md" target="_blank" rel="noopener noreferrer">Documentation <span class="sr-only">(opens in a new tab)</span></a>
         <a href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">Benchmark results <span class="sr-only">(opens in a new tab)</span></a>
       </nav>
+      <div class="footer-wordmark" aria-hidden="true">kern</div>
     </div>
     <div class="container footer-bottom">
       <p>No analytics, cookies, third-party fonts or trackers on this page.</p>
