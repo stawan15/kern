@@ -62,6 +62,7 @@ src/agent/
 src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
 src/models.ts              explicit provider model-list fetch, metadata, caps, cache
 src/context.ts             token/context estimate, formatting, auto-compact threshold
+src/export.ts              workspace-confined redacted Markdown transcript export
 src/preferences.ts         non-secret config.json model overrides (0600 atomic)
 src/doctor.ts              --doctor diagnostics (config, provider, model list, sandbox, redaction)
 src/session-keys.ts        in-memory session-only provider keys from TUI menu

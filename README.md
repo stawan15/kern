@@ -371,8 +371,8 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit` (interactive
-overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
+`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit`
+(interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
 Full-screen TUI keys:
