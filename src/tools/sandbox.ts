@@ -30,6 +30,10 @@ const SANDBOX_DISABLED_HINT =
  * Builds the platform sandbox wrapper for a bash command. The sandbox is
  * opt-in and restricts filesystem writes to the workspace plus temp files;
  * reads and network access remain available so normal builds/tests still work.
+ *
+ * `runCwd` is encoded for Linux via bwrap `--chdir`; on macOS the caller must
+ * spawn the returned wrapper (`sandbox-exec`) with the desired working
+ * directory because the launch args do not carry one.
  */
 export function createSandboxLaunch(
   command: string,

@@ -206,6 +206,9 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
+    expect(help.stdout).toContain("TUI commands: /help, /provider");
+    expect(help.stdout).toContain("/diff, /export, /undo");
+    expect(help.stdout).toContain("Scrollback commands:");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const version = await runCli(["--version"]);

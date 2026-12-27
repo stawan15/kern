@@ -261,6 +261,10 @@ Runtime overrides:
   KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
-REPL commands: /help, /clear, /exit
+TUI commands: /help, /provider, /model, /mode, /effort, /status, /compact,
+  /diff, /export, /undo, /sessions, /copy, /usage, /allow-sensitive, /sandbox,
+  /clear, /exit
+Scrollback commands: /help, /mode, /status, /diff, /export, /undo, /compact,
+  /clear, /exit
 End a line with \\ to continue on the next line.
 `;
