@@ -273,6 +273,10 @@ export function formatMarkdownLine(input: string, style: Style, state: LineState
     const raw = line.replace(/\s+$/, "");
     const code = `  ${raw}`;
     if (style.enabled && state.codeLang === "diff") {
+      if (raw.startsWith("diff --git ") || raw.startsWith("Index: ")) {
+        state.diffHunkSeen = false;
+        return `  ${style.bold(raw)}`;
+      }
       if (raw.startsWith("@@")) {
         state.diffHunkSeen = true;
         return `  ${style.accent(raw)}`;

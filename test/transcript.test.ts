@@ -148,6 +148,55 @@ describe("markdown line renderer", () => {
     }
   });
 
+  test("colored diff fences reset headers at file and fence boundaries", () => {
+    const input = [
+      "```diff",
+      "diff --git a/one b/one",
+      "--- a/one",
+      "+++ b/one",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "diff --git a/two b/two",
+      "--- a/two",
+      "+++ b/two",
+      "@@ -1 +1 @@",
+      "--- removed",
+      "+++ added",
+      "```",
+      "```diff",
+      "--- a/three",
+      "+++ b/three",
+      "@@ -1 +1 @@",
+      "+x",
+      "```",
+    ];
+    const plainState = createLineState();
+    const plainOut = input.map((line) => formatMarkdownLine(line, plain, plainState));
+    const coloredState = createLineState();
+    const colored = input.map((line) => formatMarkdownLine(line, color, coloredState));
+    expect(colored[1]).toContain("\x1b[1m");
+    expect(colored[2]).toContain("\x1b[94m");
+    expect(colored[2]).toContain("\x1b[1m");
+    expect(colored[3]).toContain("\x1b[1m");
+    expect(colored[5]).toContain("\x1b[31m");
+    expect(colored[6]).toContain("\x1b[32m");
+    expect(colored[8]).toContain("\x1b[94m");
+    expect(colored[8]).toContain("\x1b[1m");
+    expect(colored[9]).toContain("\x1b[1m");
+    expect(colored[11]).toContain("\x1b[31m");
+    expect(colored[12]).toContain("\x1b[32m");
+    expect(colored[15]).toContain("\x1b[94m");
+    expect(colored[15]).toContain("\x1b[1m");
+    expect(colored[16]).toContain("\x1b[1m");
+    expect(colored[18]).toContain("\x1b[32m");
+    expect(colored[19]).toBeNull();
+    for (let i = 0; i < input.length; i++) {
+      if (colored[i] === null) continue;
+      expect(colored[i]!.replace(/\x1b\[[0-9;]*m/g, "")).toBe(plainOut[i] ?? "");
+    }
+  });
+
   test("inline markdown nests bold around code and links, and keeps escapes literal", () => {
     const nested = formatMarkdownLine(
       "- **`src/cli.ts` / `args.ts`** — flags and [**`kern` docs**](https://x.test) plus **bold `code`**",

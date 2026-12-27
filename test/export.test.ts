@@ -141,6 +141,33 @@ test("transcriptToMarkdown preserves blank lines, redacts split secrets and fenc
   expect(markdown).not.toContain("\x1b");
   expect(markdown).toContain("```text\nline1\n\n\nline3\n```");
   expect(markdown).toContain('````{"content":"```js\\ncode\\n```"}````');
+
+  const secretWithAnsi = transcriptToMarkdown(
+    [{ role: "user", content: "value sk-secret-value here" }],
+    { secrets: ["sk-\x1b[31msecret-value"] },
+  );
+  expect(secretWithAnsi).toContain("[REDACTED]");
+  expect(secretWithAnsi).not.toContain("sk-secret-value");
+
+  const edgeArgs = transcriptToMarkdown([
+    {
+      role: "assistant",
+      content: "",
+      toolCalls: [
+        { id: "c1", name: "write", arguments: '{\n  "path": "a.txt"\n}' },
+        { id: "c2", name: "bash", arguments: "" },
+        { id: "c3", name: "edge", arguments: "`edge`" },
+        { id: "c4", name: "pad", arguments: " spaced " },
+      ],
+    },
+  ]);
+  const writeLine = edgeArgs.split("\n").find((line) => line.startsWith("- Tool call `write`:"));
+  expect(writeLine).toContain('"path": "a.txt"');
+  expect(writeLine).toContain("{");
+  expect(writeLine).toContain("}");
+  expect(edgeArgs).toContain('- Tool call `bash`: `""`');
+  expect(edgeArgs).toContain("- Tool call `edge`: `` `edge` ``");
+  expect(edgeArgs).toContain("- Tool call `pad`: `  spaced  `");
 });
 
 test("exportTranscript enforces 0600 on overwrite, ..filenames, sensitive opt-in and path boundaries", async () => {

@@ -63,14 +63,17 @@ export function transcriptToMarkdown(
     return [`${fence}${lang}`, content, fence];
   };
   const inlineCode = (value: string) => {
-    const runs = [...value.matchAll(/`+/g)].map((match) => match[0].length);
+    // Inline code spans cannot contain blank content or line breaks cleanly.
+    const text = value.replace(/\r?\n/g, " ");
+    if (!text) return '`""`';
+    const runs = [...text.matchAll(/`+/g)].map((match) => match[0].length);
     const longest = runs.length > 0 ? Math.max(...runs) : 0;
     const fence = "`".repeat(longest + 1);
     const pad =
-      value.startsWith("`") || value.endsWith("`") || value.startsWith(" ") || value.endsWith(" ")
+      text.startsWith("`") || text.endsWith("`") || text.startsWith(" ") || text.endsWith(" ")
         ? " "
         : "";
-    return `${fence}${pad}${value}${pad}${fence}`;
+    return `${fence}${pad}${text}${pad}${fence}`;
   };
 
   for (const message of messages) {
@@ -144,9 +147,17 @@ export async function exportTranscript(
     now,
   });
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
-  await fs.writeFile(fullPath, markdown, { encoding: "utf8", mode: 0o600 });
-  // writeFile only applies mode when creating; enforce 0600 for overwrites too.
-  await fs.chmod(fullPath, 0o600);
+  // Open without truncating, tighten permissions before writing, and only then
+  // replace the contents so an overwrite never exposes the transcript under
+  // broader permissions and a chmod failure leaves the old file intact.
+  const handle = await fs.open(fullPath, "a+", 0o600);
+  try {
+    await handle.chmod(0o600);
+    await handle.truncate(0);
+    await handle.writeFile(markdown, { encoding: "utf8" });
+  } finally {
+    await handle.close();
+  }
   return {
     path: relative,
     fullPath,

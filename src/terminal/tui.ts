@@ -2477,6 +2477,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     clearing = true;
     model.busy = true;
     turnStartedAt = Date.now();
+    startSpinner();
     safeRender();
     try {
       let next: SessionWriter | undefined;
@@ -2504,6 +2505,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearing = false;
       model.busy = false;
       turnStartedAt = undefined;
+      stopSpinner();
       if (!finished) {
         refreshContextLabel();
         safeRender();
@@ -2730,6 +2732,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     undoing = true;
     model.busy = true;
     turnStartedAt = Date.now();
+    startSpinner();
     safeRender();
     try {
       return await opts.agent.undo(count, signal);
@@ -2738,6 +2741,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       undoing = false;
       model.busy = false;
       turnStartedAt = undefined;
+      stopSpinner();
       if (!finished) safeRender();
     }
   }
