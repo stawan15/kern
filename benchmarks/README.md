@@ -180,7 +180,7 @@ PYTHONPATH="$PWD" harbor run --dataset terminal-bench@2.0 \
   --agent benchmarks.harbor.kern_agent:KernAgent \
   --model openai/gpt-5 \
   --ak binary_path="$PWD/dist/release/kern-linux-x64" \
-  --ak max_steps=40
+  --ak max_steps=100
 ```
 
 Useful `--ak` arguments: `binary_path`, `provider`, `model`, `mode`

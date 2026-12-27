@@ -152,7 +152,7 @@ export function buildRuntimeConfig(
       options.bashSandbox ??
       (env.KERN_BASH_SANDBOX === "1" || env.KERN_BASH_SANDBOX?.toLowerCase() === "true"),
     autoCompact: !(env.KERN_AUTO_COMPACT === "0" || env.KERN_AUTO_COMPACT?.toLowerCase() === "false"),
-    maxSteps: maxSteps ?? 40,
+    maxSteps: maxSteps ?? 100,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };
 }

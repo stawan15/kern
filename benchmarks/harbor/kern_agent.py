@@ -50,7 +50,7 @@ class KernAgent(BaseInstalledAgent):
         provider: str | None = None,
         model: str | None = None,
         mode: str = "auto",
-        max_steps: int = 40,
+        max_steps: int = 100,
         effort: str | None = None,
         allow_sensitive: bool = False,
         **kwargs: Any,

@@ -152,7 +152,7 @@ Overrides:
 - `--effort <low|medium|high|off>` / `KERN_EFFORT` (default off)
 - `--base-url <url>` / `KERN_BASE_URL`
 - `--no-usage` / `KERN_USAGE=0` — disable OpenCode Go quota lookup in the TUI
-- `--max-steps <n>` / `KERN_MAX_STEPS` (default 40 per turn)
+- `--max-steps <n>` / `KERN_MAX_STEPS` (default 100 per turn)
 - `KERN_HEADER_TIMEOUT_MS` — wait for provider response headers (default 300000)
 - `KERN_CHUNK_TIMEOUT_MS` — idle gap allowed between streamed response chunks
   (default 300000); `KERN_TIMEOUT_MS` is still supported as a legacy fallback

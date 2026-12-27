@@ -141,7 +141,7 @@ export function validateSwebenchOptions(opts: SwebenchAdapterOptions): {
 } {
   const mode = (opts.mode ?? "auto").trim();
   if (mode !== "auto" && mode !== "plan") throw new Error("--mode must be auto or plan");
-  const maxSteps = opts.maxSteps ?? 40;
+  const maxSteps = opts.maxSteps ?? 100;
   if (!Number.isInteger(maxSteps) || maxSteps < 1 || maxSteps > 500) {
     throw new Error("--max-steps must be an integer between 1 and 500");
   }
@@ -823,7 +823,7 @@ if (import.meta.main) {
           "  --base-url <url>         Kern --base-url flag",
           "  --effort <level>         low, medium, high or off",
           "  --mode <mode>            auto (default) or plan",
-          "  --max-steps <n>          max model steps per task (default 40)",
+          "  --max-steps <n>          max model steps per task (default 100)",
           "  --allow-sensitive        pass --allow-sensitive to Kern",
           "  --timeout-ms <ms>        per-task timeout (default 600000)",
           "  --docker                 run each task in a Docker image at /testbed",

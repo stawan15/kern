@@ -297,7 +297,7 @@ test("Docker capture script passes POSIX sh syntax check", () => {
 test("SWE-bench option validation fails upfront and Docker capture script reports git failures", async () => {
   expect(validateSwebenchOptions({ predictionsPath: "x" })).toMatchObject({
     mode: "auto",
-    maxSteps: 40,
+    maxSteps: 100,
     timeoutMs: 600_000,
   });
   expect(() => validateSwebenchOptions({ predictionsPath: "x", mode: "fast" })).toThrow("--mode");
