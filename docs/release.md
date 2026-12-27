@@ -38,9 +38,17 @@ Preview notes extracted from `CHANGELOG.md`:
 bun scripts/release-notes.ts v0.1.0
 ```
 
-Verify checksums on the current platform (`shasum -a 256 -c SHA256SUMS` on
-macOS, `sha256sum -c SHA256SUMS` on Linux; on Windows compare
-`Get-FileHash <file> -Algorithm SHA256`). Run the native binary with `--version`
+Verify checksums from inside `dist/release/`:
+
+```sh
+# Linux
+(cd dist/release && sha256sum -c SHA256SUMS)
+# macOS
+(cd dist/release && shasum -a 256 -c SHA256SUMS)
+```
+
+On Windows PowerShell, compare each file hash against the matching
+`SHA256SUMS` entry and throw on mismatch. Run the native binary with `--version`
 and `--help`.
 
 ## 3. CI release workflow
@@ -50,20 +58,27 @@ and `--help`.
 - `verify` on every trigger: typecheck, tests, and tag/version/release-notes
   consistency (the tag must be `v<package version>`).
 - `build` on a matrix covering Linux x64/arm64, macOS arm64/x64, and Windows
-  x64; native binaries are smoke-tested and all binaries upload as workflow
-  artifacts.
-- `publish` only on `v*` tags: downloads the artifacts, writes
-  `SHA256SUMS`, extracts release notes from `CHANGELOG.md`, and creates/updates
-  the GitHub release.
+  x64; all binaries upload as workflow artifacts. A binary is smoke-tested
+  (`--version` must equal `kern <version>`) only when the runner architecture
+  matches its target; cross-compiled targets are build-only in CI and require
+  manual smoke testing on matching hardware (see section 4).
+- `publish` only on a **pushed `v*` tag** (`github.event_name == 'push'` and
+  `github.ref_type == 'tag'`): downloads the artifacts, writes `SHA256SUMS`,
+  extracts release notes from `CHANGELOG.md`, and creates or updates the GitHub
+  release (uploads assets with `--clobber` and updates notes).
 
-`workflow_dispatch` builds workflow artifacts without publishing. A pushed tag
-`v<version>` is what triggers publishing.
+`workflow_dispatch` (including when dispatched against a tag) builds workflow
+artifacts without publishing. Only pushing a `v<version>` tag triggers
+publishing.
 
 ## 4. Manual live smoke checks (per platform)
 
 Record results in the release notes when signing off:
 
 - [ ] `kern --version` matches the tag and `kern --help` prints all flags.
+- [ ] Cross-compiled artifacts (such as Linux arm64 and whichever macOS
+      architecture does not match the CI runner) are smoke-tested on matching
+      hardware; CI only build-checks them.
 - [ ] `--doctor` completes without printing secrets.
 - [ ] Interactive TUI starts against a local mock or configured provider,
       `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.

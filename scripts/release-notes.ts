@@ -15,6 +15,7 @@ export function extractReleaseNotes(changelog: string, version: string): string 
   for (let index = start + 1; index < lines.length; index++) {
     const line = lines[index] ?? "";
     if (line.startsWith("## [")) break;
+    if (/^\[[^\]]+\]:\s+/.test(line)) break;
     out.push(line);
   }
   const body = out.join("\n").trim();

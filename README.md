@@ -37,24 +37,32 @@ then make the binary executable and put it on `PATH`:
 grep kern-linux-x64 SHA256SUMS > kern-linux-x64.sha256
 sha256sum -c kern-linux-x64.sha256
 chmod +x kern-linux-x64
+mkdir -p ~/.local/bin
 mv kern-linux-x64 ~/.local/bin/kern
+# ensure ~/.local/bin is on PATH
 
 # macOS (replace the asset name for x64)
 grep kern-darwin-arm64 SHA256SUMS > kern-darwin-arm64.sha256
 shasum -a 256 -c kern-darwin-arm64.sha256
 chmod +x kern-darwin-arm64
+mkdir -p ~/.local/bin
 mv kern-darwin-arm64 ~/.local/bin/kern
+# ensure ~/.local/bin is on PATH
+```
 
-# Windows PowerShell
-(Get-FileHash .\kern-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
-Select-String kern-windows-x64 SHA256SUMS
+```powershell
+# Windows PowerShell (run in the folder containing the downloads)
+$expected = ((Select-String -Path .\SHA256SUMS -Pattern 'kern-windows-x64\.exe').Line -split '\s+')[0]
+$actual = (Get-FileHash .\kern-windows-x64.exe -Algorithm SHA256).Hash.ToLower()
+if ($actual -ne $expected) { throw "SHA-256 mismatch" }
 ```
 
 ```sh
 kern --version
 ```
 
-Release binaries are built by `.github/workflows/release.yml` on `v*` tags;
+Release binaries are built by `.github/workflows/release.yml` on `v*` pushed
+tags; the publish job is skipped for `workflow_dispatch` and for non-tag refs.
 `workflow_dispatch` builds workflow artifacts without publishing. If the
 repository is private, release downloads follow repository visibility. See
 `docs/release.md` for the maintainer release checklist.
