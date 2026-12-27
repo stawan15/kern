@@ -4,6 +4,12 @@
 
 <p align="center">A small, clean coding harness for the terminal.</p>
 
+<p align="center">
+  <a href="https://stawan15.github.io/kern/">Website</a> ·
+  <a href="https://github.com/stawan15/kern">GitHub</a> ·
+  <a href="https://github.com/stawan15/kern/releases">Releases</a>
+</p>
+
 Kern takes a plain problem statement, streams an answer, and uses six core tools
 to read, write, edit, run code, search file contents (`grep`) and find files
 (`glob`) in the current project, plus an interactive `question` tool in the
@@ -826,7 +832,9 @@ HTTP/SSE servers, file/session tests use temporary directories, and TUI tests
 cover ANSI wrapping, frame layout, key parsing and input/history state.
 
 Repository workflow: **plan -> process -> MR -> review -> approve -> merge**.
-See `AGENTS.md` and `docs/plan.md`, and the role files in `.opencode/agents/`.
+See `AGENTS.md` and `docs/plan.md`, the role files in `.opencode/agents/`,
+[CONTRIBUTING.md](CONTRIBUTING.md) for contribution checks and
+[SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 ## License
 
