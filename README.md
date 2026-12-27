@@ -786,6 +786,7 @@ python3 -m http.server -d site 8080
 
 Files: `site/index.html`, `site/styles.css`, `site/script.js` and brand/OG
 assets in `site/assets/`.
+
 ## Development
 
 ```sh

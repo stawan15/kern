@@ -11,10 +11,14 @@
   <meta property="og:description" content="Full-screen TUI, six focused tools, structured questions. No telemetry. No hidden calls. Install in one verified command.">
   <meta property="og:url" content="https://github.com/stawan15/kern">
   <meta property="og:image" content="https://raw.githubusercontent.com/stawan15/kern/main/site/assets/og-image.png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="Kern — Small harness. Serious work. A small, clean coding harness for the terminal.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Kern — a small, clean coding harness for the terminal">
   <meta name="twitter:description" content="Full-screen TUI, six focused tools, structured questions. No telemetry. Install in one verified command.">
   <meta name="twitter:image" content="https://raw.githubusercontent.com/stawan15/kern/main/site/assets/og-image.png">
+  <meta name="twitter:image:alt" content="Kern — Small harness. Serious work. A small, clean coding harness for the terminal.">
   <link rel="icon" href="./assets/logo-mark.svg" type="image/svg+xml">
   <link rel="stylesheet" href="./styles.css">
   <script src="./script.js" defer></script>
@@ -67,7 +71,7 @@
     </div>
   </header>
 
-  <main id="main">
+  <main id="main" tabindex="-1">
     <section class="hero" id="top">
       <div class="hero-glow" aria-hidden="true"></div>
       <div class="container hero-grid">
@@ -93,7 +97,8 @@
               <span class="sr-only">(opens in a new tab)</span>
             </a>
           </div>
-          <dl class="hero-stats" aria-label="Kern at a glance">
+          <p class="sr-only" id="hero-stats-title">Kern at a glance</p>
+          <dl class="hero-stats" aria-labelledby="hero-stats-title">
             <div>
               <dt>Telemetry</dt>
               <dd>0</dd>
@@ -135,20 +140,20 @@
             </div>
           </div>
 
-          <aside class="question-card" aria-label="Example structured question panel">
+          <div class="question-card" role="img" aria-label="Example Kern question tool panel asking where the limiter should store counters, with Redis recommended, In-memory, Postgres and a free-form answer option.">
             <div class="question-head">
               <span class="question-kicker">question</span>
               <span class="question-index">1 / 1</span>
             </div>
             <p class="question-title">Where should the limiter store counters?</p>
-            <ul class="question-options" aria-label="Example choices">
+            <ul class="question-options">
               <li class="is-selected"><span class="option-key">1</span> Redis <span class="option-rec">Recommended</span></li>
               <li><span class="option-key">2</span> In-memory</li>
               <li><span class="option-key">3</span> Postgres</li>
             </ul>
             <p class="question-custom">Type your own answer…</p>
             <p class="question-hint"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>enter</kbd> select · <kbd>esc</kbd> dismiss</p>
-          </aside>
+          </div>
         </div>
       </div>
     </section>
@@ -157,7 +162,7 @@
         <span><b>0</b> telemetry &amp; hidden calls</span>
         <span><b>6</b> core tools + TUI <code>question</code></span>
         <span><b>19</b> provider presets + custom</span>
-        <span><b>100</b> max steps per turn</span>
+        <span><b>100</b> default steps per turn</span>
       </div>
     </section>
 
@@ -200,9 +205,9 @@
             <div class="feature-icon" aria-hidden="true"><svg class="icon"><use href="#i-message"></use></svg></div>
             <h3>Ask when it matters</h3>
             <p>
-              A structured <code>question</code> tool pauses the turn for decisions, preferences
-              or ambiguity. Single or multiple choice, with a free-form answer always one
-              keystroke away.
+              A structured <code>question</code> tool in the full-screen TUI pauses the turn for
+              decisions, preferences or ambiguity. Single or multiple choice, with a free-form
+              answer always one keystroke away.
             </p>
             <div class="mini-question" aria-hidden="true">
               <p class="mini-question-title">Which storage should we use?</p>
@@ -234,7 +239,7 @@
               An explicit <code>/model</code> picker fetches live model metadata on request,
               with optional effort levels and OpenCode Go quota display.
             </p>
-            <p class="feature-note">Keys come from env vars or stay in memory for the session — never written to disk.</p>
+            <p class="feature-note">Keys come from env vars or stay in memory for the session. By default they are never written to session/config files; opt-in <code>--keychain</code> can persist menu-entered keys to the OS keychain.</p>
           </article>
 
           <article class="feature-card reveal">
@@ -242,8 +247,10 @@
             <h3>Private by construction</h3>
             <p>
               No telemetry. No update checks. No hidden requests. The only outbound calls are
-              to the provider you configure (plus opt-in quota and explicit model fetches).
-              Bash strips credential env vars and configured secrets before running.
+              to the provider you configure, plus the OpenCode Go quota lookup (enabled by
+              default for <code>opencode-go</code> in the TUI; disable with <code>--no-usage</code>
+              or <code>KERN_USAGE=0</code>) and explicit model fetches. Bash strips credential
+              env vars and configured secrets before running.
             </p>
             <ul class="check-list">
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Sessions written 0600 with secret redaction</span></li>
@@ -261,7 +268,7 @@
               with <code>/compact</code>, review edits with <code>/diff</code>, and switch between
               <code>auto</code> and read-only <code>plan</code> modes with <code>Shift+Tab</code>.
             </p>
-            <div class="command-row" aria-label="Useful Kern commands">
+            <div class="command-row" role="group" aria-label="Useful Kern commands">
               <code>/provider</code><code>/model</code><code>/mode plan</code><code>/sessions</code><code>/compact</code><code>/undo</code><code>/diff</code><code>/status</code>
             </div>
           </article>
@@ -358,15 +365,15 @@
             <p class="bench-caption">resolved (80%) by the official evaluator · 0 infra failures · 0 empty patches</p>
             <a class="text-link" href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">
               Results &amp; metrics <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-            </a>
+             <span class="sr-only">(opens in a new tab)</span></a>
           </article>
           <article class="bench-card reveal">
             <p class="bench-label">Harbor · Terminal-Bench 2.0 · 5-task subset</p>
             <p class="bench-value">0.60<span> mean</span></p>
-            <p class="bench-caption">3×1.0 / 2×0.0 · up from 0.50 baseline; rerun also changed env timeout multiplier</p>
+            <p class="bench-caption">0.60 mean · 3×1.0 (one AgentTimeoutError) / 2×0.0 · baseline 0.50 excluded one env-start error · rerun changed both max steps (40→100) and env timeout multiplier (1→3)</p>
             <a class="text-link" href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">
               Results &amp; caveats <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-            </a>
+             <span class="sr-only">(opens in a new tab)</span></a>
           </article>
           <article class="bench-card reveal">
             <p class="bench-label">Local harness overhead · 5 trials</p>
@@ -374,13 +381,13 @@
             <p class="bench-caption">median startup + text / write / tool-loop scenarios with compiled binary</p>
             <a class="text-link" href="https://github.com/stawan15/kern/blob/main/benchmarks/results/2026-12-27-v0.1.0/local-harness.json" target="_blank" rel="noopener noreferrer">
               Raw JSON <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-            </a>
+             <span class="sr-only">(opens in a new tab)</span></a>
           </article>
         </div>
         <p class="bench-disclaimer reveal">
           Single-run subset measurements, not full-suite leaderboard claims. Task selection, model
           sampling and environment details matter — methods and raw metrics live in
-          <a href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">benchmarks/results</a>.
+          <a href="https://github.com/stawan15/kern/tree/main/benchmarks/results/2026-12-27-v0.1.0" target="_blank" rel="noopener noreferrer">benchmarks/results <span class="sr-only">(opens in a new tab)</span></a>.
         </p>
       </div>
     </section>
@@ -397,17 +404,17 @@
             </p>
             <ul class="install-points">
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Detects macOS / Linux and arm64 / x64</span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Verifies the release checksum before touching your binary</span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Smoke-tests the version, then atomically installs <code>~/.local/bin/kern</code></span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Verifies the release binary checksum before touching your binary</span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Smoke-tests the binary version, then atomically installs <code>~/.local/bin/kern</code></span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Misses nothing: Windows uses the manual release asset</span></li>
             </ul>
             <div class="install-links">
               <a class="btn btn-ghost btn-sm" href="https://github.com/stawan15/kern/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">
                 Release v0.1.0 <svg class="icon" aria-hidden="true"><use href="#i-external"></use></svg>
-              </a>
+               <span class="sr-only">(opens in a new tab)</span></a>
               <a class="btn btn-ghost btn-sm" href="https://github.com/stawan15/kern#readme" target="_blank" rel="noopener noreferrer">
                 Full documentation <svg class="icon" aria-hidden="true"><use href="#i-book"></use></svg>
-              </a>
+               <span class="sr-only">(opens in a new tab)</span></a>
             </div>
           </div>
 
@@ -415,29 +422,35 @@
             <div class="code-card code-card-primary">
               <div class="code-head">
                 <span class="code-label"><span class="code-dot" aria-hidden="true"></span> Quick install · macOS &amp; Linux</span>
-                <button class="copy-btn" type="button" data-copy="#install-command" aria-label="Copy quick install command">
-                  <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                  <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
-                  <span class="copy-text">Copy</span>
-                </button>
+                <div class="code-actions">
+                  <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
+                  <button class="copy-btn" type="button" data-copy="#install-command" data-copy-success="Quick install command copied." aria-label="Copy quick install command">
+                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                    <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+                    <span class="copy-text">Copy</span>
+                  </button>
+                </div>
               </div>
               <pre class="code-block"><code id="install-command">script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
 trap 'rm -f "$script"' EXIT HUP INT TERM
 curl -fsSL \
   https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh \
   -o "$script" &amp;&amp; sh "$script"</code></pre>
-              <p class="code-note">Downloads the installer to a private temp file before running it, verifies SHA-256 and smoke-tests the release.</p>
+              <p class="code-note">Downloads the installer from <code>main</code> to a private temp file before running it; the installer verifies the release binary's SHA-256 and smoke-tests its version.</p>
             </div>
 
             <div class="mini-cards">
               <div class="code-card">
                 <div class="code-head">
-                  <span class="code-label">Clone &amp; pin a version</span>
-                  <button class="copy-btn" type="button" data-copy="#clone-command" aria-label="Copy clone install commands">
-                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                    <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
-                    <span class="copy-text">Copy</span>
-                  </button>
+                  <span class="code-label">From a clone</span>
+                  <div class="code-actions">
+                    <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
+                    <button class="copy-btn" type="button" data-copy="#clone-command" data-copy-success="Clone install commands copied." aria-label="Copy clone install commands">
+                      <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                      <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+                      <span class="copy-text">Copy</span>
+                    </button>
+                  </div>
                 </div>
                 <pre class="code-block code-block-small"><code id="clone-command">./scripts/install.sh v0.1.0
 KERN_INSTALL_DIR="$HOME/bin" ./scripts/install.sh</code></pre>
@@ -445,11 +458,14 @@ KERN_INSTALL_DIR="$HOME/bin" ./scripts/install.sh</code></pre>
               <div class="code-card">
                 <div class="code-head">
                   <span class="code-label">First run</span>
-                  <button class="copy-btn" type="button" data-copy="#run-command" aria-label="Copy first-run commands">
-                    <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
-                    <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
-                    <span class="copy-text">Copy</span>
-                  </button>
+                  <div class="code-actions">
+                    <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
+                    <button class="copy-btn" type="button" data-copy="#run-command" data-copy-success="First-run commands copied." aria-label="Copy first-run commands">
+                      <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+                      <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+                      <span class="copy-text">Copy</span>
+                    </button>
+                  </div>
                 </div>
                 <pre class="code-block code-block-small"><code id="run-command">kern                              # interactive TUI
 kern -p "summarize this repo"     # one-shot
@@ -471,14 +487,14 @@ OPENCODE_API_KEY=... kern --provider opencode-go \
             <p class="cta-copy">Install Kern in one command, then point it at the task you have been avoiding.</p>
           </div>
           <div class="cta-actions">
-            <button class="btn btn-primary" type="button" data-copy="#cta-command">
+            <button class="btn btn-primary" type="button" data-copy="#cta-command" data-copy-success="Install command copied to clipboard.">
               <svg class="icon" aria-hidden="true"><use href="#i-copy"></use></svg>
               <span class="copy-text">Copy install command</span>
             </button>
             <a class="btn btn-ghost" href="https://github.com/stawan15/kern" target="_blank" rel="noopener noreferrer">
               <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
               Star on GitHub
-            </a>
+             <span class="sr-only">(opens in a new tab)</span></a>
           </div>
           <p class="cta-hint" aria-live="polite" data-copy-status></p>
           <code id="cta-command" class="sr-only">script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
