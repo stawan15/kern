@@ -264,7 +264,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
-    active session protected), `/copy` (OSC 52), `/clear`,
+    active session protected), `/copy` (OSC 52), `/export [path]` (markdown
+    transcript in workspace, redacted), `/clear`,
     `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), with

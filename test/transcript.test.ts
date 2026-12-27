@@ -297,6 +297,7 @@ describe("tool, receipt and banner lines", () => {
         "  /mode    show or set mode: auto or plan",
         "  /status  show mode, model, session, messages and context estimate",
         "  /diff    show files changed by write/edit this session",
+        "  /export  export the transcript as markdown inside the workspace",
         "  /undo    restore files from checkpoints before write/edit",
         "  /compact summarize older messages to free context",
         "  /clear   clear the conversation and start a new session",

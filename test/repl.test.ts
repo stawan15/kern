@@ -1,4 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { SessionStore, SessionWriter } from "../src/session.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
@@ -297,6 +300,25 @@ describe("handleReplCommand", () => {
       replSigintAction({ busy: false, now: now + 3000, lastSigint: first.lastSigint, abort }),
     ).toEqual({ action: "hint", lastSigint: now + 3000 });
     expect(aborts).toBe(1);
+  });
+
+  test("handles /export markdown transcript inside the workspace", async () => {
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-repl-export-"));
+    try {
+      const h = makeCommandContext({ messages: 2 });
+      h.ctx.runtime.cwd = dir;
+      h.ctx.runtime.session = { id: "ses_demo" } as unknown as SessionWriter;
+      h.ctx.runtime.secrets = ["sk-repl-secret"];
+      expect(await handleReplCommand("/export", h.ctx)).toBe("handled");
+      const file = path.join(dir, "kern-transcript-ses_demo.md");
+      expect(await fs.readFile(file, "utf8")).toContain("## User");
+      expect(h.text()).toContain("exported 2 messages to kern-transcript-ses_demo.md");
+      expect(await handleReplCommand("/export ../escape.md", h.ctx)).toBe("handled");
+      expect(h.errors()).toContain("export failed:");
+      expect(h.errors()).toContain("outside the workspace");
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("handles /help, /clear, /exit and non-commands", async () => {

@@ -10,6 +10,7 @@ import {
   sanitizeTerminalText,
   truncate,
 } from "../util/format.ts";
+import { exportTranscript } from "../export.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import {
@@ -94,6 +95,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/undo", description: "restore files from session checkpoints" },
   { name: "/sessions", description: "resume, rename or delete saved sessions" },
   { name: "/copy", description: "copy the last answer (OSC 52)" },
+  { name: "/export", description: "export the transcript as markdown" },
   { name: "/allow-sensitive", description: "allow credential-like paths this session" },
   { name: "/sandbox", description: "toggle bash filesystem sandbox" },
   { name: "/exit", description: "quit (also /quit)" },
@@ -1382,6 +1384,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/undo [n]         restore files from checkpoints before write/edit",
       "/sessions         resume, rename or delete saved sessions",
       "/copy             copy the last answer (OSC 52)",
+      "/export [path]    export the transcript as markdown",
       "/clear            clear conversation and start a new session",
       "/allow-sensitive  allow credential-like paths",
       "/sandbox [on|off] toggle bash filesystem sandbox",
@@ -1965,6 +1968,32 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         footer: changes.length > 0 ? "tracked write/edit tools this session" : "edit/write tools will be listed here",
         tone: "brand",
       });
+      return;
+    }
+    case "/export": {
+      try {
+        const result = await exportTranscript({
+          cwd: runtime.cwd,
+          messages: agent.messages,
+          secrets: runtime.secrets,
+          ...(arg ? { target: arg } : {}),
+          ...(runtime.session?.id ? { sessionId: runtime.session.id } : {}),
+          provider: runtime.provider,
+          model: runtime.model,
+          allowSensitive: runtime.allowSensitive,
+        });
+        model.addNotice({
+          title: "Exported",
+          lines: [
+            `saved ${plural(result.messages, "message")} to ${sanitizeTerminalText(result.path)}`,
+            `${result.bytes} bytes · markdown transcript inside the workspace`,
+          ],
+          footer: "source files are not included",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`export failed: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/undo": {

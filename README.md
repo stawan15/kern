@@ -363,13 +363,15 @@ Interactive TUI commands:
 - `/sessions` — interactive overlay: Up/Down, Enter resumes a saved session,
   `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
 - `/copy` — copy the last answer via OSC 52
+- `/export [path]` — write the conversation as Markdown inside the workspace
+  (default `kern-transcript-<session>.md`; secrets redacted, 0600 on create)
 - `/clear` — clear the conversation and start a new session
 - `/allow-sensitive` — allow credential-like paths for this session
 - `/sandbox [on|off]` — toggle the bash filesystem sandbox
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit` (interactive
+`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit` (interactive
 overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
@@ -618,8 +620,8 @@ every turn ends with a quiet receipt:
   ok  3.2s  3 tools  2.4k in / 412 out
 ```
 
-Scrollback commands cover `/mode`, `/status`, `/diff`, `/undo`, `/compact`,
-`/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII and
+Scrollback commands cover `/mode`, `/status`, `/diff`, `/export`, `/undo`,
+`/compact`, `/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII and
 dynamic values sanitized; `Ctrl-C` aborts a running `/compact` or `/undo`.
 Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
 `assets/`:
