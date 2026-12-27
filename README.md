@@ -22,28 +22,29 @@ no update checks.
 
 ### Quick install (macOS and Linux)
 
-From a clone of the repository:
+One command from the public GitHub repository:
+
+```sh
+script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
+curl -fsSL https://raw.githubusercontent.com/stawan15/kern/main/scripts/install.sh -o "$script" \
+  && sh "$script"
+rm -f "$script"
+```
+
+Or from a clone of the repository:
 
 ```sh
 ./scripts/install.sh            # install the latest release
 ./scripts/install.sh v0.1.0     # or a specific version (0.1.0 also works)
 ```
 
-If the repository is private, download the installer with an authenticated
-GitHub CLI and run it only if the download succeeds:
+For a fork, or a private mirror, set `KERN_REPO=<owner>/kern`. Private
+repositories also need an authenticated GitHub CLI to fetch the installer:
 
 ```sh
 script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
-gh api "repos/stawan15/kern/contents/scripts/install.sh?ref=main" \
-  -H "Accept: application/vnd.github.raw" > "$script" && sh "$script"
-rm -f "$script"
-```
-
-For a public fork, download and run with the fork's repo override:
-
-```sh
-script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
-curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh -o "$script" \
+gh api "repos/<owner>/kern/contents/scripts/install.sh?ref=main" \
+  -H "Accept: application/vnd.github.raw" > "$script" \
   && KERN_REPO=<owner>/kern sh "$script"
 rm -f "$script"
 ```
@@ -104,9 +105,10 @@ kern --version
 
 Release binaries are built by `.github/workflows/release.yml` on `v*` pushed
 tags; the publish job is skipped for `workflow_dispatch` and for non-tag refs.
-`workflow_dispatch` builds workflow artifacts without publishing. If the
-repository is private, release downloads follow repository visibility. See
-`docs/release.md` for the maintainer release checklist.
+`workflow_dispatch` builds workflow artifacts without publishing. Public
+GitHub release assets are downloadable without authentication; private forks or
+mirrors follow their own repository visibility. See `docs/release.md` for the
+maintainer release checklist.
 
 ## Quick start
 

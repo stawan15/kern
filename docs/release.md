@@ -12,8 +12,9 @@ releases, during preparation.
       the intended version.
 - [ ] `bun run typecheck`, `bun test`, and `bun run build` pass locally.
 - [ ] CI is green on Linux, macOS, and Windows for the release commit.
-- [ ] Decide repository visibility (GitHub is private unless explicitly
-      changed) and whether release artifacts are internal or public.
+- [ ] Confirm repository visibility and whether release artifacts are public
+      (the GitHub repository is currently public; change visibility only
+      deliberately).
 
 ## 2. Local artifacts
 

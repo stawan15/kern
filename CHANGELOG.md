@@ -19,6 +19,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   failures preserving an existing install, version normalization and invalid
   platforms.
 
+### Changed
+
+- Made the GitHub repository public and documented the curl one-command
+  installer; release assets and the raw install script are downloadable without
+  authentication.
+
 ## [0.1.0] - 2026-12-27
 
 First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
