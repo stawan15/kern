@@ -239,18 +239,20 @@ describe("read / write / edit tools", () => {
 
     const many = path.join(workspace, "many");
     await fs.mkdir(many);
-    for (let index = 0; index < 401; index++) {
-      const name = `${String(index).padStart(3, "0")}-${"x".repeat(180)}.txt`;
+    // Keep names short enough for Windows MAX_PATH while still exceeding the
+    // 64k output cap with 450 shown entries.
+    for (let index = 0; index < 451; index++) {
+      const name = `${String(index).padStart(3, "0")}-${"x".repeat(140)}.txt`;
       await fs.writeFile(path.join(many, name), "");
     }
     await fs.writeFile(path.join(many, ".env"), "SECRET=1\n");
-    const clipped = await executeTool("read", { path: "many" }, ctx);
+    const clipped = await executeTool("read", { path: "many", limit: 450 }, ctx);
     expect(clipped.isError).toBeFalsy();
-    expect(clipped.content.length).toBeLessThanOrEqual(64_000 + 40);
+    expect(clipped.content.length).toBeLessThanOrEqual(64_000 + 80);
     expect(clipped.content).toContain("... output truncated (narrow with offset/limit)");
-    expect(clipped.content).toContain("... showing 400 of 401 entries");
+    expect(clipped.content).toContain("... showing 450 of 451 entries");
     expect(clipped.content).toContain("... skipped 1 sensitive credential entry");
-    expect(clipped.meta).toMatchObject({ entries: 401, shown: 400, skippedSensitive: 1 });
+    expect(clipped.meta).toMatchObject({ entries: 451, shown: 450, skippedSensitive: 1 });
   });
 
   test("edit replaces a unique occurrence and reports counts", async () => {
