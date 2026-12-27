@@ -57,8 +57,8 @@ body {
 }
 
 ::selection {
-  background: rgba(129, 201, 149, 0.3);
-  color: #fff;
+  background: var(--green);
+  color: #07110b;
 }
 
 h1, h2, h3, p, ul, ol, dl, figure {
@@ -91,7 +91,16 @@ code, kbd, pre {
 :focus-visible {
   outline: 2px solid var(--blue);
   outline-offset: 3px;
-  border-radius: 6px;
+}
+
+main:focus {
+  outline: none;
+}
+
+.btn-ink:focus-visible,
+.btn-outline-ink:focus-visible,
+.install-links a:focus-visible {
+  outline-color: var(--green-ink);
 }
 
 .sr-only {
@@ -373,7 +382,7 @@ code, kbd, pre {
   text-transform: uppercase;
 }
 
-.hero-meta > span:first-of-type {
+.hero-release {
   color: var(--text-soft);
 }
 
@@ -442,6 +451,18 @@ code, kbd, pre {
 .btn .icon {
   width: 16px;
   height: 16px;
+}
+
+.btn .icon-done {
+  display: none;
+}
+
+.btn.is-copied .icon-copy {
+  display: none;
+}
+
+.btn.is-copied .icon-done {
+  display: block;
 }
 
 .btn:active {
@@ -815,6 +836,7 @@ kbd {
 
 /* Ticker */
 .ticker {
+  position: relative;
   overflow: hidden;
   border-top: 1px solid var(--line);
   border-bottom: 1px solid var(--line);
@@ -824,9 +846,7 @@ kbd {
 .ticker-track {
   display: flex;
   align-items: center;
-  gap: 26px;
   width: max-content;
-  padding: 15px 0;
   color: var(--faint);
   font-family: var(--font-mono);
   font-size: 0.68rem;
@@ -835,8 +855,43 @@ kbd {
   animation: ticker 36s linear infinite;
 }
 
-.ticker:hover .ticker-track {
+.ticker-group {
+  display: flex;
+  align-items: center;
+  gap: 26px;
+  padding: 15px 26px;
+}
+
+.ticker.is-paused .ticker-track {
   animation-play-state: paused;
+}
+
+.ticker-pause {
+  position: absolute;
+  top: 50%;
+  right: max(20px, calc((100vw - var(--max)) / 2 + 28px));
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  padding: 5px 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: rgba(8, 12, 16, 0.94);
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 0.6rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  cursor: pointer;
+  transform: translateY(-50%);
+  transition: color 160ms ease, border-color 160ms ease;
+}
+
+.ticker-pause:hover {
+  color: var(--text);
+  border-color: rgba(243, 240, 230, 0.34);
 }
 
 .ticker-track i {
@@ -975,7 +1030,6 @@ kbd {
   font-size: 0.62rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
-  opacity: 0.9;
 }
 
 .card-meta {
@@ -1186,7 +1240,6 @@ kbd {
   color: var(--ink-muted);
   font-family: var(--font-mono);
   font-size: 0.58rem;
-  opacity: 0.75;
 }
 
 .tool-list code {
@@ -1305,7 +1358,7 @@ kbd {
 
 .bento-sessions .card-meta {
   border-bottom-color: rgba(241, 237, 227, 0.16);
-  color: rgba(241, 237, 227, 0.55);
+  color: rgba(241, 237, 227, 0.72);
 }
 
 .bento-sessions .card-index {
@@ -1602,13 +1655,15 @@ kbd {
 
 .meter-80 { width: 80%; }
 .meter-60 { width: 60%; }
-.meter-85 { width: 85%; background: var(--blue); }
-
 .bench-caption {
   margin-bottom: 22px;
   color: var(--muted);
   font-size: 0.83rem;
   line-height: 1.65;
+}
+
+.bench-caption-timing {
+  margin-top: 20px;
 }
 
 .text-link {
@@ -2384,7 +2439,24 @@ kbd {
   .ticker-track {
     animation: none;
     width: auto;
+  }
+
+  .ticker-group {
     flex-wrap: wrap;
     padding: 14px 20px;
+    row-gap: 8px;
+  }
+
+  .ticker-group + .ticker-group,
+  .ticker-pause {
+    display: none;
+  }
+
+  .bento-paper:hover {
+    transform: none;
+  }
+
+  .btn:active {
+    transform: none;
   }
 }
