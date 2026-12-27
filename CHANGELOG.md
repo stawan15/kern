@@ -1,0 +1,59 @@
+# Changelog
+
+All notable changes to Kern are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
+and this project adheres to [Semantic Versioning](https://semver.org/).
+
+## [Unreleased]
+
+## [0.1.0] - 2026-12-27
+
+First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
+
+### Added
+
+- Full-screen alt-screen TUI with a truecolor/16-color palette and plain
+  ASCII scrollback fallback for pipes, `-p`, and `--no-tui`.
+- Provider presets, custom providers in `providers.json`, `/provider` menu
+  with quick session-key connect, provider/model switching, and effort
+  mapping.
+- Six workspace tools: `read`, `write`, `edit`, `bash`, `grep`, and `glob`,
+  with workspace path checks, sensitive-path blocking, output caps, and
+  opt-in `sandbox-exec`/`bwrap` bash sandboxing.
+- `auto` and `plan` modes, `/mode [auto|plan]`, and Shift+Tab toggling.
+- Streaming providers with timeout/retry/rate-limit handling and visible
+  retry waits.
+- Explicit bounded/cached model fetching, active-provider `/model` picker
+  with metadata/filter/refresh, per-provider model memory, and saved default
+  model overrides in `config.json`.
+- Context token estimates in `/status`, `/compact` summarization with
+  append-only compact session snapshots, and opt-in auto-compact at 85%
+  (`KERN_AUTO_COMPACT=0` disables).
+- JSONL sessions (0600) with `--continue`, `--session`, and interactive
+  `/sessions` resume/rename/delete overlay; secret redaction and validation.
+- In-memory write/edit undo checkpoints with `/undo [n]` (2 MB snapshot cap,
+  50-entry stack, exact bytes/modes, plan-mode rejection, cancellation-safe
+  prevalidation).
+- Opt-in OS keychain support via `--keychain`/`KERN_KEYCHAIN=1`/`--no-keychain`
+  using macOS Keychain (`security -i` over stdin), Linux libsecret
+  (`secret-tool`), and Windows Credential Manager (encoded PowerShell over
+  stdin), with batched Windows lookups and env-var precedence.
+- Plain scrollback commands `/mode`, `/status`, `/diff`, `/undo [n]`,
+  `/compact`, `/help`, `/clear`, and `/exit`/`/quit`.
+- `--doctor` diagnostics for config, permissions, provider/model list,
+  sandbox, keychain opt-in, and redaction.
+- Release prep: CHANGELOG/release notes, maintainer checklist,
+  cross-platform artifact build script, and tag-triggered GitHub release
+  workflow with SHA-256 checksums.
+- Unit/integration tests covering providers, tools, TUI rendering/input,
+  sessions, compaction, undo, keychain, diagnostics, and CLI flows; CI runs
+  typecheck/tests/build on Linux, macOS, and Windows.
+
+### Validation notes
+
+- Automated tests exercise OS keychain behavior with injected fake runners
+  and command backends. Live OS keychain smoke tests on macOS, Linux, and
+  Windows are a manual release-checklist item (see `docs/release.md`) and are
+  not executed by CI.
+- GitHub repository visibility is a release-time decision; if the repository
+  remains private, release downloads follow repository access permissions.

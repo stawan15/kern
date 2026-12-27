@@ -1,0 +1,89 @@
+# Release checklist
+
+Kern releases are prepared as a reviewed merge request and published only
+after explicit maintainer approval. Do **not** create or push tags, or publish
+releases, during preparation.
+
+## 1. Preflight
+
+- [ ] `main` is clean and synced with `origin/main` and `github/main`; no open
+      MRs remain.
+- [ ] `package.json`, `src/version.ts`, `CHANGELOG.md`, and the README match
+      the intended version.
+- [ ] `bun run typecheck`, `bun test`, and `bun run build` pass locally.
+- [ ] CI is green on Linux, macOS, and Windows for the release commit.
+- [ ] Decide repository visibility (GitHub is private unless explicitly
+      changed) and whether release artifacts are internal or public.
+
+## 2. Local artifacts
+
+Build all supported standalone binaries plus checksums:
+
+```sh
+bun run release:artifacts
+```
+
+This writes to `dist/release/` (gitignored):
+
+- `kern-linux-x64`
+- `kern-linux-arm64`
+- `kern-darwin-arm64`
+- `kern-darwin-x64`
+- `kern-windows-x64.exe`
+- `SHA256SUMS`
+
+Preview notes extracted from `CHANGELOG.md`:
+
+```sh
+bun scripts/release-notes.ts v0.1.0
+```
+
+Verify checksums on the current platform (`shasum -a 256 -c SHA256SUMS` on
+macOS, `sha256sum -c SHA256SUMS` on Linux; on Windows compare
+`Get-FileHash <file> -Algorithm SHA256`). Run the native binary with `--version`
+and `--help`.
+
+## 3. CI release workflow
+
+`.github/workflows/release.yml` runs:
+
+- `verify` on every trigger: typecheck, tests, and tag/version/release-notes
+  consistency (the tag must be `v<package version>`).
+- `build` on a matrix covering Linux x64/arm64, macOS arm64/x64, and Windows
+  x64; native binaries are smoke-tested and all binaries upload as workflow
+  artifacts.
+- `publish` only on `v*` tags: downloads the artifacts, writes
+  `SHA256SUMS`, extracts release notes from `CHANGELOG.md`, and creates/updates
+  the GitHub release.
+
+`workflow_dispatch` builds workflow artifacts without publishing. A pushed tag
+`v<version>` is what triggers publishing.
+
+## 4. Manual live smoke checks (per platform)
+
+Record results in the release notes when signing off:
+
+- [ ] `kern --version` matches the tag and `kern --help` prints all flags.
+- [ ] `--doctor` completes without printing secrets.
+- [ ] Interactive TUI starts against a local mock or configured provider,
+      `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.
+- [ ] Plain REPL (`--no-tui`) commands and Ctrl-C abort work.
+- [ ] Optionally, on a disposable OS user/VM, verify live keychain opt-in
+      (`--keychain`, `--doctor --keychain`) on macOS, Linux, and Windows.
+      Automated CI only exercises keychain backends with fake runners.
+
+## 5. Publishing (requires explicit approval)
+
+1. Update the version in `package.json`, `src/version.ts`, and `CHANGELOG.md`;
+   merge the release MR into `main`.
+2. Sync `main` to `github`, then tag `vX.Y.Z` on the release commit and push
+   the tag to the remotes (push to GitHub to trigger the release workflow).
+3. Watch the release workflow; verify the GitHub release assets,
+   `SHA256SUMS`, and release notes. If GitLab releases are used, create the
+   corresponding GitLab release from the same tag/assets.
+4. Verify download/checksum/`--version` from the published release.
+5. Record any platform smoke-test caveats (for example keychain live tests) in
+   the release notes.
+
+If a release is broken, delete the release/tag and publish a fixed patch
+version rather than rewriting published artifacts.
