@@ -23,3 +23,6 @@ jobs:
       - run: bun test
       - run: bun run build
       - run: bun run src/cli.ts --version
+      - name: Python benchmark helper tests
+        if: runner.os == 'Linux'
+        run: python3 -m unittest benchmarks.harbor.test_kern_args

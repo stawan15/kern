@@ -314,6 +314,7 @@ export async function main(argv: string[]): Promise<number> {
         toolStyle: stderrStyle,
         out: process.stdout,
         err: process.stderr,
+        ...(options.json ? { json: true } : {}),
       });
     }
 

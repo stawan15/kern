@@ -1,0 +1,243 @@
+import { afterAll, beforeAll, expect, test } from "bun:test";
+import { spawnSync } from "node:child_process";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { formatLocalBenchmark, runLocalBenchmark } from "../benchmarks/local/run.ts";
+import {
+  parseSwebenchTasks,
+  runSwebenchTasks,
+  validateDockerEnvNames,
+} from "../benchmarks/swebench/run.ts";
+import { VERSION } from "../src/version.ts";
+
+test("local harness benchmark runs mock scenarios and reports metrics", async () => {
+  const result = await runLocalBenchmark({ trials: 1, warmup: 0, timeoutMs: 30_000 });
+  expect(result.ok).toBe(true);
+  expect(result.version).toBe(VERSION);
+  expect(result.scenarios.map((summary) => summary.scenario)).toEqual([
+    "text",
+    "write",
+    "tool-loop",
+  ]);
+  const [text, write, loop] = result.scenarios;
+  expect(text).toMatchObject({
+    ok: true,
+    successes: 1,
+    trials: 1,
+    requestsMedian: 1,
+    tokens: { inputTokens: 10, outputTokens: 2 },
+  });
+  expect(write).toMatchObject({
+    ok: true,
+    requestsMedian: 2,
+    tokens: { inputTokens: 20, outputTokens: 4 },
+  });
+  expect(loop).toMatchObject({
+    ok: true,
+    requestsMedian: 3,
+    tokens: { inputTokens: 30, outputTokens: 6 },
+  });
+  for (const summary of result.scenarios) {
+    expect(summary.timingMs.median).toBeGreaterThan(0);
+    expect(summary.sampleError).toBeUndefined();
+  }
+  const table = formatLocalBenchmark(result);
+  expect(table).toContain("tool-loop");
+  expect(table).not.toMatch(/[^\x20-\x7e\n]/);
+});
+
+test("parseSwebenchTasks validates JSONL tasks", () => {
+  const tasks = parseSwebenchTasks(
+    [
+      JSON.stringify({ instance_id: "a__b-1", problem_statement: "fix it", repo_dir: "/tmp/x" }),
+      "",
+      JSON.stringify({ instance_id: "c__d-2", problem_statement: "test it", image: "img" }),
+    ].join("\n"),
+  );
+  expect(tasks).toEqual([
+    { instance_id: "a__b-1", problem_statement: "fix it", repo_dir: "/tmp/x" },
+    { instance_id: "c__d-2", problem_statement: "test it", image: "img" },
+  ]);
+  expect(() => parseSwebenchTasks("")).toThrow("no tasks");
+  expect(() => parseSwebenchTasks("{bad")).toThrow("invalid task JSON on line 1");
+  expect(() => parseSwebenchTasks(JSON.stringify({ instance_id: "x" }))).toThrow(
+    "missing problem_statement",
+  );
+  expect(() =>
+    parseSwebenchTasks(
+      [
+        JSON.stringify({ instance_id: "x", problem_statement: "a" }),
+        JSON.stringify({ instance_id: "x", problem_statement: "b" }),
+      ].join("\n"),
+    ),
+  ).toThrow("duplicate instance_id");
+  expect(validateDockerEnvNames(["OPENAI_API_KEY", "OPENAI_API_KEY", "KERN_API_KEY"])).toEqual([
+    "OPENAI_API_KEY",
+    "KERN_API_KEY",
+  ]);
+  expect(() => validateDockerEnvNames(["bad-name"])).toThrow("invalid docker env variable");
+});
+
+function sse(events: Array<string | Record<string, unknown>>): Response {
+  const payload = events
+    .map((event) => `data: ${typeof event === "string" ? event : JSON.stringify(event)}\n\n`)
+    .join("");
+  return new Response(payload, { headers: { "content-type": "text/event-stream" } });
+}
+
+let server: ReturnType<typeof Bun.serve>;
+let baseUrl = "";
+let root = "";
+
+beforeAll(async () => {
+  root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-bench-swebench-"));
+  server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(request) {
+      const body = (await request.json()) as {
+        messages?: Array<{ role?: string }>;
+      };
+      const lastRole = body.messages?.at(-1)?.role;
+      if (lastRole === "user") {
+        return sse([
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "call_1",
+                      function: {
+                        name: "write",
+                        arguments: JSON.stringify({ path: "answer.txt", content: "42\n" }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          { usage: { prompt_tokens: 11, completion_tokens: 3 } },
+          "[DONE]",
+        ]);
+      }
+      return sse([
+        { choices: [{ delta: { content: "done" } }] },
+        { usage: { prompt_tokens: 13, completion_tokens: 2 } },
+        "[DONE]",
+      ]);
+    },
+  });
+  baseUrl = `http://127.0.0.1:${server.port}/v1`;
+});
+
+afterAll(async () => {
+  server.stop(true);
+  await fs.rm(root, { recursive: true, force: true });
+});
+
+test("SWE-bench adapter runs a local checkout and writes predictions/metrics", async () => {
+  const repo = path.join(root, "repo");
+  await fs.mkdir(repo, { recursive: true });
+  await fs.writeFile(path.join(repo, "README.md"), "base\n");
+  const git = (args: string[]) => {
+    const result = spawnSync("git", args, {
+      cwd: repo,
+      encoding: "utf8",
+      env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
+    });
+    if (result.status !== 0) {
+      throw new Error(`git ${args.join(" ")} failed: ${result.error?.message ?? result.stderr}`);
+    }
+  };
+  git(["init", "-q"]);
+  git(["config", "user.email", "bench@example.test"]);
+  git(["config", "user.name", "Benchmark Test"]);
+  git(["add", "README.md"]);
+  git(["commit", "-q", "-m", "initial"]);
+
+  const predictionsPath = path.join(root, "out", "predictions.jsonl");
+  const metricsPath = path.join(root, "out", "metrics.jsonl");
+  const progress: string[] = [];
+  const result = await runSwebenchTasks(
+    [
+      {
+        instance_id: "demo__task-1",
+        problem_statement: "Write 42 to answer.txt",
+        repo_dir: repo,
+      },
+    ],
+    {
+      predictionsPath,
+      metricsPath,
+      provider: "custom",
+      model: "mock-model",
+      baseUrl,
+      env: { KERN_API_KEY: "benchmark-secret" },
+      timeoutMs: 30_000,
+      out: (text) => progress.push(text),
+    },
+  );
+  expect(result).toMatchObject({ tasks: 1, failed: 0, timedOut: 0 });
+  expect(progress.join("")).toContain("demo__task-1: ok");
+  const metric = result.metrics[0]!;
+  expect(metric).toMatchObject({
+    instance_id: "demo__task-1",
+    mode: "local",
+    ok: true,
+    exitCode: 0,
+    timedOut: false,
+    usage: { inputTokens: 24, outputTokens: 5 },
+    steps: 2,
+    tools: 1,
+    errors: [],
+  });
+  expect(metric.patchBytes).toBeGreaterThan(0);
+
+  const predictions = (await fs.readFile(predictionsPath, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line) as { instance_id: string; model_patch: string });
+  expect(predictions).toHaveLength(1);
+  expect(predictions[0]?.instance_id).toBe("demo__task-1");
+  expect(predictions[0]?.model_patch).toContain("diff --git a/answer.txt b/answer.txt");
+  expect(predictions[0]?.model_patch).toContain("+42");
+  expect(await fs.readFile(path.join(repo, "answer.txt"), "utf8")).toBe("42\n");
+  const metricLines = (await fs.readFile(metricsPath, "utf8")).trim().split("\n");
+  expect(metricLines).toHaveLength(1);
+});
+
+test("SWE-bench adapter records missing repo and docker env failures without crashing", async () => {
+  const predictionsPath = path.join(root, "out", "failed-predictions.jsonl");
+  const result = await runSwebenchTasks(
+    [{ instance_id: "missing__repo-1", problem_statement: "fix" }],
+    {
+      predictionsPath,
+      provider: "custom",
+      model: "mock-model",
+      baseUrl,
+      env: { KERN_API_KEY: "benchmark-secret" },
+      timeoutMs: 5_000,
+    },
+  );
+  expect(result.failed).toBe(1);
+  expect(result.metrics[0]?.ok).toBe(false);
+  expect(result.metrics[0]?.error).toContain("missing repo_dir");
+  expect(await fs.readFile(predictionsPath, "utf8")).toContain("missing__repo-1");
+
+  await expect(
+    runSwebenchTasks(
+      [{ instance_id: "docker__task-1", problem_statement: "fix", image: "img" }],
+      {
+        predictionsPath,
+        docker: true,
+        provider: "custom",
+        model: "mock-model",
+        dockerEnv: ["KERN_TEST_MISSING_ENV"],
+      },
+    ),
+  ).rejects.toThrow("missing value for docker env variable");
+});

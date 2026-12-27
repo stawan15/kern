@@ -77,6 +77,7 @@ src/tools/
   search.ts                shared file-tree walker (ignored dirs, symlinks)
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
+benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
@@ -442,6 +443,10 @@ Role definitions live in `.opencode/agents/`:
   cross-platform `release:artifacts` script, release-notes extractor and
   tag-triggered GitHub release workflow with SHA-256 checksums (tagging and
   publishing require explicit approval).
+- [x] Benchmark scaffolding: headless `--json` result output, deterministic
+  local mock-provider harness overhead benchmark, SWE-bench local/Docker
+  prediction adapter with metrics, Harbor/Terminal-Bench installed-agent
+  adapter, fairness checklist and docs under `benchmarks/`.
 
 ## Acceptance criteria
 1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a

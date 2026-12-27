@@ -15,6 +15,7 @@ export interface CliOptions {
   noSession: boolean;
   noTui: boolean;
   noUsage: boolean;
+  json: boolean;
   allowSensitive: boolean;
   bashSandbox?: boolean;
   maxSteps?: number;
@@ -45,6 +46,7 @@ export function parseArgs(argv: string[]): CliOptions {
     noSession: false,
     noTui: false,
     noUsage: false,
+    json: false,
     allowSensitive: false,
     doctor: false,
   };
@@ -138,6 +140,10 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.noUsage = true;
         break;
+      case "--json":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.json = true;
+        break;
       case "--allow-sensitive":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.allowSensitive = true;
@@ -181,6 +187,9 @@ export function parseArgs(argv: string[]): CliOptions {
   if (opts.noSession && (opts.continueSession || opts.session)) {
     throw new ArgsError("--no-session cannot be combined with --continue or --session");
   }
+  if (opts.json && opts.print === undefined) {
+    throw new ArgsError("--json requires -p/--print");
+  }
   return opts;
 }
 
@@ -213,6 +222,7 @@ Options:
   --no-session         do not save this conversation
   --no-tui             use the plain scrollback REPL instead of the full-screen TUI
   --no-usage           disable OpenCode Go quota fetch in the TUI header
+  --json               with -p, print one machine-readable JSON result object
   --allow-sensitive    allow reading/editing credential-like paths such as .env or *.pem
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
   --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
