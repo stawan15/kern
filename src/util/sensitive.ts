@@ -49,7 +49,7 @@ export function isSensitivePath(relPath: string): boolean {
   if (base === ".env" || base.startsWith(".env.")) return true;
   if (/^id_(?:rsa|ed25519|ecdsa|dsa)(?:[._-]|$)/.test(base)) return true;
   if (/\.(?:pem|key|p12|pfx|p8|jks|keystore|ppk)$/i.test(base)) return true;
-  if (/[-_]credentials\.json$/.test(base)) return true;
+  if (/credentials\.json$/.test(base)) return true;
   return SENSITIVE_NAMES.has(base);
 }
 

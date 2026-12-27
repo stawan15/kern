@@ -896,6 +896,8 @@ describe("expanded sensitive credential paths", () => {
       "Credentials.json",
       "application_default_credentials.json",
       "gcp-prod-credentials.json",
+      "foo.credentials.json",
+      "mycredentials.json",
       "cert.pem",
       "private.key",
       "bundle.p12",
