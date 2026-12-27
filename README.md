@@ -33,7 +33,7 @@ If the repository is private, download the installer with an authenticated
 GitHub CLI and run it only if the download succeeds:
 
 ```sh
-script=$(mktemp)
+script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
 gh api "repos/stawan15/kern/contents/scripts/install.sh?ref=main" \
   -H "Accept: application/vnd.github.raw" > "$script" && sh "$script"
 rm -f "$script"
@@ -42,7 +42,7 @@ rm -f "$script"
 For a public fork, download and run with the fork's repo override:
 
 ```sh
-script=$(mktemp)
+script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
 curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh -o "$script" \
   && KERN_REPO=<owner>/kern sh "$script"
 rm -f "$script"

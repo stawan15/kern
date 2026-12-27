@@ -30,7 +30,10 @@ info() {
 }
 
 validate_tag() {
-  printf '%s\n' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$' ||
+  if [ "$(printf '%s' "$1" | tr -d '\n')" != "$1" ]; then
+    fail "invalid version: version must not contain newlines"
+  fi
+  printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
     fail "invalid version: $1 (expected vMAJOR.MINOR.PATCH, for example v0.1.0)"
 }
 
@@ -61,11 +64,15 @@ if [ -n "$tag" ]; then
   validate_tag "$tag"
 fi
 
-umask 077
-tmp=$(mktemp -d "${TMPDIR:-/tmp}/kern-install.XXXXXX") || fail "could not create a temporary directory"
+tmp=$( (umask 077; mktemp -d "${TMPDIR:-/tmp}/kern-install.XXXXXX") ) ||
+  fail "could not create a temporary directory"
 chmod 700 "$tmp" 2>/dev/null || true
+staged=""
 cleanup() {
   rm -rf "$tmp"
+  if [ -n "$staged" ]; then
+    rm -f "$staged"
+  fi
 }
 trap cleanup 0
 trap 'cleanup; exit 1' HUP INT TERM
@@ -134,7 +141,8 @@ info "Verified $asset ($actual)"
 
 mkdir -p "$INSTALL_DIR"
 dest="$INSTALL_DIR/$BIN_NAME"
-staged="$INSTALL_DIR/.${BIN_NAME}.tmp.$$"
+staged=$(mktemp "$INSTALL_DIR/.${BIN_NAME}.tmp.XXXXXX") ||
+  fail "could not create a staging file in $INSTALL_DIR"
 if ! cp "$tmp/$asset" "$staged"; then
   rm -f "$staged"
   fail "could not copy $asset into $INSTALL_DIR"

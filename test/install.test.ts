@@ -107,8 +107,15 @@ function setup(options: { correctChecksum?: boolean; assetContent?: string } = {
   writeExecutable(path.join(fakeBin, "curl"), fakeCurl);
 }
 
-function runInstaller(env: Record<string, string> = {}, args: string[] = []) {
-  return spawnSync("sh", [script, ...args], {
+function runInstaller(
+  env: Record<string, string> = {},
+  args: string[] = [],
+  options: { umask?: string } = {},
+) {
+  const command = options.umask
+    ? ["-c", `umask ${options.umask}; exec sh "$@"`, "sh", script, ...args]
+    : [script, ...args];
+  return spawnSync("sh", command, {
     encoding: "utf8",
     env: {
       ...process.env,
@@ -209,6 +216,18 @@ posixTest("install script falls back to curl when gh can authenticate but downlo
   );
 });
 
+posixTest("install script respects caller umask for a fresh install directory", () => {
+  setup();
+  const freshDir = path.join(root, "fresh", "bin");
+  const result = runInstaller({ KERN_INSTALL_DIR: freshDir }, ["v0.1.0"], {
+    umask: "022",
+  });
+  expect(result.status).toBe(0);
+  expect(statSync(freshDir).mode & 0o777).toBe(0o755);
+  expect(statSync(path.dirname(freshDir)).mode & 0o777).toBe(0o755);
+  expect(existsSync(path.join(freshDir, "kern"))).toBe(true);
+});
+
 posixTest("install script rejects checksum mismatches and does not replace an existing binary", () => {
   setup({ correctChecksum: false });
   mkdirSync(installDir, { recursive: true });
@@ -244,7 +263,14 @@ posixTest("install script smoke-tests the staged binary and preserves an existin
 
 posixTest("install script rejects bad versions and unsupported platforms", () => {
   setup();
-  for (const bad of ["not-a-version", "vfoo", "v1.2.3/../../x", "1.2"]) {
+  for (const bad of [
+    "not-a-version",
+    "vfoo",
+    "v1.2.3/../../x",
+    "1.2",
+    "v1.2.3-rc.1",
+    "v0.1.0\nv0.1.0",
+  ]) {
     const result = runInstaller({}, [bad]);
     expect(result.status).not.toBe(0);
     expect(result.stderr).toContain("invalid version");
@@ -263,11 +289,25 @@ posixTest("install script rejects bad versions and unsupported platforms", () =>
 
 posixTest("install script reports clear errors when both download paths fail", () => {
   setup();
+  const ghLog = path.join(root, "gh.log");
   const result = runInstaller({
-    GH_AUTH_EXIT: "1",
+    GH_AUTH_EXIT: "0",
+    GH_DOWNLOAD_FAIL: "1",
     CURL_DOWNLOAD_FAIL: "1",
+    GH_LOG: ghLog,
   });
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("failed to download v0.1.0");
   expect(result.stderr).toContain("gh auth login");
+  expect(readFileSync(ghLog, "utf8")).toContain("release download v0.1.0");
+});
+
+posixTest("install script reports latest-resolution failure when curl cannot resolve", () => {
+  setup();
+  const result = runInstaller({
+    GH_AUTH_EXIT: "1",
+    CURL_LATEST_FAIL: "1",
+  });
+  expect(result.status).not.toBe(0);
+  expect(result.stderr).toContain("could not determine the latest release");
 });
