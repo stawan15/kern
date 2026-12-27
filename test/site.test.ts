@@ -11,6 +11,7 @@ const html = readFileSync(path.join(siteDir, "index.html"), "utf8");
 const css = readFileSync(path.join(siteDir, "styles.css"), "utf8");
 const js = readFileSync(path.join(siteDir, "script.js"), "utf8");
 const readme = readFileSync(path.join(repoRoot, "README.md"), "utf8");
+const pagesWorkflow = readFileSync(path.join(repoRoot, ".github/workflows/pages.yml"), "utf8");
 const png = readFileSync(path.join(siteDir, "assets/og-image.png"));
 const ogSvg = readFileSync(path.join(siteDir, "assets/og-image.svg"), "utf8");
 const packageJson = JSON.parse(readFileSync(path.join(repoRoot, "package.json"), "utf8")) as { version: string };
@@ -111,6 +112,17 @@ test("landing page is self-contained and makes no third-party runtime requests",
         link === "https://stawan15.github.io/kern/",
     ).toBe(true);
   }
+});
+
+test("GitHub Pages workflow deploys only site/ from main with least privilege", () => {
+  expect(existsSync(path.join(siteDir, ".nojekyll"))).toBe(true);
+  expect(pagesWorkflow).toContain("branches: [main]");
+  expect(pagesWorkflow).toContain("if: github.ref == 'refs/heads/main'");
+  expect(pagesWorkflow).toMatch(/permissions:\n\s+contents: read/);
+  expect(pagesWorkflow).toMatch(/permissions:\n\s+pages: write\n\s+id-token: write/);
+  expect(pagesWorkflow).toContain("path: site");
+  expect(pagesWorkflow).toContain("actions/deploy-pages@v4");
+  expect(pagesWorkflow).not.toContain("pull_request");
 });
 
 test("landing page includes accessibility and responsive safeguards", () => {
