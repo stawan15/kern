@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { HELP } from "../src/args.ts";
+import { TUI_COMMANDS } from "../src/terminal/tui.ts";
 import { VERSION } from "../src/version.ts";
 
 const CLI = path.resolve(import.meta.dir, "../src/cli.ts");
@@ -210,6 +212,7 @@ describe("CLI", () => {
     expect(help.stdout).toContain("/diff, /export, /undo");
     expect(help.stdout).toContain("Scrollback commands:");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
+    for (const command of TUI_COMMANDS) expect(HELP).toContain(command.name);
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);
