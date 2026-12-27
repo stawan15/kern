@@ -101,7 +101,7 @@ export class Agent {
     this.allowSensitive = opts.allowSensitive ?? false;
     this.bashSandbox = opts.bashSandbox ?? false;
     this.onRetry = opts.onRetry;
-    this.maxSteps = opts.maxSteps ?? 40;
+    this.maxSteps = opts.maxSteps ?? 100;
     this.systemPrompt = buildSystemPrompt({
       cwd: opts.cwd,
       mode: this.mode,

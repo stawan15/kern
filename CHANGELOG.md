@@ -31,6 +31,7 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
   (`KERN_AUTO_COMPACT=0` disables).
 - JSONL sessions (0600) with `--continue`, `--session`, and interactive
   `/sessions` resume/rename/delete overlay; secret redaction and validation.
+- Increased the default per-turn step budget to 100 (`--max-steps` / `KERN_MAX_STEPS`).
 - In-memory write/edit undo checkpoints with `/undo [n]` (2 MB snapshot cap,
   50-entry stack, exact bytes/modes, plan-mode rejection, cancellation-safe
   prevalidation).

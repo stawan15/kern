@@ -226,7 +226,7 @@ Options:
   --allow-sensitive    allow reading/editing credential-like paths such as .env or *.pem
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
   --no-bash-sandbox    disable KERN_BASH_SANDBOX for this run
-  --max-steps <n>      maximum model steps per turn (default 40)
+  --max-steps <n>      maximum model steps per turn (default 100)
   --keychain           opt in to OS keychain fallback/save for provider keys
   --no-keychain        disable KERN_KEYCHAIN for this run
   --doctor             check provider/config/permissions/model list/sandbox/redaction

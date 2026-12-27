@@ -83,7 +83,7 @@ def build_kern_args(
     provider: str | None = None,
     model: str | None = None,
     mode: str = "auto",
-    max_steps: int = 40,
+    max_steps: int = 100,
     allow_sensitive: bool = False,
     effort: str | None = None,
     json_output: bool = True,

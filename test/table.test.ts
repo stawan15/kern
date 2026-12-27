@@ -10,7 +10,7 @@ const sampleLines = [
   "| Area | Files | Responsibility |",
   "| --- | --- | --- |",
   "| CLI & config | `src/args.ts`, `src/cli.ts`, `src/config.ts` | Flag parsing (--provider, --model, --base-url, --max-steps, -p, --no-tui, --continue, plan mode), env-var resolution, and dispatch to one of three UIs. |",
-  "| Agent loop | `src/agent/loop.ts`, `src/agent/prompt.ts` | Multi-step loop: stream model → run tool calls → feed results back → repeat until final text or `maxSteps` (default 40) |",
+  "| Agent loop | `src/agent/loop.ts`, `src/agent/prompt.ts` | Multi-step loop: stream model → run tool calls → feed results back → repeat until final text or `maxSteps` (default 100) |",
   "| Terminal UI | `src/terminal/tui.ts` (biggest file, 1236 lines), `transcript.ts`, `ansi.ts`, `style.ts` | Antigravity-inspired full-screen alt-screen TUI with block `>_` mark, markdown streaming, mouse wheel scroll, resize reflow |",
 ];
 
