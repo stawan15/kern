@@ -774,6 +774,18 @@ written (regardless of key length).
 - The project `AGENTS.md` in the current workspace is loaded into the system
   prompt (up to 12,000 characters).
 
+## Landing page
+
+The static product/install page lives in `site/` (no build step, no external
+fonts or third-party runtime requests). Preview it locally with:
+
+```sh
+python3 -m http.server -d site 8080
+# open http://127.0.0.1:8080/
+```
+
+Files: `site/index.html`, `site/styles.css`, `site/script.js` and brand/OG
+assets in `site/assets/`.
 ## Development
 
 ```sh

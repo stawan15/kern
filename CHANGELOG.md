@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Static product landing page under `site/` (feature overview, install
+  one-liners with copy buttons, benchmark caveats, responsive/accessible dark
+  TUI-inspired design, self-contained assets and Open Graph image; no build
+  step or third-party requests).
 - Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
   architecture, validates versions, resolves the latest or requested release
   tag, downloads the asset plus `SHA256SUMS` via authenticated `gh` with a
