@@ -42,6 +42,9 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
   `/compact`, `/help`, `/clear`, and `/exit`/`/quit`.
 - `--doctor` diagnostics for config, permissions, provider/model list,
   sandbox, keychain opt-in, and redaction.
+- Benchmark scaffolding: `--json` headless result output, deterministic local
+  mock-provider harness benchmark, SWE-bench local/Docker prediction adapter
+  with metrics, and a Harbor/Terminal-Bench installed-agent adapter.
 - Release prep: CHANGELOG/release notes, maintainer checklist,
   cross-platform artifact build script, and tag-triggered GitHub release
   workflow with SHA-256 checksums.

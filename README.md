@@ -94,6 +94,10 @@ One-shot, pipe-friendly mode (final answer on stdout, tool activity on stderr):
 bun run src/cli.ts -p "summarize this repo"
 ```
 
+Add `--json` with `-p` to get one machine-readable result object (text, usage,
+steps, tool events, errors, retries) for scripts and benchmarks; see
+`benchmarks/README.md`.
+
 Build a standalone binary for the current platform:
 
 ```sh
@@ -288,6 +292,7 @@ kern -p "prompt" [options]
 | `--keychain` | opt in to OS keychain fallback when env keys are missing; saves keys entered in the provider menu |
 | `--no-keychain` | disable `KERN_KEYCHAIN` for this run |
 | `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
+| `--json` | with `-p/--print`, print one machine-readable JSON result object to stdout |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
 
@@ -564,6 +569,20 @@ Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
 - `assets/logo.svg` / `assets/logo.png` - horizontal lockup for README and docs
 - `assets/logo-mark.svg` / `assets/logo-mark.png` - square terminal mark
 - `assets/logo.txt` - plain-text mark
+
+## Benchmarking
+
+Kern includes benchmark scaffolding under `benchmarks/`:
+
+- `bun run benchmark:local` — deterministic local mock-provider harness
+  overhead benchmark (startup/tool loops/token accounting) using `--json`.
+- `benchmarks/swebench/run.ts` — SWE-bench predictions adapter for local
+  checkouts or Docker images, with per-task metrics.
+- `benchmarks/harbor/kern_agent.py` — Harbor adapter for Terminal-Bench 2.x
+  containers.
+
+See `benchmarks/README.md` for commands, task formats, fairness checklist, and
+limitations. `kern -p "..." --json` emits machine-readable headless results.
 
 ## Modes and tools
 

@@ -204,6 +204,7 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_BASH_SANDBOX");
     expect(help.stdout).toContain("--doctor");
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
+    expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
@@ -278,6 +279,93 @@ describe("CLI", () => {
     expect(result.stderr).toContain("note.txt");
     expect(await fs.readFile(path.join(workspace, "note.txt"), "utf8")).toBe("from model\n");
     expect(requests).toHaveLength(2);
+  });
+
+  test("headless -p --json returns machine-readable result with usage and tool events", async () => {
+    requests = [];
+    mode = "tool";
+    const workspace = path.join(tmpRoot, "ws-json");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(["-p", "write a note", "--json", ...baseArgs()], {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1" },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stderr).toBe("");
+    const lines = result.stdout.trim().split("\n");
+    expect(lines).toHaveLength(1);
+    const payload = JSON.parse(lines[0]!) as {
+      ok: boolean;
+      exitCode: number;
+      text: string;
+      usage: { inputTokens?: number; outputTokens?: number };
+      durationMs: number;
+      steps: number;
+      tools: number;
+      toolEvents: Array<{ name: string; target: string; ok: boolean }>;
+      errors: string[];
+      retries: unknown[];
+    };
+    expect(payload).toMatchObject({
+      ok: true,
+      exitCode: 0,
+      text: "OK from mock after tool",
+      usage: { inputTokens: 11, outputTokens: 4 },
+      steps: 2,
+      tools: 1,
+      errors: [],
+      retries: [],
+    });
+    expect(payload.durationMs).toBeGreaterThanOrEqual(0);
+    expect(payload.toolEvents).toHaveLength(1);
+    expect(payload.toolEvents[0]).toMatchObject({ name: "write", target: "note.txt", ok: true });
+    expect(await fs.readFile(path.join(workspace, "note.txt"), "utf8")).toBe("from model\n");
+    expect(result.stdout).not.toContain("kern-secret-key");
+  });
+
+  test("headless -p --json reports retries and configuration errors as JSON", async () => {
+    requests = [];
+    mode = "text";
+    transientFailures = 1;
+    try {
+      const retried = await runCli(["-p", "retry", "--json", ...baseArgs()], {
+        env: {
+          KERN_API_KEY: "kern-secret-key",
+          KERN_RETRY_DELAY_MS: "1",
+          KERN_MAX_RETRIES: "1",
+          KERN_HEADER_TIMEOUT_MS: "2000",
+          KERN_CHUNK_TIMEOUT_MS: "2000",
+        },
+      });
+      expect(retried.code).toBe(0);
+      expect(retried.stderr).toBe("");
+      const payload = JSON.parse(retried.stdout.trim()) as {
+        ok: boolean;
+        errors: string[];
+        retries: Array<{ attempt: number; reason: string }>;
+      };
+      expect(payload.ok).toBe(true);
+      expect(payload.errors).toEqual([]);
+      expect(payload.retries).toHaveLength(1);
+      expect(payload.retries[0]).toMatchObject({ attempt: 1 });
+      expect(payload.retries[0]?.reason).toContain("503");
+    } finally {
+      transientFailures = 0;
+    }
+
+    const missing = await runCli(["-p", "hi", "--json"], {
+      env: { KERN_CONFIG_DIR: path.join(tmpRoot, "config-json-missing") },
+    });
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toBe("");
+    const payload = JSON.parse(missing.stdout.trim()) as {
+      ok: boolean;
+      exitCode: number;
+      errors: string[];
+    };
+    expect(payload.ok).toBe(false);
+    expect(payload.exitCode).toBe(1);
+    expect(payload.errors[0]).toContain("no provider configured");
   });
 
   test("headless -p sends --effort and resolves custom providers.json entries", async () => {

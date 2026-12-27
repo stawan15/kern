@@ -314,6 +314,7 @@ export async function main(argv: string[]): Promise<number> {
         toolStyle: stderrStyle,
         out: process.stdout,
         err: process.stderr,
+        ...(options.json ? { json: true } : {}),
       });
     }
 
@@ -388,7 +389,24 @@ export async function main(argv: string[]): Promise<number> {
       runtime,
     });
   } catch (error) {
-    process.stderr.write(`error: ${sanitizeTerminalText(errorMessage(error))}\n`);
+    const message = sanitizeTerminalText(errorMessage(error));
+    if (options.json && options.print !== undefined) {
+      const result = {
+        ok: false,
+        exitCode: 1,
+        text: "",
+        usage: {},
+        durationMs: 0,
+        steps: 0,
+        tools: 0,
+        toolEvents: [],
+        errors: [message],
+        retries: [],
+      };
+      process.stdout.write(`${JSON.stringify(result)}\n`);
+      return 1;
+    }
+    process.stderr.write(`error: ${message}\n`);
     return 1;
   }
 }
