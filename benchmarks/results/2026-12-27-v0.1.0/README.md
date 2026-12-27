@@ -1,8 +1,9 @@
 # Benchmark results — 2026-12-27
 
 Recorded results for Kern `0.1.0` (`main` at `a651fc0`, including the
-default max-steps increase to 100). Model/provider for every run:
-`opencode-go/deepseek-v4.1-flash` (OpenCode Go, `--provider opencode-go`).
+default max-steps increase to 100). Model/provider for the Harbor and
+SWE-bench runs: `opencode-go/deepseek-v4.1-flash` (OpenCode Go, `--provider
+opencode-go`). The local harness run uses a deterministic local mock provider.
 No API keys or secrets are stored in this directory; run commands used
 environment variables.
 
@@ -12,7 +13,7 @@ environment variables.
 | --- | --- | --- |
 | Local mock-provider harness | 3 scenarios × 5 trials, compiled `dist/kern` | all ok; median 24–27 ms |
 | Terminal-Bench 2.0 | 5-task subset, baseline (max steps 40) | Harbor mean **0.50** (2×1.0, 2×0.0, 1 env error) |
-| Terminal-Bench 2.0 | same 5-task subset, max steps 100 | Harbor mean **0.60** (3×1.0, 2×0.0, 1 AgentTimeoutError) |
+| Terminal-Bench 2.0 | same 5-task subset, max steps 100 + env timeout multiplier 3 | Harbor mean **0.60** (3×1.0 incl. one AgentTimeoutError, 2×0.0) |
 | SWE-bench Lite | deterministic 10-task subset, max steps 100 | official evaluator: **8 / 10 resolved (80%)** |
 
 ## Terminal-Bench 2.0 (Harbor 0.31.0)
@@ -33,7 +34,7 @@ Baseline (`--ak max_steps` default 40):
 | video-processing | 0.0 | hit 40-step cap | — |
 | overfull-hbox | exception | EnvironmentStartTimeoutError (600s) | — |
 
-After raising the default step budget to 100 (MR !25), with
+Rerun after raising the default step budget to 100 (MR !25), also with
 `--environment-build-timeout-multiplier 3`:
 [`terminal-bench-2-subset5-maxsteps100.json`](terminal-bench-2-subset5-maxsteps100.json)
 
@@ -50,10 +51,14 @@ Run time: 47m10s baseline, 47m30s rerun. Notes:
 - `overfull-hbox` baseline timed out starting the environment while SWE-bench
   images were also being pulled; rerun with the build timeout multiplier
   produced reward 1.0 but ended with `AgentTimeoutError`.
-- `make-mips-interpreter` and `video-processing` hit the step cap rather than
-  producing a completed answer; raising the cap from 40→100 improved the
-  Harbor mean from 0.50→0.60 but did not solve them. Further gains would need
-  a larger step/time budget or a stronger model (not run here).
+- **Comparison caveat:** the rerun changed two variables (max steps 40→100 and
+  environment build timeout multiplier 1→3). The Harbor mean 0.50→0.60
+  reflects `overfull-hbox` recovering from `EnvironmentStartTimeoutError`
+  (null reward) to reward 1.0 with `AgentTimeoutError`; it does not isolate
+  the effect of the step-cap increase. `build-pov-ray` and `circuit-fibsqrt`
+  were already resolved at 40 steps, while `make-mips-interpreter` and
+  `video-processing` still hit the 100-step cap. Further gains would need a
+  larger step/time budget or a stronger model (not run here).
 
 ## SWE-bench Lite subset (10 tasks)
 
