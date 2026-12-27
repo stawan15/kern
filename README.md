@@ -588,8 +588,8 @@ summary (turns, tokens in/out, cache and elapsed time); resuming a session
 shows a Session card. The footer's compact `ctx` label shows percentage of a
 known context limit (or estimated tokens when the limit is unknown) and
 refreshes after turns, compaction, resume, clear and provider/model changes.
-It turns yellow near the auto-compact threshold (85%) and red near the full
-window (95%). The multiline input box grows
+It turns yellow at 85% (the auto-compact threshold) and red at 95% of the
+window whenever a limit is known, even with `KERN_AUTO_COMPACT=0`. The multiline input box grows
 up to four rows; a draft with newlines pushes the top of the transcript area up
 and keeps the cursor row visible. GFM pipe tables render as aligned
 box-drawing previews with wrapped cells and column alignment; when the terminal

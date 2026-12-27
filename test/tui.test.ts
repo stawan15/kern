@@ -412,6 +412,11 @@ test("renderTuiFrame shows compact context usage and busy elapsed time in the fo
     }),
   );
   expect(critical.lines[23]).toContain("\x1b[31mctx 97%");
+  const plainTone = renderTuiFrame(
+    frameOptions(model, { info: { ...info, context: "ctx 97%", contextTone: "err" } }),
+  );
+  expect(plainTone.lines[23]).toContain("ctx 97%");
+  expect(plainTone.lines[23]).not.toContain("\x1b");
 
   const narrow = renderTuiFrame(
     frameOptions(model, { width: 42, info: { ...info, context: "ctx 12%" } }),

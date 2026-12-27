@@ -33,23 +33,33 @@ export function formatContextUsage(used: number, limit?: number): string {
   return `${usedText} / ${formatTokenAmount(limit)} (${percent}%)`;
 }
 
+const AUTO_COMPACT_PERCENT = 85;
+const CONTEXT_FULL_PERCENT = 95;
+
+function contextPercent(used: number, limit?: number): number | undefined {
+  if (!limit || !Number.isFinite(limit) || limit <= 0) return undefined;
+  return Math.max(0, Math.min(100, Math.round((used / limit) * 100)));
+}
+
 /** Compact footer/header label for estimated context usage. */
 export function formatContextCompact(used: number, limit?: number): string {
-  if (limit && Number.isFinite(limit) && limit > 0) {
-    const percent = Math.max(0, Math.min(100, Math.round((used / limit) * 100)));
-    return `ctx ${percent}%`;
-  }
+  const percent = contextPercent(used, limit);
+  if (percent !== undefined) return `ctx ${percent}%`;
   return `ctx ~${formatTokenAmount(Math.max(0, used))}`;
 }
 
 export type ContextUsageTone = "warn" | "err";
 
-/** Footer tone for context usage: warn near auto-compact (85%), err near full (95%). */
+/**
+ * Footer tone for context usage, derived from the same rounded percentage
+ * shown in the label: warn at 85% (the auto-compact threshold), err at 95%.
+ * Warning is independent of whether auto-compaction is enabled.
+ */
 export function contextUsageTone(used: number, limit?: number): ContextUsageTone | undefined {
-  if (!limit || !Number.isFinite(limit) || limit <= 0) return undefined;
-  const ratio = used / limit;
-  if (ratio >= 0.95) return "err";
-  if (ratio >= 0.85) return "warn";
+  const percent = contextPercent(used, limit);
+  if (percent === undefined) return undefined;
+  if (percent >= CONTEXT_FULL_PERCENT) return "err";
+  if (percent >= AUTO_COMPACT_PERCENT) return "warn";
   return undefined;
 }
 
@@ -71,5 +81,5 @@ export function shouldAutoCompact(
   enabled = true,
 ): boolean {
   if (!enabled || !limit || !Number.isFinite(limit) || limit <= 0) return false;
-  return messageCount > 4 && used >= limit * 0.85;
+  return messageCount > 4 && used >= limit * (AUTO_COMPACT_PERCENT / 100);
 }
