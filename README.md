@@ -18,7 +18,47 @@ no update checks.
 - [Bun](https://bun.sh) 1.3+ (developed on Bun 1.4) for running from source and
   building; prebuilt release binaries are standalone and do not need Bun.
 
-## Install a prebuilt binary
+## Install
+
+### Quick install (macOS and Linux)
+
+From a clone of the repository:
+
+```sh
+./scripts/install.sh            # install the latest release
+./scripts/install.sh v0.1.0     # or a specific version (0.1.0 also works)
+```
+
+If the repository is private, download the installer with an authenticated
+GitHub CLI and run it only if the download succeeds:
+
+```sh
+script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
+gh api "repos/stawan15/kern/contents/scripts/install.sh?ref=main" \
+  -H "Accept: application/vnd.github.raw" > "$script" && sh "$script"
+rm -f "$script"
+```
+
+For a public fork, download and run with the fork's repo override:
+
+```sh
+script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1
+curl -fsSL https://raw.githubusercontent.com/<owner>/kern/main/scripts/install.sh -o "$script" \
+  && KERN_REPO=<owner>/kern sh "$script"
+rm -f "$script"
+```
+
+The installer detects macOS/Linux and arm64/x64, downloads the release binary
+and `SHA256SUMS` (using authenticated `gh` when available with a `curl`
+fallback), verifies the SHA-256 checksum, smoke-tests the downloaded binary
+against the requested version, then atomically installs `kern` into
+`~/.local/bin` (override with `KERN_INSTALL_DIR=/path`), and prints a PATH hint
+if needed. Pass a version as the first argument or via `KERN_VERSION=v0.1.0`;
+use `KERN_REPO=<owner>/kern` for fork clones. Versions must be
+`vMAJOR.MINOR.PATCH` (or bare `MAJOR.MINOR.PATCH`). Windows uses the manual
+steps below.
+
+### Manual prebuilt binaries
 
 GitHub releases for `v*` tags attach standalone binaries and `SHA256SUMS`:
 

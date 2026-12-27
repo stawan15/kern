@@ -6,6 +6,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
+  architecture, validates versions, resolves the latest or requested release
+  tag, downloads the asset plus `SHA256SUMS` via authenticated `gh` with a
+  `curl` fallback using a private temporary directory, verifies SHA-256,
+  smoke-tests the staged binary against the requested version before atomically
+  replacing `~/.local/bin/kern` (override `KERN_INSTALL_DIR`), and prints a
+  PATH hint when needed. Offline POSIX-only tests (skipped on Windows CI) cover
+  gh/curl paths, latest resolution, fallback, checksum mismatch, smoke-test
+  failures preserving an existing install, version normalization and invalid
+  platforms.
+
 ## [0.1.0] - 2026-12-27
 
 First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
