@@ -10,10 +10,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 - TUI experience polish: richer welcome card with quick-start hints, compact
   context-usage label in the footer, elapsed time for busy turns, and
-  diff-colored fenced code blocks in the transcript.
+  diff-colored fenced code blocks in the transcript, and warning tones on the
+  context label near the limit.
 - `/export [path]` command (TUI and plain scrollback): writes a redacted
   Markdown transcript inside the workspace (default
-  \`kern-transcript-<session>.md\`, new files 0600, workspace/sensitive-path
+  \`kern-transcript-<session>.md\`, written 0600, workspace/sensitive-path
   checks enforced).
 - Tool harness upgrades: JSON-schema argument validation before execution
   (types, required fields, nested arrays/objects, unknown keys), `read` now
