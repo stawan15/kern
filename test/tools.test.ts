@@ -121,7 +121,71 @@ describe("read / write / edit tools", () => {
     await fs.writeFile(path.join(workspace, "bin.dat"), Buffer.from([0, 1, 2, 3]));
     expect((await executeTool("read", { path: "bin.dat" }, ctx)).content).toContain("binary");
     await fs.mkdir(path.join(workspace, "dir"));
-    expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("not a file");
+    expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("(empty directory: dir)");
+  });
+
+  test("read lists directories sorted, paged and skips sensitive entries", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "b.txt"), "b");
+    await fs.writeFile(path.join(workspace, "a.txt"), "a");
+    await fs.writeFile(path.join(workspace, ".env"), "SECRET=1");
+    await fs.writeFile(path.join(workspace, ".env.example"), "EXAMPLE=1");
+    await fs.mkdir(path.join(workspace, "zdir"));
+
+    const listing = await executeTool("read", { path: "." }, ctx);
+    expect(listing.isError).toBeFalsy();
+    expect(listing.content).toContain("directory . (4 entries):");
+    expect(listing.content).toContain(".env.example\na.txt\nb.txt\nzdir/");
+    expect(listing.content).not.toContain("\n.env\n");
+    expect(listing.content).toContain("skipped 1 sensitive credential entry");
+    expect(listing.meta).toMatchObject({ entries: 4, shown: 4, skippedSensitive: 1 });
+
+    const paged = await executeTool("read", { path: ".", offset: 2, limit: 1 }, ctx);
+    expect(paged.isError).toBeFalsy();
+    expect(paged.content).toContain("directory . (4 entries):\na.txt");
+    expect(paged.content).toContain("showing 1 of 4 entries");
+    expect(paged.meta).toMatchObject({ entries: 4, shown: 1 });
+
+    const beyond = await executeTool("read", { path: ".", offset: 99 }, ctx);
+    expect(beyond.content).toContain("no entries at offset 99");
+
+    const allowed = await executeTool("read", { path: "." }, { ...ctx, allowSensitive: true });
+    expect(allowed.content).toContain(".env\n");
+    expect(allowed.meta).toMatchObject({ entries: 5, shown: 5 });
+
+    const display = describeTool("read", { path: "." }, listing, 4);
+    expect(display.detail).toBe("4 entries");
+  });
+
+  test("validates tool arguments against advertised JSON schemas", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const unknown = await executeTool("read", { path: "a.txt", extra: true }, ctx);
+    expect(unknown.isError).toBe(true);
+    expect(unknown.content).toContain("extra is not allowed");
+
+    const missing = await executeTool("glob", {}, ctx);
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toContain("pattern is required");
+
+    const wrongType = await executeTool("grep", { pattern: "x", literal: "yes" }, ctx);
+    expect(wrongType.isError).toBe(true);
+    expect(wrongType.content).toContain("literal must be a boolean");
+
+    const nested = await executeTool(
+      "question",
+      { questions: [{ question: "Q", bogus: true }] },
+      ctx,
+    );
+    expect(nested.isError).toBe(true);
+    expect(nested.content).toContain("questions[0].bogus is not allowed");
+
+    const badArrayItem = await executeTool(
+      "question",
+      { questions: [{ question: "Q", options: [{ label: 4 }] }] },
+      ctx,
+    );
+    expect(badArrayItem.isError).toBe(true);
+    expect(badArrayItem.content).toContain("questions[0].options[0].label must be a string");
   });
 
   test("edit replaces a unique occurrence and reports counts", async () => {
@@ -354,6 +418,36 @@ describe("bash tool", () => {
     const bad = await executeTool("bash", { command: "echo hi", timeout_ms: 10 }, ctx);
     expect(bad.isError).toBe(true);
     expect(bad.content).toContain("between");
+  });
+
+  test("bash supports a workspace-confined workdir and preserves KERN_WORKSPACE", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.mkdir(path.join(workspace, "sub"));
+    await fs.writeFile(path.join(workspace, "sub", "marker.txt"), "sub-marker\n");
+    const result = await executeTool(
+      "bash",
+      {
+        command: `bun -e "console.log(await Bun.file('marker.txt').text()); console.log(process.env.KERN_WORKSPACE)"`,
+        workdir: "sub",
+      },
+      ctx,
+    );
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContain("sub-marker");
+    expect(result.content).toContain(workspace);
+
+    const escaped = await executeTool("bash", { command: "echo hi", workdir: "../outside" }, ctx);
+    expect(escaped.isError).toBe(true);
+    expect(escaped.content).toContain("outside the workspace");
+
+    await fs.writeFile(path.join(workspace, "file.txt"), "x");
+    const notDir = await executeTool("bash", { command: "echo hi", workdir: "file.txt" }, ctx);
+    expect(notDir.isError).toBe(true);
+    expect(notDir.content).toContain("not a directory");
+
+    const blank = await executeTool("bash", { command: "echo hi", workdir: "   " }, ctx);
+    expect(blank.isError).toBe(true);
+    expect(blank.content).toContain("must not be empty");
   });
 
   test("caps very large output", async () => {
@@ -910,6 +1004,30 @@ describe("grep and glob search tools", () => {
   });
 });
 
+  test("grep literal mode treats regex characters as plain text", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "ops.txt"), "a+b=1\nC++ compiler\nvalue.2\n");
+    const literal = await executeTool("grep", { pattern: "a+b", literal: true }, ctx);
+    expect(literal.isError).toBeFalsy();
+    expect(literal.content).toBe("ops.txt:1: a+b=1");
+    expect(literal.meta).toMatchObject({ literal: true, matches: 1 });
+
+    const special = await executeTool("grep", { pattern: "C++", literal: true }, ctx);
+    expect(special.isError).toBeFalsy();
+    expect(special.content).toContain("C++ compiler");
+
+    const regex = await executeTool("grep", { pattern: "value.2" }, ctx);
+    expect(regex.isError).toBeFalsy();
+    expect(regex.meta).toMatchObject({ literal: false });
+
+    const invalid = await executeTool("grep", { pattern: "C++" }, ctx);
+    expect(invalid.isError).toBe(true);
+    expect(invalid.content).toContain("invalid regex");
+
+    const ignoreCase = await executeTool("grep", { pattern: "c++", literal: true, ignore_case: true }, ctx);
+    expect(ignoreCase.content).toContain("C++ compiler");
+  });
+
 describe("bash sandbox wrapper", () => {
   test("builds sandbox-exec and bwrap launches and errors clearly when unavailable", () => {
     const workspaceReal = realpathSync(workspace);
@@ -928,6 +1046,11 @@ describe("bash sandbox wrapper", () => {
     expect(linux.args).toContain("KERN_SANDBOXED");
     expect(linux.args.slice(-3)).toEqual(["/bin/sh", "-c", "bun test"]);
     expect(linux.args).toContain(workspaceReal);
+
+    const subCwd = path.join(workspace, "sub");
+    const subLaunch = createSandboxLaunch("bun test", workspace, "linux", () => "/usr/bin/bwrap", subCwd);
+    expect(subLaunch.args[subLaunch.args.indexOf("--chdir") + 1]).toBe(subCwd);
+    expect(subLaunch.args).toContain(workspaceReal);
 
     expect(() => createSandboxLaunch("x", workspace, "darwin", () => null)).toThrow("sandbox-exec");
     expect(() => createSandboxLaunch("x", workspace, "linux", () => null)).toThrow("bwrap");

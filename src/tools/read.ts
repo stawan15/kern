@@ -1,7 +1,8 @@
 import fs from "node:fs/promises";
+import path from "node:path";
 import { clipTextLength } from "../util/format.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
-import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
+import { assertWorkspaceFileAllowed, isSensitivePath } from "../util/sensitive.ts";
 import { optionalInteger, requireString, type Tool, type ToolResult } from "./types.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -12,7 +13,7 @@ export const readTool: Tool = {
   definition: {
     name: "read",
     description:
-      "Read a UTF-8 text file inside the workspace. Returns numbered lines. Use offset and limit to page through large files; copy exact text from here before editing.",
+      "Read a UTF-8 text file inside the workspace, or list a directory. Text files return numbered lines. Use offset and limit to page through large files or directories; copy exact text from here before editing.",
     parameters: {
       type: "object",
       properties: {
@@ -32,7 +33,49 @@ export const readTool: Tool = {
     await assertWorkspaceFileAllowed(ctx.cwd, full, ctx, "read");
 
     const stat = await fs.stat(full);
-    if (!stat.isFile()) throw new Error(`not a file: ${input}`);
+    if (stat.isDirectory()) {
+      const entries = (await fs.readdir(full, { withFileTypes: true })).sort((a, b) =>
+        a.name.localeCompare(b.name),
+      );
+      const root = await fs.realpath(ctx.cwd);
+      const visible: string[] = [];
+      let skippedSensitive = 0;
+      for (const entry of entries) {
+        const entryFull = path.join(full, entry.name);
+        const rel = path.relative(root, entryFull).split(path.sep).join("/");
+        if (!ctx.allowSensitive && isSensitivePath(rel)) {
+          skippedSensitive++;
+          continue;
+        }
+        visible.push(entry.isDirectory() ? `${entry.name}/` : entry.name);
+      }
+      const total = visible.length;
+      const shown = visible.slice(offset - 1, offset - 1 + limit);
+      const notes: string[] = [];
+      if (shown.length < total && offset - 1 < total) {
+        notes.push(`... showing ${shown.length} of ${total} entries`);
+      }
+      if (skippedSensitive > 0) {
+        notes.push(
+          `... skipped ${skippedSensitive} sensitive credential ${skippedSensitive === 1 ? "entry" : "entries"} (pass --allow-sensitive to include them)`,
+        );
+      }
+      let content =
+        shown.length > 0
+          ? `directory ${input} (${total} entries):\n${shown.join("\n")}`
+          : offset - 1 >= total && total > 0
+            ? `(no entries at offset ${offset}; directory has ${total} entries)`
+            : `(empty directory: ${input})`;
+      if (notes.length > 0) content += `\n${notes.join("\n")}`;
+      if (content.length > MAX_OUTPUT_CHARS) {
+        content = clipTextLength(content, MAX_OUTPUT_CHARS) + "\n... output truncated (narrow with offset/limit)";
+      }
+      return {
+        content,
+        meta: { entries: total, shown: shown.length, ...(skippedSensitive > 0 ? { skippedSensitive } : {}) },
+      };
+    }
+    if (!stat.isFile()) throw new Error(`not a file or directory: ${input}`);
     if (stat.size > MAX_BYTES) throw new Error(`file is too large (${stat.size} bytes): ${input}`);
 
     const text = await fs.readFile(full, "utf8");
