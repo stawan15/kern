@@ -43,7 +43,9 @@ turn; use `--no-session` for isolated benchmark tasks unless testing sessions.
 ```
 
 Fields are additive; `usage` values are provider-reported and may be missing
-on errors. The existing plain `-p` output remains the default.
+on errors. Thrown agent errors and pre-run configuration errors also emit a
+single JSON object with `ok: false`, `exitCode: 1`, and a sanitized `errors`
+array. The existing plain `-p` output remains the default.
 
 ## Local harness overhead benchmark
 
@@ -158,19 +160,20 @@ the JSON result.
 
 Prerequisites: Docker, Harbor installed (`uv tool install harbor` or
 `pip install harbor`), and a Linux binary built with `bun run release:artifacts`.
-Run from the Kern repository root so the `benchmarks.harbor.kern_agent` import
-path resolves. Harbor CLI flag names vary slightly across versions; check
-`harbor run --help` (use `--agent-import-path ...` or short `-a ...` for custom
-agents, and the dataset identifier for your installed Harbor version).
+Set `PYTHONPATH="$PWD"` (or install the repo in editable mode) so the
+`benchmarks.harbor.kern_agent` import path resolves from Harbor's console
+script. Harbor CLI flag names vary slightly across versions; check
+`harbor run --help` (`--agent`/`-a` with `module.path:Class`, or
+`--agent-import-path` on versions that expose it, and the dataset identifier
+for your installed Harbor version).
 
 ```sh
 export OPENAI_API_KEY=...
-harbor run --dataset terminal-bench@2.0 \
-  --agent-import-path benchmarks.harbor.kern_agent:KernAgent \
+PYTHONPATH="$PWD" harbor run --dataset terminal-bench@2.0 \
+  --agent benchmarks.harbor.kern_agent:KernAgent \
   --model openai/gpt-5 \
   --ak binary_path="$PWD/dist/release/kern-linux-x64" \
-  --ak max_steps=40 \
-  --ae OPENAI_API_KEY="$OPENAI_API_KEY"
+  --ak max_steps=40
 ```
 
 Useful `--ak` arguments: `binary_path`, `provider`, `model`, `mode`
@@ -178,9 +181,17 @@ Useful `--ak` arguments: `binary_path`, `provider`, `model`, `mode`
 can supply the binary path via environment instead. Harbor model slugs are
 mapped as `provider/model` (aliases include `google` → `gemini`, `opencode` →
 `opencode-go`); unknown providers such as `bedrock/...` require
-`--ak provider=custom` plus `--ae KERN_BASE_URL=...` and `--ae KERN_API_KEY=...`
-to use a custom OpenAI-compatible endpoint. API keys/endpoints are forwarded
-with `--ae` into the task environment; keep them out of command logs.
+`--ak provider=custom` plus `KERN_BASE_URL`/`KERN_API_KEY` in the host
+environment to use a custom OpenAI-compatible endpoint.
+
+Provider credentials and `KERN_BASE_URL` are read from the **host environment**
+(the adapter maps the resolved provider's env names and passes them into the
+task container via exec env, so secrets do not appear in CLI argv). Do not put
+API keys in `--ae KEY=VALUE` arguments if avoidable: Harbor would expose them
+in process argv and may store `--ae` values in plaintext job files. If your
+Harbor setup requires `--ae`, the adapter also reads those values, but prefer
+exporting the provider key in your shell (for example `export
+OPENAI_API_KEY=...` or `export KERN_API_KEY=...` for custom providers).
 
 Notes:
 
@@ -191,8 +202,9 @@ Notes:
   verify current Terminal-Bench submission requirements before submitting
   scores to a leaderboard.
 - The Harbor engine, Docker images, and real provider calls are not exercised
-  by the repository's unit tests. Only the pure helpers have a standard-library
-  Python test (`python3 -m unittest benchmarks.harbor.test_kern_args`).
+  by the repository's unit tests. Pure helpers and the adapter lifecycle
+  (with stubbed Harbor modules) have standard-library Python tests:
+  `python3 -m unittest benchmarks.harbor.test_kern_args benchmarks.harbor.test_kern_agent`.
 
 ## Fairness checklist
 

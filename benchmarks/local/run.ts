@@ -1,7 +1,9 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { sanitizeTerminalText } from "../../src/util/format.ts";
 import { VERSION } from "../../src/version.ts";
+import { runProcess } from "../shared/process.ts";
 
 export const LOCAL_SCENARIOS = ["text", "write", "tool-loop"] as const;
 export type LocalScenario = (typeof LOCAL_SCENARIOS)[number];
@@ -34,9 +36,84 @@ export interface LocalBenchmarkResult {
   scenarios: LocalScenarioSummary[];
 }
 
+interface LocalJsonPayload {
+  ok: boolean;
+  text: string;
+  usage: { inputTokens?: number; outputTokens?: number; cacheReadTokens?: number };
+  toolEvents: Array<{ name: string; ok?: boolean }>;
+  errors: string[];
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/** Runtime validation for Kern's `--json` headless result object. */
+export function validateLocalPayload(value: unknown): {
+  payload?: LocalJsonPayload;
+  error?: string;
+} {
+  if (!isPlainObject(value)) return { error: "Kern JSON result is not an object" };
+  if (typeof value.ok !== "boolean") return { error: "Kern JSON result ok must be a boolean" };
+  if (typeof value.text !== "string") return { error: "Kern JSON result text must be a string" };
+  const usage: LocalJsonPayload["usage"] = {};
+  if (value.usage !== undefined) {
+    if (!isPlainObject(value.usage)) return { error: "Kern JSON result usage must be an object" };
+    for (const key of ["inputTokens", "outputTokens", "cacheReadTokens"] as const) {
+      const field = value.usage[key];
+      if (field !== undefined && (typeof field !== "number" || !Number.isFinite(field))) {
+        return { error: `Kern JSON result usage.${key} must be a finite number` };
+      }
+      if (typeof field === "number") usage[key] = field;
+    }
+  }
+  const toolEvents: LocalJsonPayload["toolEvents"] = [];
+  if (value.toolEvents !== undefined) {
+    if (!Array.isArray(value.toolEvents)) {
+      return { error: "Kern JSON result toolEvents must be an array" };
+    }
+    for (const event of value.toolEvents) {
+      if (!isPlainObject(event)) return { error: "Kern JSON toolEvents entries must be objects" };
+      if (typeof event.name !== "string") {
+        return { error: "Kern JSON toolEvents[].name must be a string" };
+      }
+      if (event.ok !== undefined && typeof event.ok !== "boolean") {
+        return { error: "Kern JSON toolEvents[].ok must be a boolean" };
+      }
+      toolEvents.push({ name: event.name, ...(typeof event.ok === "boolean" ? { ok: event.ok } : {}) });
+    }
+  }
+  let errors: string[] = [];
+  if (value.errors !== undefined) {
+    if (!Array.isArray(value.errors) || !value.errors.every((entry) => typeof entry === "string")) {
+      return { error: "Kern JSON result errors must be an array of strings" };
+    }
+    errors = [...value.errors];
+  }
+  return { payload: { ok: value.ok, text: value.text, usage, toolEvents, errors } };
+}
+
+function parseLocalPayload(stdout: string): { payload?: LocalJsonPayload; error?: string } {
+  const lines = stdout.trim().split("\n").filter(Boolean);
+  if (lines.length === 0) return { error: "Kern produced no JSON output" };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(lines.at(-1) ?? "");
+  } catch (error) {
+    return {
+      error: `invalid JSON output: ${error instanceof Error ? error.message : String(error)}`,
+    };
+  }
+  return validateLocalPayload(parsed);
+}
+
+function cleanLine(value: string): string {
+  return sanitizeTerminalText(value).replace(/[\r\n\t]+/g, " ").trim();
+}
+
 interface MockResponse {
   ok: boolean;
-  exitCode: number;
+  exitCode: number | null;
   timedOut: boolean;
   durationMs: number;
   requests: number;
@@ -158,73 +235,61 @@ async function runTrial(opts: {
     "-p",
     PROMPTS[opts.scenario],
   ];
-  const started = performance.now();
-  const proc = Bun.spawn([...opts.command, ...args], {
-    cwd: workspace,
-    env: childEnv(opts.configDir),
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  let timedOut = false;
-  const timer = setTimeout(() => {
-    timedOut = true;
-    proc.kill();
-  }, opts.timeoutMs);
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
-    const durationMs = performance.now() - started;
-    let payload: {
-      ok?: boolean;
-      exitCode?: number;
-      text?: string;
-      usage?: { inputTokens?: number; outputTokens?: number };
-      toolEvents?: Array<{ name?: string; ok?: boolean }>;
-      errors?: string[];
-    } = {};
-    let parseError: string | undefined;
-    try {
-      const lines = stdout.trim().split("\n").filter(Boolean);
-      payload = JSON.parse(lines.at(-1) ?? "") as typeof payload;
-    } catch (error) {
-      parseError = `invalid JSON output: ${error instanceof Error ? error.message : String(error)}`;
-    }
-    const tools = (payload.toolEvents ?? []).map((event) => String(event.name ?? ""));
-    const toolOk = (payload.toolEvents ?? []).every((event) => event.ok !== false);
-    let error = parseError;
-    if (!error) {
-      if (exitCode !== 0 || timedOut) error = timedOut ? "timed out" : `exit code ${exitCode}`;
-      else if (!payload.ok) error = (payload.errors ?? []).join("; ") || "agent reported failure";
-      else if (opts.scenario === "text" && payload.text !== "benchmark ok") {
-        error = `unexpected text: ${String(payload.text)}`;
-      } else if (opts.scenario === "write") {
-        const content = await fs.readFile(path.join(workspace, "bench.txt"), "utf8").catch(() => "");
-        if (tools.join(",") !== "write" || !toolOk || content !== "hello\n") {
-          error = `write scenario check failed (tools=${tools.join(",")} content=${JSON.stringify(content)})`;
-        }
-      } else if (opts.scenario === "tool-loop") {
-        if (tools.join(",") !== "write,read" || !toolOk) {
-          error = `tool-loop scenario check failed (tools=${tools.join(",")})`;
+    const result = await runProcess([...opts.command, ...args], {
+      cwd: workspace,
+      env: childEnv(opts.configDir),
+      timeoutMs: opts.timeoutMs,
+    });
+    const durationMs = result.durationMs;
+    let payload: LocalJsonPayload | undefined;
+    let error: string | undefined;
+    if (result.timedOut) {
+      error = "timed out";
+    } else if (result.error) {
+      error = result.error;
+    } else {
+      const parsed = parseLocalPayload(result.stdout);
+      if (parsed.error) {
+        error = parsed.error;
+      } else {
+        payload = parsed.payload!;
+        const tools = payload.toolEvents.map((event) => event.name);
+        const toolOk = payload.toolEvents.every((event) => event.ok !== false);
+        if (result.exitCode !== 0) {
+          error = `exit code ${String(result.exitCode)}`;
+        } else if (!payload.ok) {
+          error = payload.errors.join("; ") || "agent reported failure";
+        } else if (opts.scenario === "text" && payload.text !== "benchmark ok") {
+          error = `unexpected text: ${String(payload.text)}`;
+        } else if (opts.scenario === "write") {
+          const content = await fs
+            .readFile(path.join(workspace, "bench.txt"), "utf8")
+            .catch(() => "");
+          if (tools.join(",") !== "write" || !toolOk || content !== "hello\n") {
+            error = `write scenario check failed (tools=${tools.join(",")} content=${JSON.stringify(content)})`;
+          }
+        } else if (opts.scenario === "tool-loop") {
+          if (tools.join(",") !== "write,read" || !toolOk) {
+            error = `tool-loop scenario check failed (tools=${tools.join(",")})`;
+          }
         }
       }
     }
+    const toolEvents = payload?.toolEvents ?? [];
     return {
       ok: error === undefined,
-      exitCode,
-      timedOut,
+      exitCode: result.exitCode,
+      timedOut: result.timedOut,
       durationMs,
       requests: opts.requestCount(),
-      usage: payload.usage ?? {},
-      tools,
-      stdout,
-      stderr,
+      usage: payload?.usage ?? {},
+      tools: toolEvents.map((event) => event.name),
+      stdout: result.stdout,
+      stderr: result.stderr,
       ...(error ? { error } : {}),
     };
   } finally {
-    clearTimeout(timer);
     await fs.rm(workspace, { recursive: true, force: true });
   }
 }
@@ -246,6 +311,9 @@ export async function runLocalBenchmark(
   }
   const command = processCommand(options.binary);
   const timeoutMs = options.timeoutMs ?? 60_000;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 3_600_000) {
+    throw new Error("timeoutMs must be a positive integer (max 3600000)");
+  }
   const root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-local-bench-"));
   const configDir = path.join(root, "config");
   await fs.mkdir(configDir, { recursive: true });
@@ -380,7 +448,7 @@ export function formatLocalBenchmark(result: LocalBenchmarkResult): string {
         String(summary.tokens.outputTokens).padEnd(10),
       ].join("  "),
     );
-    if (summary.sampleError) lines.push(`  error: ${summary.sampleError}`);
+    if (summary.sampleError) lines.push(`  error: ${cleanLine(summary.sampleError)}`);
   }
   return lines.join("\n") + "\n";
 }
@@ -440,7 +508,8 @@ if (import.meta.main) {
       process.exitCode = result.ok ? 0 : 1;
     }
   } catch (error) {
-    process.stderr.write(`error: ${error instanceof Error ? error.message : String(error)}\n`);
+    const message = cleanLine(error instanceof Error ? error.message : String(error));
+    process.stderr.write(`error: ${message}\n`);
     process.exitCode = 2;
   }
 }

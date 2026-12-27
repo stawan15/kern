@@ -3,15 +3,15 @@
 Usage (run from the Kern repository root so the relative import path works):
 
     export OPENAI_API_KEY=...
-    harbor run --dataset terminal-bench@2.0 \
-      --agent-import-path benchmarks.harbor.kern_agent:KernAgent \
+    PYTHONPATH="$PWD" harbor run --dataset terminal-bench@2.0 \
+      --agent benchmarks.harbor.kern_agent:KernAgent \
       --model openai/gpt-5 \
-      --ak binary_path=dist/release/kern-linux-x64 \
-      --ae OPENAI_API_KEY=$OPENAI_API_KEY
+      --ak binary_path=dist/release/kern-linux-x64
 
 Kern runs inside the task container with ``--no-session --json``; its JSON
 result is written to ``/logs/agent/kern.json`` and token usage/metadata are
-reported to Harbor's AgentContext.
+reported to Harbor's AgentContext. Provider API keys are read from the host
+environment and passed to the container via exec env (not CLI argv).
 """
 
 from __future__ import annotations
@@ -27,7 +27,12 @@ from harbor.agents.installed.base import BaseInstalledAgent, with_prompt_templat
 from harbor.environments.base import BaseEnvironment
 from harbor.models.agent.context import AgentContext
 
-from benchmarks.harbor.kern_args import build_kern_args, parse_kern_model
+from benchmarks.harbor.kern_args import (
+    build_kern_args,
+    collect_kern_env,
+    parse_kern_model,
+    parse_kern_wrapped_output,
+)
 
 DEFAULT_BINARY_RELATIVE = "dist/release/kern-linux-x64"
 REMOTE_BINARY = "/usr/local/bin/kern"
@@ -102,42 +107,72 @@ class KernAgent(BaseInstalledAgent):
         )
 
     @staticmethod
-    def _apply_json_to_context(context: AgentContext, payload: dict[str, Any]) -> None:
-        usage = payload.get("usage")
-        if isinstance(usage, dict):
-            input_tokens = usage.get("inputTokens")
-            cache_tokens = usage.get("cacheReadTokens")
-            output_tokens = usage.get("outputTokens")
-            if isinstance(input_tokens, int):
-                context.n_input_tokens = input_tokens
-            if isinstance(cache_tokens, int):
-                context.n_cache_tokens = cache_tokens
-            if isinstance(output_tokens, int):
-                context.n_output_tokens = output_tokens
+    def _record_metadata(
+        context: AgentContext,
+        *,
+        payload: dict[str, Any] | None,
+        exit_code: int | None,
+        error: str | None,
+    ) -> None:
+        if payload is not None:
+            usage = payload.get("usage")
+            if isinstance(usage, dict):
+                input_tokens = usage.get("inputTokens")
+                cache_tokens = usage.get("cacheReadTokens")
+                output_tokens = usage.get("outputTokens")
+                if isinstance(input_tokens, int):
+                    context.n_input_tokens = input_tokens
+                if isinstance(cache_tokens, int):
+                    context.n_cache_tokens = cache_tokens
+                if isinstance(output_tokens, int):
+                    context.n_output_tokens = output_tokens
         metadata = dict(context.metadata or {})
-        metadata["kern"] = {
-            "ok": payload.get("ok"),
-            "exitCode": payload.get("exitCode"),
-            "steps": payload.get("steps"),
-            "tools": payload.get("tools"),
-            "durationMs": payload.get("durationMs"),
-            "errors": payload.get("errors", []),
+        kern_meta: dict[str, Any] = {
+            "ok": payload is not None and bool(payload.get("ok")) and error is None,
+            "exitCode": exit_code,
         }
+        if payload is not None:
+            kern_meta.update(
+                {
+                    "steps": payload.get("steps"),
+                    "tools": payload.get("tools"),
+                    "durationMs": payload.get("durationMs"),
+                    "errors": payload.get("errors", []),
+                }
+            )
+        else:
+            kern_meta["errors"] = []
+        if error:
+            kern_meta["error"] = error
+        metadata["kern"] = kern_meta
         context.metadata = metadata
 
     @override
     def populate_context_post_run(self, context: AgentContext) -> None:
-        # Backfill context if the trial logs were synced but parsing in run()
-        # did not happen (for example after a timeout/retry boundary).
-        for candidate in (self.logs_dir / "kern.json", self.logs_dir / "agent" / "kern.json"):
-            try:
-                if candidate.is_file():
-                    payload = json.loads(candidate.read_text(encoding="utf-8"))
-                    if isinstance(payload, dict):
-                        self._apply_json_to_context(context, payload)
-                    return
-            except (OSError, ValueError):
+        metadata = dict(context.metadata or {})
+        if isinstance(metadata.get("kern"), dict):
+            return
+        logs_candidates = (
+            self.logs_dir / "kern.json",
+            self.logs_dir / "agent" / "kern.json",
+        )
+        for candidate in logs_candidates:
+            if not candidate.is_file():
                 continue
+            stderr_path = candidate.with_name("kern.stderr")
+            stderr = stderr_path.read_text(encoding="utf-8", errors="replace") if stderr_path.is_file() else ""
+            raw = candidate.read_text(encoding="utf-8", errors="replace")
+            status_path = candidate.with_name("kern.status")
+            if status_path.is_file():
+                raw = f"KERN_EXIT={status_path.read_text(encoding='utf-8').strip()}\n{raw}"
+            payload, exit_code, error = parse_kern_wrapped_output(raw, stderr)
+            self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)
+            return
+        stderr_path = self.logs_dir / "kern.stderr"
+        if stderr_path.is_file():
+            stderr = stderr_path.read_text(encoding="utf-8", errors="replace")
+            _, exit_code, error = parse_kern_wrapped_output("", stderr)
+            self._record_metadata(context, payload=None, exit_code=exit_code, error=error)
 
     @override
     @with_prompt_template
@@ -165,6 +200,7 @@ class KernAgent(BaseInstalledAgent):
         logs_dir = shlex.quote(str(self.environment_logs_dir))
         stdout_log = shlex.quote(f"{self.environment_logs_dir}/kern.json")
         stderr_log = shlex.quote(f"{self.environment_logs_dir}/kern.stderr")
+        status_log = shlex.quote(f"{self.environment_logs_dir}/kern.status")
 
         with tempfile.TemporaryDirectory(prefix="kern-harbor-") as temp_dir:
             instruction_file = Path(temp_dir) / "instruction.txt"
@@ -175,21 +211,21 @@ class KernAgent(BaseInstalledAgent):
             command=f"chmod 0644 {shlex.quote(REMOTE_INSTRUCTION)}",
         )
 
+        # Always exit 0 so the wrapper can parse Kern's status/JSON; the
+        # actual Kern status is embedded as a marker line and metadata.
         command = (
-            f"mkdir -p {logs_dir}; "
-            f"KERN_CONFIG_DIR=/tmp/kern-config {kern_command} "
-            f"-p \"$(cat {shlex.quote(REMOTE_INSTRUCTION)})\" "
-            f"2> {stderr_log} | tee {stdout_log}"
+            f"mkdir -p {logs_dir}; set +e; "
+            f"{kern_command} -p \"$(cat {shlex.quote(REMOTE_INSTRUCTION)})\" "
+            f"> {stdout_log} 2> {stderr_log}; code=$?; "
+            f"printf '%s' \"$code\" > {status_log}; "
+            f"printf 'KERN_EXIT=%s\\n' \"$code\"; "
+            f"cat {stdout_log}; cat {stderr_log} >&2; exit 0"
         )
-        result = await self.exec_as_agent(environment, command=command)
-        lines = [line for line in (result.stdout or "").strip().splitlines() if line.strip()]
-        if lines:
-            try:
-                payload = json.loads(lines[-1])
-                if isinstance(payload, dict):
-                    self._apply_json_to_context(context, payload)
-            except json.JSONDecodeError:
-                # Keep the raw logs for debugging; metadata reports the issue.
-                metadata = dict(context.metadata or {})
-                metadata["kern"] = {"parseError": "invalid JSON result from kern"}
-                context.metadata = metadata
+        host_env = {**os.environ, **self.extra_env}
+        exec_env = collect_kern_env(provider, host_env)
+        exec_env["KERN_CONFIG_DIR"] = "/tmp/kern-config"
+        result = await self.exec_as_agent(environment, command=command, env=exec_env)
+        payload, exit_code, error = parse_kern_wrapped_output(
+            result.stdout or "", result.stderr or ""
+        )
+        self._record_metadata(context, payload=payload, exit_code=exit_code, error=error)

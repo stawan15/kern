@@ -3,11 +3,18 @@ import { spawnSync } from "node:child_process";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { formatLocalBenchmark, runLocalBenchmark } from "../benchmarks/local/run.ts";
 import {
+  formatLocalBenchmark,
+  runLocalBenchmark,
+  validateLocalPayload,
+} from "../benchmarks/local/run.ts";
+import { runProcess } from "../benchmarks/shared/process.ts";
+import {
+  buildDockerCaptureScript,
   parseSwebenchTasks,
   runSwebenchTasks,
   validateDockerEnvNames,
+  validateSwebenchOptions,
 } from "../benchmarks/swebench/run.ts";
 import { VERSION } from "../src/version.ts";
 
@@ -45,6 +52,100 @@ test("local harness benchmark runs mock scenarios and reports metrics", async ()
   const table = formatLocalBenchmark(result);
   expect(table).toContain("tool-loop");
   expect(table).not.toMatch(/[^\x20-\x7e\n]/);
+});
+
+test("local benchmark validates --json payload shape and option/timeout errors", async () => {
+  expect(validateLocalPayload({ ok: true, text: "hi" })).toMatchObject({
+    payload: { ok: true, text: "hi", toolEvents: [], errors: [] },
+  });
+  expect(validateLocalPayload(null).error).toContain("not an object");
+  expect(validateLocalPayload([]).error).toContain("not an object");
+  expect(validateLocalPayload({ ok: true, text: "x", toolEvents: {} }).error).toContain(
+    "toolEvents must be an array",
+  );
+  expect(validateLocalPayload({ ok: true, text: "x", toolEvents: [null] }).error).toContain(
+    "entries must be objects",
+  );
+  expect(validateLocalPayload({ ok: true, text: "x", errors: "boom" }).error).toContain(
+    "errors must be an array of strings",
+  );
+  expect(
+    validateLocalPayload({ ok: true, text: "x", usage: { inputTokens: "ten" } }).error,
+  ).toContain("usage.inputTokens");
+  expect(validateLocalPayload({ ok: "yes", text: "x" }).error).toContain("ok must be a boolean");
+
+  await expect(runLocalBenchmark({ timeoutMs: 0 })).rejects.toThrow("timeoutMs");
+  await expect(runLocalBenchmark({ timeoutMs: Number.NaN })).rejects.toThrow("timeoutMs");
+  await expect(runLocalBenchmark({ timeoutMs: -5 })).rejects.toThrow("timeoutMs");
+  const proc = Bun.spawn(
+    [
+      process.execPath,
+      path.resolve(import.meta.dir, "../benchmarks/local/run.ts"),
+      "--timeout-ms",
+      "0",
+      "--scenarios",
+      "text",
+    ],
+    { stdout: "pipe", stderr: "pipe" },
+  );
+  const [stderr, code] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  expect(code).toBe(2);
+  expect(stderr).toContain("timeoutMs");
+});
+
+test("runProcess times out and escalates to kill even when child ignores SIGTERM", async () => {
+  const script = [
+    "process.on('SIGTERM', () => {});",
+    "console.log('started');",
+    "setInterval(() => {}, 1000);",
+  ].join(" ");
+  const result = await runProcess([process.execPath, "-e", script], {
+    timeoutMs: 800,
+    graceMs: 150,
+  });
+  expect(result.timedOut).toBe(true);
+  expect(result.stdout).toContain("started");
+  expect(result.durationMs).toBeLessThan(10_000);
+  const missing = await runProcess(["definitely-not-a-real-command-kern"], { timeoutMs: 1_000 });
+  expect(missing.error).toBeTruthy();
+  expect(missing.exitCode).toBeNull();
+});
+
+test("runProcess kills descendant processes on timeout", async () => {
+  if (process.platform === "win32") return;
+  const script = [
+    "const { spawn } = require('node:child_process');",
+    "const child = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true });",
+    "child.unref();",
+    "console.log(child.pid);",
+    "process.on('SIGTERM', () => {});",
+    "setInterval(() => {}, 1000);",
+  ].join(" ");
+  const result = await runProcess([process.execPath, "-e", script], {
+    timeoutMs: 600,
+    graceMs: 150,
+  });
+  expect(result.timedOut).toBe(true);
+  const pid = Number(result.stdout.trim().split(/\s+/)[0]);
+  expect(Number.isInteger(pid) && pid > 0).toBe(true);
+  let alive = true;
+  for (let attempt = 0; attempt < 20; attempt++) {
+    try {
+      process.kill(pid, 0);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    } catch {
+      alive = false;
+      break;
+    }
+  }
+  if (alive) {
+    try {
+      process.kill(pid, "SIGKILL");
+    } catch {
+      // already exited
+    }
+  }
+  expect(alive).toBe(false);
 });
 
 test("parseSwebenchTasks validates JSONL tasks", () => {
@@ -139,6 +240,32 @@ afterAll(async () => {
   await fs.rm(root, { recursive: true, force: true });
 });
 
+test("SWE-bench option validation fails upfront and Docker capture script reports git failures", async () => {
+  expect(validateSwebenchOptions({ predictionsPath: "x" })).toMatchObject({
+    mode: "auto",
+    maxSteps: 40,
+    timeoutMs: 600_000,
+  });
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", mode: "fast" })).toThrow("--mode");
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", effort: "max" })).toThrow("--effort");
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", maxSteps: 0 })).toThrow("--max-steps");
+  expect(() => validateSwebenchOptions({ predictionsPath: "x", timeoutMs: 0 })).toThrow("--timeout-ms");
+  await expect(
+    runSwebenchTasks(
+      [{ instance_id: "missing__repo-1", problem_statement: "fix" }],
+      { predictionsPath: path.join(root, "invalid.jsonl"), mode: "fast" },
+    ),
+  ).rejects.toThrow("--mode");
+
+  const script = buildDockerCaptureScript("/usr/local/bin/kern --json");
+  expect(script).toContain("cd /testbed");
+  expect(script).toContain("git-add.status");
+  expect(script).toContain("git-diff.status");
+  expect(script).toContain("--no-ext-diff");
+  expect(script).toContain("--no-textconv");
+  expect(script).toContain("exit 0");
+});
+
 test("SWE-bench adapter runs a local checkout and writes predictions/metrics", async () => {
   const repo = path.join(root, "repo");
   await fs.mkdir(repo, { recursive: true });
@@ -176,7 +303,15 @@ test("SWE-bench adapter runs a local checkout and writes predictions/metrics", a
       provider: "custom",
       model: "mock-model",
       baseUrl,
-      env: { KERN_API_KEY: "benchmark-secret" },
+      env: {
+        KERN_API_KEY: "benchmark-secret",
+        GIT_DIR: "/nonexistent-git-dir",
+        GIT_INDEX_FILE: "/nonexistent-index",
+        GIT_EXTERNAL_DIFF: "/bin/false",
+        GIT_CONFIG_COUNT: "1",
+        GIT_CONFIG_KEY_0: "diff.external",
+        GIT_CONFIG_VALUE_0: "/bin/false",
+      },
       timeoutMs: 30_000,
       out: (text) => progress.push(text),
     },
@@ -240,4 +375,37 @@ test("SWE-bench adapter records missing repo and docker env failures without cra
       },
     ),
   ).rejects.toThrow("missing value for docker env variable");
+});
+
+test("SWE-bench adapter reports git capture failures and sanitizes progress output", async () => {
+  const nonGit = path.join(root, "not-a-git-repo");
+  await fs.mkdir(nonGit, { recursive: true });
+  const predictionsPath = path.join(root, "out", "git-failure.jsonl");
+  const progress: string[] = [];
+  const result = await runSwebenchTasks(
+    [{ instance_id: "bad\x1b[31m\nforged", problem_statement: "write", repo_dir: nonGit }],
+    {
+      predictionsPath,
+      provider: "custom",
+      model: "mock-model",
+      baseUrl,
+      env: { KERN_API_KEY: "benchmark-secret" },
+      timeoutMs: 30_000,
+      out: (text) => progress.push(text),
+    },
+  );
+  expect(result.failed).toBe(1);
+  expect(result.metrics[0]?.ok).toBe(false);
+  expect(result.metrics[0]?.error).toContain("git add -N failed");
+  expect(result.metrics[0]?.patchBytes).toBe(0);
+  const output = progress.join("");
+  expect(output).not.toContain("\x1b");
+  expect(output.trimEnd().split("\n")).toHaveLength(1);
+  expect(output).toContain("bad forged");
+  const predictions = (await fs.readFile(predictionsPath, "utf8")).trim().split("\n");
+  expect(predictions).toHaveLength(1);
+  expect(JSON.parse(predictions[0]!)).toMatchObject({
+    instance_id: "bad\x1b[31m\nforged",
+    model_patch: "",
+  });
 });

@@ -1,6 +1,14 @@
+import json
 import unittest
 
-from benchmarks.harbor.kern_args import build_kern_args, parse_kern_model
+from benchmarks.harbor.kern_args import (
+    build_kern_args,
+    collect_kern_env,
+    parse_kern_model,
+    parse_kern_wrapped_output,
+    provider_env_names,
+    sanitize_terminal_text,
+)
 
 
 class KernArgsTest(unittest.TestCase):
@@ -55,6 +63,62 @@ class KernArgsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             build_kern_args(effort="max")
 
+
+
+    def test_provider_env_forwarding(self) -> None:
+        env = {
+            "OPENAI_API_KEY": "sk-openai",
+            "ANTHROPIC_API_KEY": "sk-anthropic",
+            "KERN_BASE_URL": "https://gateway.test/v1",
+            "UNRELATED": "no",
+        }
+        self.assertEqual(provider_env_names("openai"), ("OPENAI_API_KEY",))
+        self.assertEqual(
+            collect_kern_env("openai", env),
+            {"OPENAI_API_KEY": "sk-openai", "KERN_BASE_URL": "https://gateway.test/v1"},
+        )
+        self.assertEqual(collect_kern_env("ollama", env), {"KERN_BASE_URL": "https://gateway.test/v1"})
+        self.assertEqual(
+            collect_kern_env(None, env),
+            {
+                "OPENAI_API_KEY": "sk-openai",
+                "ANTHROPIC_API_KEY": "sk-anthropic",
+                "KERN_BASE_URL": "https://gateway.test/v1",
+            },
+        )
+
+    def test_wrapped_output_parser(self) -> None:
+        payload = {
+            "ok": True,
+            "usage": {"inputTokens": 10, "outputTokens": 2},
+            "steps": 2,
+            "tools": 1,
+            "errors": [],
+        }
+        stdout = "KERN_EXIT=0\n" + json.dumps(payload)
+        self.assertEqual(parse_kern_wrapped_output(stdout), (payload, 0, None))
+
+        payload_none, code, error = parse_kern_wrapped_output("KERN_EXIT=1\n", "boom\x1b[31m")
+        self.assertIsNone(payload_none)
+        self.assertEqual(code, 1)
+        self.assertIn("no JSON output", error or "")
+        self.assertIn("Kern exited with code 1", error or "")
+        self.assertNotIn("\x1b", error or "")
+
+        payload_none, code, error = parse_kern_wrapped_output("KERN_EXIT=0\n{bad")
+        self.assertIsNone(payload_none)
+        self.assertEqual(code, 0)
+        self.assertIn("invalid JSON", error or "")
+
+        payload_none, code, error = parse_kern_wrapped_output("KERN_EXIT=0\n[]")
+        self.assertIsNone(payload_none)
+        self.assertIn("not an object", error or "")
+
+        payload, code, error = parse_kern_wrapped_output("KERN_EXIT=0\n" + json.dumps(payload))
+        self.assertIsNotNone(payload)
+        self.assertIsNone(error)
+
+        self.assertEqual(sanitize_terminal_text("a\x1b[31mb\n c"), "ab c")
 
 if __name__ == "__main__":
     unittest.main()

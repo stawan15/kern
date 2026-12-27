@@ -1,7 +1,7 @@
 import type { Agent } from "../agent/loop.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { RetryInfo, Usage } from "../types.ts";
-import { formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
+import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatToolLine } from "./transcript.ts";
 
@@ -54,28 +54,35 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
     if (!json) opts.err.write(formatRetryNotice(info) + "\n");
   });
 
-  for await (const event of opts.agent.run(opts.prompt, opts.signal)) {
-    if (event.type === "tool") {
-      toolEvents.push(event.display);
-      if (!json) opts.err.write(formatToolLine(event.display, opts.toolStyle) + "\n");
-    } else if (event.type === "error") {
-      failed = true;
-      const message = sanitizeTerminalText(event.message);
-      errors.push(message);
-      if (!json) opts.err.write(formatError(event.message, opts.toolStyle) + "\n");
-    } else if (event.type === "turn_end") {
-      sawTurnEnd = true;
-      text = event.text;
-      usage = event.usage;
-      durationMs = event.durationMs;
-      steps = event.steps;
-      tools = event.tools;
-      if (!json && event.text) {
-        const clean = sanitizeTerminalText(event.text);
-        opts.out.write(clean.endsWith("\n") ? clean : clean + "\n");
+  try {
+    for await (const event of opts.agent.run(opts.prompt, opts.signal)) {
+      if (event.type === "tool") {
+        toolEvents.push(event.display);
+        if (!json) opts.err.write(formatToolLine(event.display, opts.toolStyle) + "\n");
+      } else if (event.type === "error") {
+        failed = true;
+        const message = sanitizeTerminalText(event.message);
+        errors.push(message);
+        if (!json) opts.err.write(formatError(event.message, opts.toolStyle) + "\n");
+      } else if (event.type === "turn_end") {
+        sawTurnEnd = true;
+        text = event.text;
+        usage = event.usage;
+        durationMs = event.durationMs;
+        steps = event.steps;
+        tools = event.tools;
+        if (!json && event.text) {
+          const clean = sanitizeTerminalText(event.text);
+          opts.out.write(clean.endsWith("\n") ? clean : clean + "\n");
+        }
+        break;
       }
-      break;
     }
+  } catch (error) {
+    failed = true;
+    const raw = errorMessage(error);
+    errors.push(sanitizeTerminalText(raw));
+    if (!json) opts.err.write(formatError(raw, opts.toolStyle) + "\n");
   }
 
   const exitCode = failed ? 1 : 0;
