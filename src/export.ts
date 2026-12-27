@@ -38,8 +38,13 @@ export function transcriptToMarkdown(
     now?: Date;
   } = {},
 ): string {
-  const secrets = meta.secrets ?? [];
-  const clean = (value: string) => sanitizeTerminalText(redactSecrets(value, secrets));
+  const secrets = (meta.secrets ?? []).flatMap((value) => {
+    const sanitized = sanitizeTerminalText(value);
+    return sanitized && sanitized !== value ? [value, sanitized] : [value];
+  });
+  // Sanitize before redacting so escape sequences inside a secret cannot
+  // reassemble it after redaction, then match both raw and sanitized secrets.
+  const clean = (value: string) => redactSecrets(sanitizeTerminalText(value), secrets);
   const now = meta.now ?? new Date();
   const lines: string[] = [
     "# Kern transcript",
@@ -57,6 +62,16 @@ export function transcriptToMarkdown(
     const fence = "`".repeat(Math.max(3, longest + 1));
     return [`${fence}${lang}`, content, fence];
   };
+  const inlineCode = (value: string) => {
+    const runs = [...value.matchAll(/`+/g)].map((match) => match[0].length);
+    const longest = runs.length > 0 ? Math.max(...runs) : 0;
+    const fence = "`".repeat(longest + 1);
+    const pad =
+      value.startsWith("`") || value.endsWith("`") || value.startsWith(" ") || value.endsWith(" ")
+        ? " "
+        : "";
+    return `${fence}${pad}${value}${pad}${fence}`;
+  };
 
   for (const message of messages) {
     if (message.role === "user") {
@@ -65,16 +80,21 @@ export function transcriptToMarkdown(
       lines.push("## Assistant", "");
       if (message.content.trim()) lines.push(clean(message.content), "");
       for (const call of message.toolCalls ?? []) {
-        lines.push(`- Tool call \`${clean(call.name)}\`: \`${clean(call.arguments)}\``);
+        lines.push(
+          `- Tool call ${inlineCode(clean(call.name))}: ${inlineCode(clean(call.arguments))}`,
+        );
       }
       if (message.toolCalls && message.toolCalls.length > 0) lines.push("");
     } else if (message.role === "tool") {
       const state = message.isError ? "error" : "ok";
-      lines.push(`## Tool result: \`${clean(message.toolName ?? "tool")}\` (${state})`, "");
+      lines.push(
+        `## Tool result: ${inlineCode(clean(message.toolName ?? "tool"))} (${state})`,
+        "",
+      );
       lines.push(...codeBlock(clean(message.content)), "");
     }
   }
-  return lines.join("\n").replace(/\n{3,}/g, "\n\n").trimEnd() + "\n";
+  return lines.join("\n").trimEnd() + "\n";
 }
 
 function safeFilenamePart(value: string): string {
@@ -105,8 +125,16 @@ export async function exportTranscript(
     "export",
   );
   const root = await fs.realpath(options.cwd);
-  const relative = path.relative(root, fullPath).split(path.sep).join("/");
-  if (!relative || relative.startsWith("..")) throw new Error("export path is outside the workspace");
+  const relativeNative = path.relative(root, fullPath);
+  if (!relativeNative) throw new Error("export path must not be the workspace root");
+  if (
+    relativeNative === ".." ||
+    relativeNative.startsWith(`..${path.sep}`) ||
+    path.isAbsolute(relativeNative)
+  ) {
+    throw new Error("export path is outside the workspace");
+  }
+  const relative = relativeNative.split(path.sep).join("/");
   const markdown = transcriptToMarkdown(options.messages, {
     ...(options.secrets ? { secrets: options.secrets } : {}),
     ...(options.sessionId ? { sessionId: options.sessionId } : {}),
@@ -117,6 +145,8 @@ export async function exportTranscript(
   });
   await fs.mkdir(path.dirname(fullPath), { recursive: true });
   await fs.writeFile(fullPath, markdown, { encoding: "utf8", mode: 0o600 });
+  // writeFile only applies mode when creating; enforce 0600 for overwrites too.
+  await fs.chmod(fullPath, 0o600);
   return {
     path: relative,
     fullPath,

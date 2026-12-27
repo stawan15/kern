@@ -7,6 +7,8 @@ export interface LineState {
   lastBlank: boolean;
   /** Current fenced code block language (lowercase), when present. */
   codeLang?: string;
+  /** Whether a diff hunk header has been seen in the current fence. */
+  diffHunkSeen?: boolean;
 }
 
 export function createLineState(): LineState {
@@ -260,6 +262,7 @@ export function formatMarkdownLine(input: string, style: Style, state: LineState
     const lang = line.match(/^\s*```(\S*)\s*$/)?.[1]?.toLowerCase();
     state.inCode = !state.inCode;
     state.codeLang = state.inCode ? lang || undefined : undefined;
+    state.diffHunkSeen = false;
     state.lastBlank = false;
     return null;
   }
@@ -270,8 +273,13 @@ export function formatMarkdownLine(input: string, style: Style, state: LineState
     const raw = line.replace(/\s+$/, "");
     const code = `  ${raw}`;
     if (style.enabled && state.codeLang === "diff") {
-      if (raw.startsWith("+++") || raw.startsWith("---")) return `  ${style.bold(style.accent(raw))}`;
-      if (raw.startsWith("@@")) return `  ${style.accent(raw)}`;
+      if (raw.startsWith("@@")) {
+        state.diffHunkSeen = true;
+        return `  ${style.accent(raw)}`;
+      }
+      if (!state.diffHunkSeen && (raw.startsWith("+++") || raw.startsWith("---"))) {
+        return `  ${style.bold(style.accent(raw))}`;
+      }
       if (raw.startsWith("+")) return `  ${style.ok(raw)}`;
       if (raw.startsWith("-")) return `  ${style.err(raw)}`;
       return `  ${style.muted(raw)}`;

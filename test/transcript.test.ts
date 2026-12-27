@@ -98,20 +98,50 @@ describe("markdown line renderer", () => {
     expect(out).toEqual(["before", null, "  const x = 1;", null, "    indented();", null, "", "after"]);
   });
 
-  test("colored diff code fences highlight added, removed and hunk lines without changing text", () => {
+  test("colored diff code fences highlight headers, hunks, added and removed lines without changing text", () => {
     const plainState = createLineState();
-    const input = ["```diff", "@@ -1 +1 @@", "-old", "+new", " context", "```", "after"];
+    const input = [
+      "```diff",
+      "--- a/file",
+      "+++ b/file",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      " context",
+      "--- removed starts dashes",
+      "+++ added starts pluses",
+      "```",
+      "after",
+    ];
     const plainOut = input.map((line) => formatMarkdownLine(line, plain, plainState));
-    expect(plainOut).toEqual([null, "  @@ -1 +1 @@", "  -old", "  +new", "   context", null, "after"]);
+    expect(plainOut).toEqual([
+      null,
+      "  --- a/file",
+      "  +++ b/file",
+      "  @@ -1 +1 @@",
+      "  -old",
+      "  +new",
+      "   context",
+      "  --- removed starts dashes",
+      "  +++ added starts pluses",
+      null,
+      "after",
+    ]);
 
     const coloredState = createLineState();
     const colored = input.map((line) => formatMarkdownLine(line, color, coloredState));
-    expect(colored[1]).toContain("\x1b[");
-    expect(colored[2]).toContain("\x1b[31m");
-    expect(colored[3]).toContain("\x1b[32m");
-    expect(colored[4]).toContain("\x1b[2m");
-    expect(colored[5]).toBeNull();
-    expect(colored[6]).toBe("after");
+    expect(colored[1]).toContain("\x1b[94m");
+    expect(colored[1]).toContain("\x1b[1m");
+    expect(colored[2]).toContain("\x1b[1m");
+    expect(colored[3]).toContain("\x1b[");
+    expect(colored[4]).toContain("\x1b[31m");
+    expect(colored[5]).toContain("\x1b[32m");
+    expect(colored[6]).toContain("\x1b[2m");
+    // After the first hunk, ---/+++ lines are removed/added content, not headers.
+    expect(colored[7]).toContain("\x1b[31m");
+    expect(colored[8]).toContain("\x1b[32m");
+    expect(colored[9]).toBeNull();
+    expect(colored[10]).toBe("after");
     for (let i = 0; i < input.length; i++) {
       if (colored[i] === null) continue;
       expect(colored[i]!.replace(/\x1b\[[0-9;]*m/g, "")).toBe(plainOut[i] ?? "");

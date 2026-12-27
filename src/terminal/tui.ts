@@ -2208,9 +2208,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let cols = stdout.columns ?? 80;
   let rows = stdout.rows ?? 24;
   const model = new TuiModel();
-  for (const note of opts.notes ?? []) {
+  const startupNotes = opts.notes ?? [];
+  for (const note of startupNotes) {
     model.addNotice({ title: "Session", lines: [note], tone: "brand" });
   }
+  if (startupNotes.length > 0) model.welcome = false;
 
   const parser = new TuiInputParser();
   const decoder = new StringDecoder("utf8");
@@ -2252,7 +2254,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
     opts.info.context = formatContextCompact(used, limit);
   }
-  refreshContextLabel();
 
   if (setupRequired) {
     providerMenu = createSetupMenu();
@@ -2475,6 +2476,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.activeTool = undefined;
     clearing = true;
     model.busy = true;
+    turnStartedAt = Date.now();
     safeRender();
     try {
       let next: SessionWriter | undefined;
@@ -2501,6 +2503,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } finally {
       clearing = false;
       model.busy = false;
+      turnStartedAt = undefined;
       if (!finished) {
         refreshContextLabel();
         safeRender();
@@ -2564,6 +2567,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (model.busy) throw new Error("cannot compact while a turn is running");
     model.busy = true;
     model.spinner = 0;
+    turnStartedAt = Date.now();
     controller = new AbortController();
     startSpinner();
     safeRender();
@@ -2572,6 +2576,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } finally {
       controller = undefined;
       model.busy = false;
+      turnStartedAt = undefined;
       stopSpinner();
       if (!finished) {
         refreshContextLabel();
@@ -2724,6 +2729,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     const signal = undoGuard.begin();
     undoing = true;
     model.busy = true;
+    turnStartedAt = Date.now();
     safeRender();
     try {
       return await opts.agent.undo(count, signal);
@@ -2731,6 +2737,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       undoGuard.finish(signal);
       undoing = false;
       model.busy = false;
+      turnStartedAt = undefined;
       if (!finished) safeRender();
     }
   }
@@ -3196,6 +3203,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   try {
     opts.agent.setOnRetry(showRetry);
     opts.agent.setAskUser(askUser);
+    refreshContextLabel();
     process.on("exit", writeRestore);
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);

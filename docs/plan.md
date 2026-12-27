@@ -310,8 +310,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
     `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
-    `/diff`, `/undo [n]`, `/compact` local commands (sanitized dynamic values,
-    Ctrl-C aborts a running compact/undo); retry waits visible
+    `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
+    (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
+    waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
     tool activity and turn receipt lines; `NO_COLOR` respected
@@ -481,9 +482,10 @@ Role definitions live in `.opencode/agents/`:
    built-in provider in the locked provider menu, enter an API key, and chat.
 2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
    `bash`), reports clear errors, and is read-only in `plan` mode.
-3. File tools cannot touch paths outside the workspace; sensitive credential
-   files are blocked by default unless explicitly allowed; secrets are never
-   persisted; no network request happens except the chosen provider, the
+3. File tools and `/export` cannot touch paths outside the workspace;
+   sensitive credential files are blocked by default unless explicitly
+   allowed (exported transcripts are redacted, 0600 and overwrite-safe);
+   secrets are never persisted; no network request happens except the chosen provider, the
    opt-out OpenCode Go quota lookup, and an explicit Fetch models, `/model`
    picker, or `--doctor` model-list request.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,

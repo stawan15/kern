@@ -115,3 +115,78 @@ test("exportTranscript supports nested targets and enforces workspace/sensitive 
   });
   expect(allowed.path).toBe(".env.example");
 });
+
+test("transcriptToMarkdown preserves blank lines, redacts split secrets and fences backtick args", () => {
+  const markdown = transcriptToMarkdown(
+    [
+      { role: "user", content: "secret sk-\x1b[31mtest-secret\x1b[0m here" },
+      {
+        role: "assistant",
+        content: "",
+        toolCalls: [
+          { id: "c1", name: "write", arguments: '{"content":"```js\\ncode\\n```"}' },
+        ],
+      },
+      {
+        role: "tool",
+        toolCallId: "c1",
+        toolName: "write",
+        content: "line1\n\n\nline3",
+      },
+    ],
+    { secrets: ["sk-test-secret"] },
+  );
+  expect(markdown).toContain("[REDACTED]");
+  expect(markdown).not.toContain("sk-test-secret");
+  expect(markdown).not.toContain("\x1b");
+  expect(markdown).toContain("```text\nline1\n\n\nline3\n```");
+  expect(markdown).toContain('````{"content":"```js\\ncode\\n```"}````');
+});
+
+test("exportTranscript enforces 0600 on overwrite, ..filenames, sensitive opt-in and path boundaries", async () => {
+  const existing = path.join(workspace, "notes.md");
+  await fs.writeFile(existing, "old", { mode: 0o644 });
+  if (process.platform !== "win32") await fs.chmod(existing, 0o644);
+  const overwritten = await exportTranscript({
+    cwd: workspace,
+    messages: [{ role: "user", content: "new" }],
+    target: "notes.md",
+  });
+  expect(await fs.readFile(overwritten.fullPath, "utf8")).toContain("new");
+  if (process.platform !== "win32") {
+    expect((await fs.stat(overwritten.fullPath)).mode & 0o777).toBe(0o600);
+  }
+
+  const dotted = await exportTranscript({
+    cwd: workspace,
+    messages: [{ role: "user", content: "dots" }],
+    target: "..notes.md",
+  });
+  expect(dotted.path).toBe("..notes.md");
+
+  await expect(
+    exportTranscript({ cwd: workspace, messages: [], target: "." }),
+  ).rejects.toThrow("workspace root");
+
+  const sensitive = await exportTranscript({
+    cwd: workspace,
+    messages: [{ role: "user", content: "allowed" }],
+    target: ".env",
+    allowSensitive: true,
+  });
+  expect(sensitive.path).toBe(".env");
+
+  if (process.platform !== "win32") {
+    const outsideFile = path.join(outside, "leak.md");
+    await fs.writeFile(outsideFile, "outside");
+    await fs.symlink(outsideFile, path.join(workspace, "escape.md"));
+    await expect(
+      exportTranscript({
+        cwd: workspace,
+        messages: [{ role: "user", content: "nope" }],
+        target: "escape.md",
+      }),
+    ).rejects.toThrow("outside the workspace");
+    expect(await fs.readFile(outsideFile, "utf8")).toBe("outside");
+  }
+});
