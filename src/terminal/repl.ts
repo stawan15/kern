@@ -1,6 +1,7 @@
 import readline from "node:readline";
 import type { Agent } from "../agent/loop.ts";
 import { formatContextUsage } from "../context.ts";
+import { exportTranscript } from "../export.ts";
 import type { ModelFetchRequest, ModelListResult } from "../models.ts";
 import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
@@ -181,6 +182,26 @@ export async function handleReplCommand(
               .join("\n") + "\n"
           : "No files changed in this session yet.\n",
       );
+      return "handled";
+    }
+    case "/export": {
+      try {
+        const result = await exportTranscript({
+          cwd: runtime.cwd,
+          messages: agent.messages,
+          secrets: runtime.secrets,
+          ...(arg ? { target: arg } : {}),
+          ...(runtime.session?.id ? { sessionId: runtime.session.id } : {}),
+          provider: runtime.provider,
+          model: runtime.model,
+          allowSensitive: runtime.allowSensitive,
+        });
+        out(
+          `exported ${plural(result.messages, "message")} to ${clean(result.path)} (${result.bytes} bytes)\n`,
+        );
+      } catch (error) {
+        reportError(`export failed: ${errorMessage(error)}`);
+      }
       return "handled";
     }
     case "/undo": {

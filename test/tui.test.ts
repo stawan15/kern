@@ -1,4 +1,7 @@
 import { expect, test } from "bun:test";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import type { AgentChange } from "../src/agent/loop.ts";
 import type { ReplRuntime } from "../src/terminal/repl.ts";
 import type { SessionStore, SessionSummary, SessionWriter } from "../src/session.ts";
@@ -321,6 +324,8 @@ test("renderTuiFrame lays out header, welcome, input box and footer", () => {
   expect(frame.lines[3]).toContain("/Users/you/kern");
   expect(text).toContain("│ kern 0.1.0");
   expect(text).toContain("A small, clean coding harness for the terminal.");
+  expect(text).toContain("Shift+Tab toggles auto / plan");
+  expect(text).toContain("Quick start: /help · /model");
   expect(text).toContain("esc to dismiss · /help for commands");
 
   expect(frame.lines[20]).toBe("─".repeat(80));
@@ -382,6 +387,33 @@ test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   const armed = renderTuiFrame(frameOptions(model));
   expect(armed.lines[23]).toContain("Press Ctrl-C again to exit");
   expect(armed.lines.join("\n")).not.toContain("A small, clean coding harness");
+});
+
+test("renderTuiFrame shows compact context usage and busy elapsed time in the footer", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const withContext = renderTuiFrame(
+    frameOptions(model, { info: { ...info, context: "ctx 12%" } }),
+  );
+  expect(withContext.lines[23]).toContain("auto · opencode-go/deepseek-v4.1-flash · ctx 12%");
+
+  const narrow = renderTuiFrame(
+    frameOptions(model, { width: 42, info: { ...info, context: "ctx 12%" } }),
+  );
+  expect(narrow.lines[23]).toContain("auto · opencode-go");
+  expect(narrow.lines[23]).not.toContain("ctx 12%");
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(42);
+
+  model.busy = true;
+  model.activeTool = { name: "bash", target: "bun test" };
+  const busy = renderTuiFrame(
+    frameOptions(model, { width: 90, busyElapsedMs: 12_300 }),
+  );
+  expect(busy.lines[23]).toContain("bash running... · ctrl+c interrupt · 12.3s");
+
+  model.activeTool = undefined;
+  const working = renderTuiFrame(frameOptions(model, { width: 110, busyElapsedMs: 900 }));
+  expect(working.lines[23]).toContain("working... · ctrl+c interrupt · 900ms");
 });
 
 test("renderTuiFrame keeps long input windowed and cursor in bounds", () => {
@@ -655,7 +687,7 @@ test("slash command completion and hint helpers", () => {
   expect(completeCommand("/p")).toBe("/provider ");
   expect(completeCommand("/u")).toBe("/usage ");
   expect(completeCommand("/ef")).toBe("/effort ");
-  expect(commandCompletions("/e")).toEqual(["/effort", "/exit"]);
+  expect(commandCompletions("/e")).toEqual(["/effort", "/export", "/exit"]);
   expect(completeCommand("/")).toBe("/help ");
   expect(completeCommand("hello")).toBeNull();
   expect(completeCommand("/zzz")).toBeNull();
@@ -2168,6 +2200,31 @@ test("renderTuiFrame renders a question panel with optional custom answer input"
   );
   expect(narrow.lines.join("\n")).toContain("ctrl+c");
   expect(narrow.lines.some((line) => displayWidth(line) > 40)).toBe(false);
+});
+
+test("runTuiCommand /export writes a redacted markdown transcript inside the workspace", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-tui-export-"));
+  try {
+    const h = makeCommandContext();
+    h.ctx.runtime.cwd = dir;
+    h.ctx.runtime.secrets = ["sk-live-secret"];
+    (h.ctx.agent.messages as unknown as Array<{ role: string; content: string }>).push({
+      role: "assistant",
+      content: "token sk-live-secret",
+    });
+    await runTuiCommand("/export", h.ctx);
+    const content = await fs.readFile(path.join(dir, "kern-transcript-current-session.md"), "utf8");
+    expect(content).toContain("## User");
+    expect(content).not.toContain("sk-live-secret");
+    expect(content).toContain("[REDACTED]");
+    expect(lastNoticeLines(h.model).join("\n")).toContain("kern-transcript-current-session.md");
+
+    await runTuiCommand("/export ../outside.md", h.ctx);
+    expect(lastErrorMessage(h.model)).toContain("export failed");
+    expect(lastErrorMessage(h.model)).toContain("outside the workspace");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("shouldUseTui requires capable terminals and falls back for dumb/legacy", () => {

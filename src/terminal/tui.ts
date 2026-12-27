@@ -10,9 +10,15 @@ import {
   sanitizeTerminalText,
   truncate,
 } from "../util/format.ts";
+import { exportTranscript } from "../export.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
-import { formatContextUsage, hasCompactableHistory, shouldAutoCompact } from "../context.ts";
+import {
+  formatContextCompact,
+  formatContextUsage,
+  hasCompactableHistory,
+  shouldAutoCompact,
+} from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
 import { ProviderMenu } from "./provider-menu.ts";
@@ -43,6 +49,8 @@ export interface TuiHeaderInfo {
   effort?: Effort;
   /** Preformatted compact provider usage line, e.g. "Go 5h 98% · 7d 62% · 30d 45%". */
   usage?: string;
+  /** Preformatted compact context usage label, e.g. "ctx 12%". */
+  context?: string;
 }
 
 export type TuiNoticeTone = "brand" | "warn" | "err";
@@ -87,6 +95,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/undo", description: "restore files from session checkpoints" },
   { name: "/sessions", description: "resume, rename or delete saved sessions" },
   { name: "/copy", description: "copy the last answer (OSC 52)" },
+  { name: "/export", description: "export the transcript as markdown" },
   { name: "/allow-sensitive", description: "allow credential-like paths this session" },
   { name: "/sandbox", description: "toggle bash filesystem sandbox" },
   { name: "/exit", description: "quit (also /quit)" },
@@ -334,6 +343,8 @@ export class TuiModel {
   hintArmed = false;
   activeTool?: { name: string; target: string };
   retryInfo?: RetryInfo;
+  /** Elapsed wall time for the current busy turn, shown after controls. */
+  busyElapsedMs?: number;
   stats: TuiStats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
 
   inputText(): string {
@@ -757,6 +768,8 @@ export interface TuiFrameOptions {
   hintArmed: boolean;
   activeTool?: { name: string; target: string };
   retryInfo?: RetryInfo;
+  /** Elapsed wall time for the current busy turn, shown after controls. */
+  busyElapsedMs?: number;
   menu?: { lines: string[]; hint: string; focus?: number; errorLine?: number };
   question?: {
     lines: string[];
@@ -929,7 +942,11 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
       const welcome: Extract<TuiItem, { kind: "notice" }> = {
         kind: "notice",
         title: `kern ${opts.info.version}`,
-        lines: ["A small, clean coding harness for the terminal."],
+        lines: [
+          "A small, clean coding harness for the terminal.",
+          "Ask for a change, a review or a question. Shift+Tab toggles auto / plan.",
+          "Quick start: /help · /model · /provider · /sessions · /status",
+        ],
         footer: "esc to dismiss · /help for commands",
         tone: "warn",
       };
@@ -1233,12 +1250,22 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const modelAllowed = rightAllowed - displayWidth(modeFit) - displayWidth(sep);
   const modelFit =
     showRight && modelAllowed > 0 ? truncateToWidth(modelText, modelAllowed) : "";
-  const rightStyled = modelFit
+  let contextFit = false;
+  const contextText = opts.info.context ? cleaner(opts.info.context) : "";
+  if (showRight && contextText) {
+    const used = displayWidth(modeFit) + (modelFit ? displayWidth(sep) + displayWidth(modelFit) : 0);
+    contextFit = used + displayWidth(sep) + displayWidth(contextText) <= rightAllowed;
+  }
+  let rightStyled = modelFit
     ? `${style.warn(modeFit)}${style.muted(sep)}${style.muted(modelFit)}`
     : showRight
       ? style.warn(modeFit)
       : "";
-  const rightWidth = displayWidth(modeFit) + (modelFit ? displayWidth(sep) + displayWidth(modelFit) : 0);
+  if (contextFit) rightStyled += `${style.muted(sep)}${style.muted(contextText)}`;
+  const rightWidth =
+    displayWidth(modeFit) +
+    (modelFit ? displayWidth(sep) + displayWidth(modelFit) : 0) +
+    (contextFit ? displayWidth(sep) + displayWidth(contextText) : 0);
 
   let leftPlain: string;
   let leftStyled: string;
@@ -1247,19 +1274,24 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     leftStyled = style.muted(leftPlain);
   } else if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
+    const elapsed =
+      opts.busyElapsedMs !== undefined && Number.isFinite(opts.busyElapsedMs) && opts.busyElapsedMs > 0
+        ? ` · ${formatDuration(opts.busyElapsedMs)}`
+        : "";
     if (opts.retryInfo) {
       const notice = formatRetryNotice(opts.retryInfo);
       const tail = " · ctrl+c interrupt";
-      leftPlain = `${frame} ${notice}${tail}`;
-      leftStyled = `${style.accent(frame)} ${style.warn(notice)}${style.muted(tail)}`;
+      leftPlain = `${frame} ${notice}${tail}${elapsed}`;
+      leftStyled = `${style.accent(frame)} ${style.warn(notice)}${style.muted(tail)}${style.muted(elapsed)}`;
     } else if (opts.activeTool) {
       const name = sanitizeTerminalText(opts.activeTool.name).replace(/\s+/g, " ").trim() || "tool";
-      const label = `${name} running... · ctrl+c interrupt`;
+      const label = `${name} running... · ctrl+c interrupt${elapsed}`;
       leftPlain = `${frame} ${label}`;
       leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
     } else {
-      leftPlain = `${frame} working... · ctrl+c interrupt`;
-      leftStyled = `${style.accent(frame)} ${style.muted("working... · ctrl+c interrupt")}`;
+      const label = `working... · ctrl+c interrupt${elapsed}`;
+      leftPlain = `${frame} ${label}`;
+      leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
     }
   } else if (opts.menu) {
     leftPlain = opts.menu.hint;
@@ -1352,6 +1384,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/undo [n]         restore files from checkpoints before write/edit",
       "/sessions         resume, rename or delete saved sessions",
       "/copy             copy the last answer (OSC 52)",
+      "/export [path]    export the transcript as markdown",
       "/clear            clear conversation and start a new session",
       "/allow-sensitive  allow credential-like paths",
       "/sandbox [on|off] toggle bash filesystem sandbox",
@@ -1937,6 +1970,32 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       });
       return;
     }
+    case "/export": {
+      try {
+        const result = await exportTranscript({
+          cwd: runtime.cwd,
+          messages: agent.messages,
+          secrets: runtime.secrets,
+          ...(arg ? { target: arg } : {}),
+          ...(runtime.session?.id ? { sessionId: runtime.session.id } : {}),
+          provider: runtime.provider,
+          model: runtime.model,
+          allowSensitive: runtime.allowSensitive,
+        });
+        model.addNotice({
+          title: "Exported",
+          lines: [
+            `saved ${plural(result.messages, "message")} to ${sanitizeTerminalText(result.path)}`,
+            `${result.bytes} bytes · markdown transcript inside the workspace`,
+          ],
+          footer: "source files are not included",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`export failed: ${errorMessage(error)}`);
+      }
+      return;
+    }
     case "/undo": {
       if (!ctx.undo) {
         model.addError("undo is not available");
@@ -2149,9 +2208,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let cols = stdout.columns ?? 80;
   let rows = stdout.rows ?? 24;
   const model = new TuiModel();
-  for (const note of opts.notes ?? []) {
+  const startupNotes = opts.notes ?? [];
+  for (const note of startupNotes) {
     model.addNotice({ title: "Session", lines: [note], tone: "brand" });
   }
+  if (startupNotes.length > 0) model.welcome = false;
 
   const parser = new TuiInputParser();
   const decoder = new StringDecoder("utf8");
@@ -2179,6 +2240,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let clearing = false;
   let undoing = false;
   const undoGuard = new UndoAbortGuard();
+  let turnStartedAt: number | undefined;
   let wasRaw = false;
   let resolveExit: ((code: number) => void) | undefined;
   const exitPromise = new Promise<number>((resolve) => {
@@ -2186,6 +2248,13 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
+
+  function refreshContextLabel(): void {
+    const used = opts.agent.estimateContextTokens();
+    const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
+    opts.info.context = formatContextCompact(used, limit);
+  }
+
   if (setupRequired) {
     providerMenu = createSetupMenu();
   }
@@ -2280,6 +2349,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         hintArmed: model.hintArmed,
         activeTool: model.activeTool,
         retryInfo: model.retryInfo,
+        ...(turnStartedAt !== undefined ? { busyElapsedMs: Date.now() - turnStartedAt } : {}),
         ...(questionPanel ? { question: questionPanel } : {}),
         ...(menuPanel && !questionPanel
           ? {
@@ -2406,6 +2476,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.activeTool = undefined;
     clearing = true;
     model.busy = true;
+    turnStartedAt = Date.now();
+    startSpinner();
     safeRender();
     try {
       let next: SessionWriter | undefined;
@@ -2432,7 +2504,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } finally {
       clearing = false;
       model.busy = false;
-      if (!finished) safeRender();
+      turnStartedAt = undefined;
+      stopSpinner();
+      if (!finished) {
+        refreshContextLabel();
+        safeRender();
+      }
     }
   }
 
@@ -2453,6 +2530,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     model.activeTool = undefined;
     clearRetry();
     controller = new AbortController();
+    turnStartedAt = Date.now();
     startSpinner();
     safeRender();
 
@@ -2472,8 +2550,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearRetry();
       model.busy = false;
       controller = undefined;
+      turnStartedAt = undefined;
       stopSpinner();
       if (!finished) {
+        refreshContextLabel();
         safeRender();
         maybeAutoCompact();
       }
@@ -2489,6 +2569,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (model.busy) throw new Error("cannot compact while a turn is running");
     model.busy = true;
     model.spinner = 0;
+    turnStartedAt = Date.now();
     controller = new AbortController();
     startSpinner();
     safeRender();
@@ -2497,8 +2578,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     } finally {
       controller = undefined;
       model.busy = false;
+      turnStartedAt = undefined;
       stopSpinner();
-      if (!finished) safeRender();
+      if (!finished) {
+        refreshContextLabel();
+        safeRender();
+      }
     }
   }
 
@@ -2598,6 +2683,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       runtime: opts.runtime,
     });
     model.loadConversation(loaded.messages);
+    refreshContextLabel();
     sessionMenu = undefined;
     model.addNotice({
       title: "Session",
@@ -2645,6 +2731,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     const signal = undoGuard.begin();
     undoing = true;
     model.busy = true;
+    turnStartedAt = Date.now();
+    startSpinner();
     safeRender();
     try {
       return await opts.agent.undo(count, signal);
@@ -2652,6 +2740,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       undoGuard.finish(signal);
       undoing = false;
       model.busy = false;
+      turnStartedAt = undefined;
+      stopSpinner();
       if (!finished) safeRender();
     }
   }
@@ -2696,6 +2786,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (text.startsWith("/")) {
       void runTuiCommand(text, commandContext())
         .then(() => {
+          refreshContextLabel();
           safeRender();
         })
         .catch((error: unknown) => {
@@ -2867,6 +2958,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               if (switched && !finished) {
                 setupRequired = false;
                 providerMenu = undefined;
+                refreshContextLabel();
               }
             })
             .catch((error: unknown) => {
@@ -2897,6 +2989,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               if (status === "connected" && !finished) {
                 setupRequired = false;
                 providerMenu = undefined;
+                refreshContextLabel();
               }
             })
             .catch((error: unknown) => {
@@ -2969,6 +3062,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               tone: "brand",
             });
           }
+          refreshContextLabel();
           safeRender();
           continue;
         }
@@ -3113,6 +3207,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   try {
     opts.agent.setOnRetry(showRetry);
     opts.agent.setAskUser(askUser);
+    refreshContextLabel();
     process.on("exit", writeRestore);
     process.on("SIGINT", onSigint);
     process.on("SIGTERM", onSigterm);

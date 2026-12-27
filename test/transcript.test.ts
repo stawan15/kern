@@ -98,6 +98,134 @@ describe("markdown line renderer", () => {
     expect(out).toEqual(["before", null, "  const x = 1;", null, "    indented();", null, "", "after"]);
   });
 
+  test("colored diff code fences highlight headers, hunks, added and removed lines without changing text", () => {
+    const plainState = createLineState();
+    const input = [
+      "```diff",
+      "--- a/file",
+      "+++ b/file",
+      "@@ -1 +1 @@",
+      "-old",
+      "+new",
+      " context",
+      "--- removed starts dashes",
+      "+++ added starts pluses",
+      "```",
+      "after",
+    ];
+    const plainOut = input.map((line) => formatMarkdownLine(line, plain, plainState));
+    expect(plainOut).toEqual([
+      null,
+      "  --- a/file",
+      "  +++ b/file",
+      "  @@ -1 +1 @@",
+      "  -old",
+      "  +new",
+      "   context",
+      "  --- removed starts dashes",
+      "  +++ added starts pluses",
+      null,
+      "after",
+    ]);
+
+    const coloredState = createLineState();
+    const colored = input.map((line) => formatMarkdownLine(line, color, coloredState));
+    expect(colored[1]).toContain("\x1b[94m");
+    expect(colored[1]).toContain("\x1b[1m");
+    expect(colored[2]).toContain("\x1b[1m");
+    expect(colored[3]).toContain("\x1b[");
+    expect(colored[4]).toContain("\x1b[31m");
+    expect(colored[5]).toContain("\x1b[32m");
+    expect(colored[6]).toContain("\x1b[2m");
+    // After the first hunk, ---/+++ lines are removed/added content, not headers.
+    expect(colored[7]).toContain("\x1b[31m");
+    expect(colored[8]).toContain("\x1b[32m");
+    expect(colored[9]).toBeNull();
+    expect(colored[10]).toBe("after");
+    for (let i = 0; i < input.length; i++) {
+      if (colored[i] === null) continue;
+      expect(colored[i]!.replace(/\x1b\[[0-9;]*m/g, "")).toBe(plainOut[i] ?? "");
+    }
+  });
+
+  test("colored diff fences reset headers at file and fence boundaries", () => {
+    const input = [
+      "```diff",
+      "diff --git a/one b/one",
+      "--- a/one",
+      "+++ b/one",
+      "@@ -1 +1 @@",
+      "-a",
+      "+b",
+      "diff --git a/two b/two",
+      "--- a/two",
+      "+++ b/two",
+      "@@ -1 +1 @@",
+      "--- removed",
+      "+++ added",
+      "```",
+      "```diff",
+      "--- a/three",
+      "+++ b/three",
+      "@@ -1 +1 @@",
+      "+x",
+      "```",
+    ];
+    const plainState = createLineState();
+    const plainOut = input.map((line) => formatMarkdownLine(line, plain, plainState));
+    const coloredState = createLineState();
+    const colored = input.map((line) => formatMarkdownLine(line, color, coloredState));
+    expect(colored[1]).toContain("\x1b[1m");
+    expect(colored[2]).toContain("\x1b[94m");
+    expect(colored[2]).toContain("\x1b[1m");
+    expect(colored[3]).toContain("\x1b[1m");
+    expect(colored[5]).toContain("\x1b[31m");
+    expect(colored[6]).toContain("\x1b[32m");
+    expect(colored[8]).toContain("\x1b[94m");
+    expect(colored[8]).toContain("\x1b[1m");
+    expect(colored[9]).toContain("\x1b[1m");
+    expect(colored[11]).toContain("\x1b[31m");
+    expect(colored[12]).toContain("\x1b[32m");
+    expect(colored[15]).toContain("\x1b[94m");
+    expect(colored[15]).toContain("\x1b[1m");
+    expect(colored[16]).toContain("\x1b[1m");
+    expect(colored[18]).toContain("\x1b[32m");
+    expect(colored[19]).toBeNull();
+    for (let i = 0; i < input.length; i++) {
+      if (colored[i] === null) continue;
+      expect(colored[i]!.replace(/\x1b\[[0-9;]*m/g, "")).toBe(plainOut[i] ?? "");
+    }
+  });
+
+  test("diff Index and combined headers reset header tracking", () => {
+    const input = [
+      "```diff",
+      "Index: one",
+      "--- a/one",
+      "+++ b/one",
+      "@@ -1 +1 @@",
+      "-x",
+      "+y",
+      "diff --cc two",
+      "--- a/two",
+      "+++ b/two",
+      "@@ -1 +1 @@",
+      "--- removed",
+      "+++ added",
+      "```",
+    ];
+    const coloredState = createLineState();
+    const colored = input.map((line) => formatMarkdownLine(line, color, coloredState));
+    expect(colored[2]).toContain("\x1b[94m");
+    expect(colored[2]).toContain("\x1b[1m");
+    expect(colored[3]).toContain("\x1b[1m");
+    expect(colored[8]).toContain("\x1b[94m");
+    expect(colored[8]).toContain("\x1b[1m");
+    expect(colored[9]).toContain("\x1b[1m");
+    expect(colored[11]).toContain("\x1b[31m");
+    expect(colored[12]).toContain("\x1b[32m");
+  });
+
   test("inline markdown nests bold around code and links, and keeps escapes literal", () => {
     const nested = formatMarkdownLine(
       "- **`src/cli.ts` / `args.ts`** — flags and [**`kern` docs**](https://x.test) plus **bold `code`**",
@@ -277,6 +405,7 @@ describe("tool, receipt and banner lines", () => {
         "  /mode    show or set mode: auto or plan",
         "  /status  show mode, model, session, messages and context estimate",
         "  /diff    show files changed by write/edit this session",
+        "  /export  export the transcript as markdown inside the workspace",
         "  /undo    restore files from checkpoints before write/edit",
         "  /compact summarize older messages to free context",
         "  /clear   clear the conversation and start a new session",

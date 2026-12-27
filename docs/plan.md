@@ -62,6 +62,7 @@ src/agent/
 src/usage.ts               OpenCode Go quota fetch/parse + compact/detail format
 src/models.ts              explicit provider model-list fetch, metadata, caps, cache
 src/context.ts             token/context estimate, formatting, auto-compact threshold
+src/export.ts              workspace-confined redacted Markdown transcript export
 src/preferences.ts         non-secret config.json model overrides (0600 atomic)
 src/doctor.ts              --doctor diagnostics (config, provider, model list, sandbox, redaction)
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
@@ -237,9 +238,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `Go 5h 2% · 7d 38% · 30d 55%` (remaining percentages), polling while the
     active provider is opencode-go (~60s refresh) with `/usage` for reset
     details and stale/error marking
-  - welcome notice card with vertical accent bar and `esc to dismiss`, or a
-    resumed-session notice; transcript viewport with markdown answers, user
-    `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
+  - welcome notice card with vertical accent bar, quick-start hints and
+    `esc to dismiss`, or a resumed-session notice; transcript viewport with
+    markdown answers (diff-colored fenced code), user `>` lines, tool lines and
+    receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
     stacked label/value cards when the terminal is too narrow
   - full-width input box with thin rules, accent `>` prompt, placeholder, and
@@ -250,8 +252,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     auto/plan; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
     Shift/Alt+Enter inserts a newline; Ctrl-C interrupts a busy turn or asks
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
-    spinner plus active-tool/retry-wait status while busy; redraws on
-    resize/tiling
+    spinner plus active-tool/retry-wait status and elapsed turn time while
+    busy; footer compact context usage (`ctx N%` / estimated tokens); redraws
+    on resize/tiling
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
     `/model` (interactive picker for the active provider's fetched model list;
@@ -262,7 +265,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
-    active session protected), `/copy` (OSC 52), `/clear`,
+    active session protected), `/copy` (OSC 52), `/export [path]` (markdown
+    transcript in workspace, redacted), `/clear`,
     `/allow-sensitive`, `/sandbox`, `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), with
@@ -306,8 +310,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
     `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
-    `/diff`, `/undo [n]`, `/compact` local commands (sanitized dynamic values,
-    Ctrl-C aborts a running compact/undo); retry waits visible
+    `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
+    (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
+    waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
     tool activity and turn receipt lines; `NO_COLOR` respected
@@ -477,9 +482,10 @@ Role definitions live in `.opencode/agents/`:
    built-in provider in the locked provider menu, enter an API key, and chat.
 2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
    `bash`), reports clear errors, and is read-only in `plan` mode.
-3. File tools cannot touch paths outside the workspace; sensitive credential
-   files are blocked by default unless explicitly allowed; secrets are never
-   persisted; no network request happens except the chosen provider, the
+3. File tools and `/export` cannot touch paths outside the workspace;
+   sensitive credential files are blocked by default unless explicitly
+   allowed (exported transcripts are redacted, 0600 and overwrite-safe);
+   secrets are never persisted; no network request happens except the chosen provider, the
    opt-out OpenCode Go quota lookup, and an explicit Fetch models, `/model`
    picker, or `--doctor` model-list request.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
