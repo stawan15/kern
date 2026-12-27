@@ -31,15 +31,18 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
 - `auto` and `plan` modes, `/mode [auto|plan]`, and Shift+Tab toggling.
 - Streaming providers with timeout/retry/rate-limit handling and visible
   retry waits.
+- OpenCode Go quota display in the TUI header with `/usage` reset details;
+  quota polling runs only for `opencode-go` and can be disabled with
+  `--no-usage` / `KERN_USAGE=0`.
 - Explicit bounded/cached model fetching, active-provider `/model` picker
   with metadata/filter/refresh, per-provider model memory, and saved default
   model overrides in `config.json`.
 - Context token estimates in `/status`, `/compact` summarization with
-  append-only compact session snapshots, and opt-in auto-compact at 85%
-  (`KERN_AUTO_COMPACT=0` disables).
+  append-only compact session snapshots, and automatic context compaction at
+  85% when a token limit is known (disabled with `KERN_AUTO_COMPACT=0`).
 - JSONL sessions (0600) with `--continue`, `--session`, and interactive
   `/sessions` resume/rename/delete overlay; secret redaction and validation.
-- Increased the default per-turn step budget to 100 (`--max-steps` / `KERN_MAX_STEPS`).
+- Default per-turn step budget of 100 (`--max-steps` / `KERN_MAX_STEPS`).
 - In-memory write/edit undo checkpoints with `/undo [n]` (2 MB snapshot cap,
   50-entry stack, exact bytes/modes, plan-mode rejection, cancellation-safe
   prevalidation).
