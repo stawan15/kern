@@ -69,7 +69,8 @@ test("landing page install command is safe, complete and targets the public rele
   // Visible quick-install, hidden CTA copy source, and README command stay in sync.
   const visible = decoded.match(/<code id="install-command">([\s\S]*?)<\/code>/)?.[1]?.trim();
   const hidden = decoded.match(/<code id="cta-command"[^>]*>([\s\S]*?)<\/code>/)?.[1]?.trim();
-  const readmeQuick = readme.match(/### Quick install[\s\S]*?```sh\n([\s\S]*?)```/)?.[1]?.trim();
+  // GitHub Actions checks out with CRLF on Windows, so allow either line ending.
+  const readmeQuick = readme.match(/### Quick install[\s\S]*?```sh\r?\n([\s\S]*?)```/)?.[1]?.trim();
   expect(visible).toBeTruthy();
   expect(hidden).toBe(visible);
   expect(readmeQuick).toBeTruthy();
