@@ -32,12 +32,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   supports `literal: true` plain-text matching.
 - GitHub Pages deployment workflow (`.github/workflows/pages.yml`) publishing
   `site/` at https://stawan15.github.io/kern/ with canonical/OG URLs updated.
-- Static product landing page under `site/`: editorial dark and warm-paper
-  design with serif display typography, terminal and question-tool hero
-  composition, scrolling capability ticker, bento feature grid, workflow and
-  benchmark ledgers, install cards with safe copy buttons, CTA, responsive and
-  accessibility safeguards, self-contained assets and refreshed Open Graph
-  image; no build step or third-party requests.
+- Static product landing page under `site/`: light paper-and-ink design with
+  high-contrast lime/orange accents, framed terminal and question-tool hero
+  composition, copy-install action, three-step quick start, scrolling
+  capability ticker, bento feature grid, workflow and benchmark ledgers,
+  install cards with safe copy buttons, CTA, responsive and accessibility
+  safeguards, self-contained assets and refreshed Open Graph image; no build
+  step or third-party requests.
 - Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
   architecture, validates versions, resolves the latest or requested release
   tag, downloads the asset plus `SHA256SUMS` via authenticated `gh` with a
@@ -51,10 +52,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
-- Redesigned the landing page with a light paper-and-ink visual system,
-  high-contrast lime/orange accents, a copy-install hero action, three-step
-  quick-start strip, refreshed logo and Open Graph assets, and updated site
-  copy for `/export`, sensitive-path blocking and 0600 sessions/exports.
 - CI cancels superseded branch/PR runs while never cancelling in-progress runs
   on `main`.
 - Made the GitHub repository public and documented the curl one-command

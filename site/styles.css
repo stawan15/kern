@@ -172,8 +172,8 @@ main:focus {
   border-bottom: 2px solid var(--ink);
 }
 
-.site-header::before {
-  display: none;
+.site-header.is-scrolled {
+  box-shadow: 0 4px 0 var(--lime);
 }
 
 .site-header .nav-wrap {
@@ -1076,8 +1076,8 @@ kbd {
   text-transform: uppercase;
 }
 
-.section h2 .serif,
-.serif {
+.section h2 .display,
+.display {
   font-family: var(--font-sans);
   font-style: normal;
   font-weight: 900;
@@ -2109,12 +2109,20 @@ kbd {
   font-size: 0.78em;
 }
 
-.install-paper .copy-status {
-  color: #29370b;
+.code-card .copy-status {
+  color: var(--lime);
 }
 
-.install-paper .copy-status.is-error {
-  color: #7a1f08;
+.code-card .copy-status.is-error {
+  color: var(--orange);
+}
+
+.hero-install .copy-status {
+  color: #2c5a0c;
+}
+
+.hero-install .copy-status.is-error {
+  color: #a32a0d;
 }
 
 /* CTA */
@@ -2336,6 +2344,10 @@ kbd {
 
   .bento-4 {
     grid-column: span 6;
+  }
+
+  .privacy-card {
+    grid-column: span 12;
   }
 
   .bento-12 {
@@ -2583,6 +2595,33 @@ kbd {
     font-size: 0.69rem;
   }
 
+  .copy-btn {
+    min-height: 44px;
+    padding: 6px 10px;
+    font-size: 0.7rem;
+  }
+
+  .code-label {
+    font-size: 0.7rem;
+  }
+
+  .ticker-pause {
+    min-height: 36px;
+    font-size: 0.65rem;
+  }
+
+  .site-nav a {
+    min-height: 46px;
+  }
+
+  .bento-4 {
+    grid-column: span 12;
+  }
+
+  .privacy-card {
+    grid-column: span 12;
+  }
+
   .cta-section {
     padding: 46px 0 54px;
   }
@@ -2650,12 +2689,18 @@ kbd {
   }
 
   .ticker-track {
+    display: block;
     animation: none;
     width: auto;
   }
 
   .ticker-group {
     flex-wrap: wrap;
+    padding-right: 20px;
+  }
+
+  .ticker-group + .ticker-group {
+    display: none;
   }
 
   .ticker-pause,

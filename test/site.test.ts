@@ -173,6 +173,8 @@ test("landing page includes accessibility and responsive safeguards", () => {
   expect(html).toContain("data-ticker-toggle");
   expect(html).toContain('aria-pressed="false"');
   expect(css).toContain("prefers-reduced-motion: reduce");
+  expect(css).toContain(".ticker-group + .ticker-group");
+  expect(html).toContain("<noscript>");
 });
 
 test("landing page metadata, assets and references are internally consistent", () => {
