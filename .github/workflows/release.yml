@@ -69,7 +69,7 @@ jobs:
           arch=$(uname -m)
           expected="kern $(bun -e 'console.log((await Bun.file("package.json").json()).version)')"
           case "${{ matrix.target }}:${{ runner.os }}:$arch" in
-            bun-linux-x64:Linux:x86_64|bun-linux-arm64:Linux:aarch64|bun-linux-arm64:Linux:arm64|bun-darwin-arm64:macOS:arm64|bun-darwin-x64:macOS:x86_64|bun-windows-x64:Windows:x86_64|bun-windows-x64:Windows:AMD64)
+            bun-linux-x64:Linux:x86_64|bun-windows-x64:Windows:x86_64|bun-windows-x64:Windows:AMD64)
               actual=$(./dist/release/${{ matrix.output }} --version)
               if [ "$actual" != "$expected" ]; then
                 echo "Unexpected version from ${{ matrix.output }}: $actual (expected $expected)" >&2

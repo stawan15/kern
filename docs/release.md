@@ -81,9 +81,9 @@ publishing.
 Record results in the release notes when signing off:
 
 - [ ] `kern --version` matches the tag and `kern --help` prints all flags.
-- [ ] Cross-compiled artifacts (such as Linux arm64 and whichever macOS
-      architecture does not match the CI runner) are smoke-tested on matching
-      hardware; CI only build-checks them.
+- [ ] All cross-compiled artifacts are smoke-tested on matching hardware; CI
+      only build-checks them: `kern-linux-arm64` (Linux arm64),
+      `kern-darwin-arm64` (macOS arm64), and `kern-darwin-x64` (macOS x64).
 - [ ] `--doctor` completes without printing secrets.
 - [ ] Interactive TUI starts against a local mock or configured provider,
       `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.

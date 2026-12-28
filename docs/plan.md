@@ -480,7 +480,7 @@ Role definitions live in `.opencode/agents/`:
 ### Phase 5 — Verification & docs
 - [x] README usage/env/tools/modes/sessions/privacy; `docs/plan.md` updated.
 - [x] `bun run typecheck`, `bun test`, `bun run build`; binary smoke test.
-- [x] GitHub Actions CI workflow (Linux/Windows on push; manual macOS workflow) and GitLab MR review flow; macOS release binaries cross-compiled on Ubuntu.
+- [x] GitHub Actions CI workflow (Linux/Windows on push/PR; manual macOS workflow) and GitLab MR review flow; macOS release binaries cross-compiled on Ubuntu.
 - [x] Release preparation: `CHANGELOG.md`, `docs/release.md` checklist,
   cross-platform `release:artifacts` script, release-notes extractor and
   tag-triggered GitHub release workflow with SHA-256 checksums (tagging and

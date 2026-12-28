@@ -37,8 +37,13 @@ test("macOS checks stay manual and releases cross-compile macOS on Ubuntu", () =
   expect(macosWorkflow).toContain("bun run build");
   // Release builds darwin targets on Ubuntu so tagged releases cannot hang on
   // unavailable macOS runners.
-  expect(releaseWorkflow).toContain("target: bun-darwin-arm64");
-  expect(releaseWorkflow).toContain("target: bun-darwin-x64");
+  expect(releaseWorkflow).toContain("os: ubuntu-latest\n            target: bun-darwin-arm64");
+  expect(releaseWorkflow).toContain("os: ubuntu-latest\n            target: bun-darwin-x64");
+  expect(releaseWorkflow).toContain("target: bun-windows-x64");
   expect(releaseWorkflow).not.toContain("os: macos-latest");
+  expect(releaseWorkflow).not.toContain("bun-darwin-arm64:macOS");
+  expect(releaseWorkflow).not.toContain("bun-darwin-x64:macOS");
   expect((releaseWorkflow.match(/os: ubuntu-latest/g) ?? []).length).toBeGreaterThanOrEqual(4);
+  expect(macosWorkflow).toContain("bun install --frozen-lockfile");
+  expect(macosWorkflow).toContain("bun run src/cli.ts --version");
 });
