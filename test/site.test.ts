@@ -190,7 +190,7 @@ test("landing page includes accessibility and responsive safeguards", () => {
   expect(css).toContain(".copy-status:empty");
   // Sticky header offset for anchors and skip targets.
   expect(css).toContain("scroll-padding-top: calc(var(--header-height) + 16px)");
-  expect(css).toContain("scroll-margin-top: calc(var(--header-height) + 16px)");
+  expect(css).not.toContain("scroll-margin-top");
 });
 
 test("landing page metadata, assets and references are internally consistent", () => {
