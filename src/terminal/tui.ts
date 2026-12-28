@@ -782,7 +782,14 @@ export interface TuiFrameOptions {
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
-  menu?: { lines: string[]; hint: string; focus?: number; errorLine?: number };
+  menu?: {
+    lines: string[];
+    hint: string;
+    focus?: number;
+    errorLine?: number;
+    /** Short label shown in the input box, e.g. "provider menu". */
+    label?: string;
+  };
   question?: {
     lines: string[];
     hint: string;
@@ -802,24 +809,58 @@ export interface TuiFrame {
 }
 
 const MARGIN = 2;
-const LOGO_WIDTH = 8;
 const SPINNER = ["-", "\\", "|", "/"];
-const INPUT_PLACEHOLDER = "Ask Kern to build, fix or explain...";
+const INPUT_PLACEHOLDER = "Type a task, or / for commands...";
+
+interface StyledPart {
+  text: string;
+  render: (text: string) => string;
+}
+
+function renderStyledParts(parts: readonly StyledPart[], maxWidth: number): string {
+  let out = "";
+  let remaining = Math.max(0, maxWidth);
+  for (const part of parts) {
+    if (remaining <= 0) break;
+    const fitted = truncateToWidth(part.text, remaining);
+    if (!fitted) continue;
+    out += part.render(fitted);
+    remaining -= displayWidth(fitted);
+  }
+  return out;
+}
 
 function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number, style: Style): string[] {
   const tone = notice.tone ?? "brand";
   const toneStyle = tone === "warn" ? style.warn : tone === "err" ? style.err : style.brand;
-  const bar = toneStyle("│");
-  const contentWidth = Math.max(1, cols - MARGIN * 2 - 2);
-  const prefix = " ".repeat(MARGIN) + bar + " ";
-  const lines: string[] = [];
+  const margin = " ".repeat(MARGIN);
+  const boxWidth = Math.max(7, cols - MARGIN * 2);
+  const inner = Math.max(1, boxWidth - 4);
+  const border = (value: string) => toneStyle(value);
+  const rows: string[] = [];
   const pushWrapped = (content: string) => {
-    for (const line of wrapAnsiLine(content, contentWidth)) lines.push(prefix + line);
+    if (content === "") {
+      rows.push("");
+      return;
+    }
+    for (const line of wrapAnsiLine(content, inner)) rows.push(line);
   };
   pushWrapped(style.bold(sanitizeTerminalText(notice.title)));
   for (const line of notice.lines) pushWrapped(sanitizeTerminalText(line));
-  if (notice.footer) pushWrapped(style.muted(sanitizeTerminalText(notice.footer)));
-  return lines;
+  const out: string[] = [`${margin}${border("╭" + "─".repeat(boxWidth - 2) + "╮")}`];
+  const boxRow = (content: string) => {
+    const pad = Math.max(0, inner - displayWidth(content));
+    out.push(`${margin}${border("│")} ${content}${" ".repeat(pad)} ${border("│")}`);
+  };
+  for (const row of rows) boxRow(row);
+  if (notice.footer) {
+    out.push(`${margin}${border("├" + "─".repeat(boxWidth - 2) + "┤")}`);
+    for (const line of wrapAnsiLine(style.muted(sanitizeTerminalText(notice.footer)), inner)) {
+      boxRow(line);
+    }
+  }
+  out.push(`${margin}${border("╰" + "─".repeat(boxWidth - 2) + "╯")}`);
+  return out;
 }
 
 function renderItemUncached(item: TuiItem, cols: number, style: Style, initialInCode = false): string[] {
@@ -956,11 +997,16 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
         title: `kern ${opts.info.version}`,
         lines: [
           "A small, clean coding harness for the terminal.",
-          "Ask for a change, a review or a question. Shift+Tab toggles auto / plan.",
-          "Quick start: /help · /model · /provider · /sessions · /status",
+          "",
+          "GET STARTED",
+          "1  /provider   connect a model provider",
+          "2  /model      pick or switch the model",
+          "3  type a task below — /help lists every command",
+          "",
+          "Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt",
         ],
         footer: "esc to dismiss · /help for commands",
-        tone: "warn",
+        tone: "brand",
       };
       const rendered = renderNotice(welcome, cols, opts.style);
       if (cache) cache.welcome = { key, lines: rendered };
@@ -1086,52 +1132,65 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
   const transcriptHeight = Math.max(0, ruleTopRow - headerRows);
 
-  // Header: block mark + brand/tagline/model/mode/cwd.
-  const infoWidth = Math.max(0, cols - MARGIN * 2 - LOGO_WIDTH - 2);
+  // Header: framed brand bar with model, mode/cwd and optional usage row.
   const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s*\n\s*/g, " ");
-  const block = style.bold(style.brand("██"));
-  const logo = [
-    block + "      ",
-    `  ${block}    `,
-    `    ${block}  `,
-    `  ${block}    `,
-    `${block}  ${style.bold(style.ok("████"))}`,
-  ];
-  const versionLine =
-    infoWidth >= 5
-      ? `${style.bold(style.brand("kern"))} ${style.muted(truncateToWidth(cleaner(opts.info.version), infoWidth - 5))}`
-      : "";
-  const taglineLine = infoWidth > 0 ? style.muted(truncateToWidth("terminal coding harness", infoWidth)) : "";
+  const boxWidth = Math.max(7, cols - MARGIN * 2);
+  const innerWidth = Math.max(1, boxWidth - 4);
+  const borderChar = (value: string) => style.brand(value);
+  const titleBudget = Math.max(1, boxWidth - 6);
+  const titleStyled = renderStyledParts(
+    [
+      { text: ">_ ", render: (value) => style.bold(style.accent(value)) },
+      { text: "kern ", render: (value) => style.bold(style.brand(value)) },
+      { text: cleaner(opts.info.version), render: (value) => style.muted(value) },
+      { text: " · terminal coding harness", render: (value) => style.muted(value) },
+    ],
+    titleBudget,
+  );
+  const titleFill = Math.max(0, boxWidth - 5 - displayWidth(titleStyled));
+  const topBorder = `${margin}${borderChar("╭─ ")}${titleStyled} ${borderChar("─".repeat(titleFill) + "╮")}`;
+  const bottomBorder = `${margin}${borderChar("╰" + "─".repeat(boxWidth - 2) + "╯")}`;
+  const boxRow = (content: string) => {
+    const pad = Math.max(0, innerWidth - displayWidth(content));
+    return `${margin}${borderChar("│")} ${content}${" ".repeat(pad)} ${borderChar("│")}`;
+  };
   const modelLabel =
     cleaner(opts.info.model) + (opts.info.effort ? ` · effort ${cleaner(opts.info.effort)}` : "");
-  const modelLine =
-    infoWidth > 0 ? style.muted(truncateToWidth(modelLabel, infoWidth)) : "";
-  let modeLine = "";
-  if (infoWidth > 0) {
-    const mode = truncateToWidth(cleaner(opts.info.mode), infoWidth);
-    const sep = " · ";
-    const restWidth = infoWidth - displayWidth(mode) - displayWidth(sep);
-    if (restWidth >= 1) {
-      const path = tailToWidth(cleaner(opts.info.cwd), restWidth);
-      modeLine = `${style.warn(mode)}${style.muted(sep)}${style.muted(path)}`;
-    } else {
-      modeLine = style.warn(mode);
-    }
-  }
-  const infoLines = [versionLine, taglineLine, modelLine, modeLine];
-  const header: string[] = [];
-  for (let i = 0; i < 5; i++) {
-    const logoLine = `${margin}${logo[i] ?? ""}`;
-    const info = infoLines[i];
-    header.push(info ? `${logoLine}  ${info}` : logoLine);
-  }
+  const modelStyled = renderStyledParts(
+    [
+      { text: "model  ", render: (value) => style.bold(style.brand(value)) },
+      { text: modelLabel, render: (value) => style.muted(value) },
+    ],
+    innerWidth,
+  );
+  const rowModel = boxRow(modelStyled);
+  const modeStyled = renderStyledParts(
+    [
+      { text: "mode   ", render: (value) => style.bold(style.brand(value)) },
+      { text: cleaner(opts.info.mode), render: (value) => style.bold(style.warn(value)) },
+      { text: " · ", render: (value) => style.muted(value) },
+      { text: cleaner(opts.info.cwd), render: (value) => style.muted(value) },
+    ],
+    innerWidth,
+  );
+  const rowMode = boxRow(modeStyled);
+  const header: string[] = [topBorder, rowModel, rowMode, bottomBorder];
   const usageLine = opts.info.usage
-    ? `${margin}${style.muted(truncateToWidth(cleaner(opts.info.usage), Math.max(0, cols - MARGIN * 2)))}`
+    ? `${margin}  ${style.muted(truncateToWidth(cleaner(opts.info.usage), Math.max(0, cols - MARGIN * 2 - 2)))}`
     : "";
   header.push(usageLine);
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
   // Transcript viewport (or question/menu panel when open).
+  const paletteInput = opts.inputText;
+  const commandPaletteMatches =
+    !questionActive &&
+    !opts.menu &&
+    !opts.busy &&
+    paletteInput.startsWith("/") &&
+    !/\s/.test(paletteInput)
+      ? TUI_COMMANDS.filter((command) => command.name.startsWith(paletteInput))
+      : [];
   let offset = 0;
   let slice: string[];
   if (opts.question) {
@@ -1171,9 +1230,32 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     const sourceRow = headerRows + i;
     if (sourceRow < ruleTopRow) lines[sourceRow] = slice[i] ?? "";
   }
+  if (commandPaletteMatches.length > 0 && transcriptHeight > 0) {
+    const maxRows = Math.min(commandPaletteMatches.length, transcriptHeight, 4);
+    const showSummary = commandPaletteMatches.length > maxRows && maxRows > 1;
+    const listed = showSummary ? maxRows - 1 : maxRows;
+    const startRow = ruleTopRow - maxRows;
+    const paletteWidth = Math.max(1, cols - MARGIN * 2 - 2);
+    const nameColumn = Math.min(17, paletteWidth);
+    const descWidth = Math.max(0, paletteWidth - nameColumn - 1);
+    for (let i = 0; i < listed; i++) {
+      const command = commandPaletteMatches[i]!;
+      const name = truncateToWidth(command.name, nameColumn).padEnd(nameColumn, " ");
+      const desc = descWidth > 0 ? truncateToWidth(command.description, descWidth) : "";
+      lines[startRow + i] = `${margin}${style.muted("·")} ${style.bold(style.brand(name))}${desc ? ` ${style.muted(desc)}` : ""}`;
+    }
+    if (showSummary) {
+      const hidden = commandPaletteMatches.length - listed;
+      const summary = truncateToWidth(
+        `  +${hidden} more command${hidden === 1 ? "" : "s"}`,
+        Math.max(0, cols - MARGIN * 2),
+      );
+      lines[startRow + listed] = `${margin}${style.muted(summary)}`;
+    }
+  }
 
   // Bottom input box and footer.
-  const rule = style.border("─".repeat(cols));
+  const rule = style.border("═".repeat(cols));
   lines[ruleTopRow] = rule;
   lines[ruleTopRow + inputRows + 1] = rule;
 
@@ -1208,7 +1290,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     }
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${workingStyled}`;
   } else if (opts.menu) {
-    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth("provider menu", avail))}`;
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(opts.menu.label ?? "provider menu", avail))}`;
   } else if (opts.inputText.length === 0) {
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(INPUT_PLACEHOLDER, avail))}`;
     cursorRow = ruleTopRow + 1;
@@ -1328,11 +1410,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     leftPlain = `^ ${label}`;
     leftStyled = `${style.accent("^")} ${style.muted(label)}`;
   } else {
-    const trimmedInput = opts.inputText.trim();
-    const slashMatches =
-      trimmedInput.startsWith("/") && !/\s/.test(trimmedInput)
-        ? TUI_COMMANDS.filter((command) => command.name.startsWith(trimmedInput))
-        : [];
+    const slashMatches = commandPaletteMatches;
     if (slashMatches.length === 1) {
       const match = slashMatches[0]!;
       const label = `${match.name} - ${match.description}`;
@@ -2358,6 +2436,15 @@ export async function runTui(opts: TuiOptions): Promise<number> {
             opts.runtime.provider,
           )
         : undefined;
+    const menuLabel = sessionMenu
+      ? "session menu"
+      : providerMenu
+        ? providerMenu.mode === "picker"
+          ? "model picker"
+          : providerMenu.mode === "form"
+            ? "add provider"
+            : "provider menu"
+        : "menu";
     const frame = renderTuiFrame(
       {
         width: cols,
@@ -2383,6 +2470,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
                 lines: menuPanel.lines,
                 hint: menuPanel.hint,
                 focus: menuPanel.focus,
+                label: menuLabel,
                 ...(menuPanel.errorLine !== undefined ? { errorLine: menuPanel.errorLine } : {}),
               },
             }
