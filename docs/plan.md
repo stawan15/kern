@@ -246,10 +246,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     30d 55%`, remaining percentages), polling while the active provider is
     opencode-go (~60s refresh) with `/usage` for reset details and stale/error
     marking
-  - minimal notice blocks (tone-colored left hairline, bold title, wrapped
-    content and muted footer) including a concise Getting started welcome card
-    (`/provider`, `/model`, `/help` and key hints), or a resumed-session
-    notice;
+  - minimal notice blocks (bold title, wrapped content and muted footer, no
+    boxes or bars), including commands/status notices or resumed-session
+    notices;
     transcript viewport with markdown answers (diff-colored fenced code), user
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
@@ -442,7 +441,7 @@ Role definitions live in `.opencode/agents/`:
   `/status`, `/diff`, `/undo`, `/compact`, continuation.
 - [x] headless `-p` output; JSONL sessions + `--continue`/`--session`.
 - [x] CLI integration test against a local mock provider server.
-- [x] full-screen alt-screen TUI (header, welcome, transcript viewport, input
+- [x] full-screen alt-screen TUI (header, transcript viewport, input
   box, footer, spinner), `--no-tui` plain scrollback fallback.
 - [x] provider timeouts/retries with backoff; bash child env secret stripping;
   mouse wheel transcript scroll + scroll indicator; bounded malformed-markup

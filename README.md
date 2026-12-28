@@ -394,7 +394,7 @@ Full-screen TUI keys:
 - `Up`/`Down` history · `Left`/`Right`/`Home`/`End` edit by grapheme cluster
 - `Backspace`/`Delete`, `Ctrl-U`/`Ctrl-K`/`Ctrl-W` clear line parts
 - `PgUp`/`PgDn` or mouse wheel scroll transcript (`Shift`+drag selects/copies
-  text while mouse reporting is active) · `Esc` dismiss welcome/notice cards ·
+  text while mouse reporting is active) · `Esc` dismiss notice blocks ·
   bracketed paste preserves newlines
 - `Ctrl-C` interrupts a busy turn, clears input or asks twice at an empty
   prompt to quit · `Ctrl-D` exits when input is empty
@@ -559,15 +559,6 @@ plain scrollback UI automatically; pass `--no-tui` to force it.
   >_ kern 0.1.0
   opencode-go/deepseek-v4.1-flash · auto · /Users/you/kern
 
-  │ Getting started
-  │ A small, clean coding harness for the terminal.
-  │
-  │ /provider   connect a model provider
-  │ /model      pick or switch the model
-  │ /help       list every command
-  │
-  │ Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt
-
   > add a --json flag to the CLI
 
   Plan
@@ -586,10 +577,10 @@ plain scrollback UI automatically; pass `--no-tui` to force it.
   ? /help for commands    auto · opencode-go/deepseek-v4.1-flash · ctx 4%
 ```
 
-The TUI opens with a compact brand header, minimal hairline notice blocks and a
-concise Getting started card. Typing `/` opens a quiet command palette with
-matching commands and descriptions above the input; `Tab` completes, `Enter`
-runs.
+The TUI opens with a compact brand header and a clean transcript (no welcome
+card or box borders). Notices are quiet text blocks with a bold title and muted
+footer. Typing `/` opens a quiet command palette with matching commands and
+descriptions above the input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
 in the transcript. While a turn is busy the input shows `working...` or the
 active tool name (plus `+N more` during a concurrent read-only batch), the

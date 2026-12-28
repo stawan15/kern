@@ -335,7 +335,6 @@ const MAX_ITEMS = 2000;
 
 export class TuiModel {
   items: TuiItem[] = [];
-  welcome = true;
   inputChars: string[] = [];
   cursor = 0;
   history: string[] = [];
@@ -470,7 +469,6 @@ export class TuiModel {
     this.historyIndex = -1;
     this.historyDraft = "";
     this.hintArmed = false;
-    this.welcome = false;
     this.scrollOffset = 0;
     return text;
   }
@@ -492,10 +490,6 @@ export class TuiModel {
   }
 
   dismissNotice(): boolean {
-    if (this.welcome) {
-      this.welcome = false;
-      return true;
-    }
     for (let i = this.items.length - 1; i >= 0; i--) {
       if (this.items[i]?.kind === "notice") {
         this.items.splice(i, 1);
@@ -534,7 +528,6 @@ export class TuiModel {
 
   clearConversation(): void {
     this.items = [];
-    this.welcome = true;
     this.scrollOffset = 0;
     this.hintArmed = false;
     this.activeTool = undefined;
@@ -546,7 +539,6 @@ export class TuiModel {
   /** Rebuilds the visible transcript from resumed session messages. */
   loadConversation(messages: readonly Message[]): void {
     this.clearConversation();
-    this.welcome = false;
     for (const message of messages) {
       if (message.role === "user") {
         this.pushItem({ kind: "user", text: message.content });
@@ -770,7 +762,6 @@ export interface TuiFrameOptions {
   style: Style;
   info: TuiHeaderInfo;
   items: TuiItem[];
-  welcome: boolean;
   inputText: string;
   inputCursor: number;
   busy: boolean;
@@ -832,18 +823,16 @@ function renderStyledParts(parts: readonly StyledPart[], maxWidth: number): stri
 
 function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number, style: Style): string[] {
   const tone = notice.tone ?? "brand";
-  const toneStyle = tone === "warn" ? style.warn : tone === "err" ? style.err : style.brand;
   const margin = " ".repeat(MARGIN);
-  const contentWidth = Math.max(1, cols - MARGIN * 2 - 2);
-  const bar = toneStyle("│");
+  const contentWidth = Math.max(1, cols - MARGIN * 2);
   const out: string[] = [];
   const pushWrapped = (content: string, styled?: string) => {
     if (content === "") {
-      out.push(`${margin}${bar}`);
+      out.push("");
       return;
     }
     for (const line of wrapAnsiLine(styled ?? content, contentWidth)) {
-      out.push(`${margin}${bar} ${line}`);
+      out.push(`${margin}${line}`);
     }
   };
   const title = sanitizeTerminalText(notice.title);
@@ -851,7 +840,6 @@ function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number
   pushWrapped(title, titleStyled);
   for (const line of notice.lines) pushWrapped(sanitizeTerminalText(line));
   if (notice.footer) {
-    out.push(`${margin}${bar}`);
     pushWrapped(sanitizeTerminalText(notice.footer), style.muted(sanitizeTerminalText(notice.footer)));
   }
   return out;
@@ -944,7 +932,6 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style, initialIn
 
 export interface TuiRenderCache {
   itemLines: WeakMap<TuiItem, { key: string; lines: string[] }>;
-  welcome?: { key: string; lines: string[] };
 }
 
 export function createTuiRenderCache(): TuiRenderCache {
@@ -980,32 +967,6 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
     const grouped = (kind === "tool" || kind === "receipt") && (prevKind === "tool" || prevKind === "receipt");
     if (!grouped && lines[lines.length - 1] !== "") lines.push("");
   };
-
-  if (opts.welcome) {
-    const key = `${cols}|${styleKey(opts.style)}|welcome|${opts.info.version}`;
-    if (cache?.welcome?.key === key) {
-      lines.push(...cache.welcome.lines);
-    } else {
-      const welcome: Extract<TuiItem, { kind: "notice" }> = {
-        kind: "notice",
-        title: "Getting started",
-        lines: [
-          "A small, clean coding harness for the terminal.",
-          "",
-          "/provider   connect a model provider",
-          "/model      pick or switch the model",
-          "/help       list every command",
-          "",
-          "Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt",
-        ],
-        tone: "brand",
-      };
-      const rendered = renderNotice(welcome, cols, opts.style);
-      if (cache) cache.welcome = { key, lines: rendered };
-      lines.push(...rendered);
-    }
-    prevKind = "notice";
-  }
 
   let openFence = false;
   for (const item of opts.items) {
@@ -2289,8 +2250,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   for (const note of startupNotes) {
     model.addNotice({ title: "Session", lines: [note], tone: "brand" });
   }
-  if (startupNotes.length > 0) model.welcome = false;
-
   const parser = new TuiInputParser();
   const decoder = new StringDecoder("utf8");
   const renderCache = createTuiRenderCache();
@@ -2427,7 +2386,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         style: opts.style,
         info: opts.info,
         items: model.items,
-        welcome: model.welcome,
         inputText: model.inputText(),
         inputCursor: model.cursor,
         busy: model.busy,
@@ -2612,7 +2570,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       safeRender();
       return;
     }
-    model.welcome = false;
     model.pushItem({ kind: "user", text });
     model.busy = true;
     model.spinner = 0;
