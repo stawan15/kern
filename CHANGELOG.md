@@ -16,8 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Independent read-only tool calls (`read`/`grep`/`glob`) in one assistant step
   execute concurrently (up to four at a time) while preserving call/result
   order; mixed steps with write/edit/bash/question remain fully sequential.
-- TUI experience polish: richer welcome card with quick-start hints, compact
-  context-usage label in the footer, elapsed time for busy turns, and
+- TUI experience polish: compact context-usage label in the footer, elapsed
+  time for busy turns, and
   diff-colored fenced code blocks in the transcript, warning tones on the
   context label near the limit, and a `+N more` active-tool footer summary
   during concurrent read-only batches.
@@ -53,9 +53,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - Redesigned the TUI with a minimal editor layout: compact `>_ kern` brand
-  header with quiet metadata, restrained sage/slate truecolor palette, minimal
-  hairline notice blocks, concise Getting started card, thin-ruled input box,
-  new placeholder and a quiet slash-command palette with command descriptions.
+  header with quiet metadata, restrained sage/slate truecolor palette, plain
+  notice blocks (no boxes, bars or welcome card), thin-ruled input box, new
+  placeholder and a quiet slash-command palette with command descriptions.
 - CI cancels superseded branch/PR runs while never cancelling in-progress runs
   on `main`.
 - Made the GitHub repository public and documented the curl one-command

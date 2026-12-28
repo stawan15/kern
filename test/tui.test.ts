@@ -61,7 +61,6 @@ function frameOptions(model: TuiModel, overrides: Partial<TuiFrameOptions> = {})
     style: plain,
     info,
     items: model.items,
-    welcome: model.welcome,
     inputText: model.inputText(),
     inputCursor: model.cursor,
     busy: model.busy,
@@ -229,12 +228,10 @@ test("TuiModel preserves pasted newlines, ignores empty submits and supports cle
   expect(model.inputText()).toBe("line1\nline2    end");
   const actions = feed(model, parser, "\r");
   expect(actions).toEqual([{ action: "submit", text: "line1\nline2    end" }]);
-  expect(model.welcome).toBe(false);
   model.items.push({ kind: "user", text: "x" });
   model.recordTurn({ inputTokens: 10, outputTokens: 4, cacheReadTokens: 2 });
   model.clearConversation();
   expect(model.items).toEqual([]);
-  expect(model.welcome).toBe(true);
   expect(model.stats).toMatchObject({ turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0 });
 });
 
@@ -263,16 +260,12 @@ test("TuiModel handles Ctrl-C arm/exit, input clearing, busy interrupt and Ctrl-
   expect(feed(busy, parser, "\x04")).toEqual([{ action: "exit" }]);
 });
 
-test("TuiModel Escape dismisses welcome and notices and PageUp/PageDown scroll transcript", () => {
+test("TuiModel Escape dismisses notices and PageUp/PageDown scroll transcript", () => {
   const model = new TuiModel();
   const parser = new TuiInputParser();
   model.addNotice({ title: "Commands", lines: ["/help show this panel"], footer: "esc to dismiss" });
-  expect(model.welcome).toBe(true);
   expect(feed(model, parser, "\x1b")).toEqual([]);
   expect(model.handleKey(parser.flush()[0]!)).toBeNull();
-  expect(model.welcome).toBe(false);
-  expect(model.items).toHaveLength(1);
-  expect(model.handleKey({ name: "esc" })).toBeNull();
   expect(model.items).toHaveLength(0);
   expect(model.handleKey({ name: "esc" })).toBeNull();
   feed(model, parser, "\x1b[5~\x1b[5~\x1b[6~", 4);
@@ -310,7 +303,7 @@ test("TuiModel edits and positions input by grapheme clusters", () => {
   expect(capped.lines.every((line) => displayWidth(line) <= 40)).toBe(true);
 });
 
-test("renderTuiFrame lays out header, welcome, input box and footer", () => {
+test("renderTuiFrame lays out clean header, empty transcript, input and footer", () => {
   const model = new TuiModel();
   const frame = renderTuiFrame(frameOptions(model));
   expect(frame.lines).toHaveLength(24);
@@ -322,13 +315,11 @@ test("renderTuiFrame lays out header, welcome, input box and footer", () => {
   expect(frame.lines[1]).toContain("auto");
   expect(frame.lines[1]).toContain("/Users/you/kern");
   expect(frame.lines[2]).toBe("");
+  // No welcome card, box borders or bars crowd the starting transcript.
+  expect(frame.lines.slice(3, 20).every((line) => line === "")).toBe(true);
   expect(text).not.toContain("╭");
-  expect(text).toContain("│ Getting started");
-  expect(text).toContain("A small, clean coding harness for the terminal.");
-  expect(text).toContain("/provider   connect a model provider");
-  expect(text).toContain("/model      pick or switch the model");
-  expect(text).toContain("/help       list every command");
-  expect(text).toContain("Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt");
+  expect(text).not.toContain("│");
+  expect(text).not.toContain("Getting started");
 
   expect(frame.lines[20]).toBe("─".repeat(80));
   expect(frame.lines[21]).toContain("> Type a task, or / for commands...");
@@ -366,7 +357,6 @@ test("renderTuiFrame 16-color styling strips back to the plain frame", () => {
 
 test("renderTuiFrame sanitizes tabs and ANSI in header, footer and usage metadata", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const dirtyInfo = {
     version: "0.1.0\t\x1b[31m",
     model: "provider/\tmodel\n😀",
@@ -410,7 +400,6 @@ test("renderTuiFrame adapts to narrow 40-column layouts without overflow", () =>
 
 test("renderTuiFrame keeps the minimal header bounded with wide grapheme truncation", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const frame = renderTuiFrame(
     frameOptions(model, {
       width: 40,
@@ -425,9 +414,8 @@ test("renderTuiFrame keeps the minimal header bounded with wide grapheme truncat
   expect(frame.lines.slice(0, 3).join("\n")).not.toContain("╭");
 });
 
-test("renderTuiFrame renders sanitized warn and err notice cards", () => {
+test("renderTuiFrame renders sanitized warn and err notice blocks", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.pushItem({
     kind: "notice",
     title: "Warn \x1b[31mtitle\x1b[0m",
@@ -436,8 +424,9 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
     tone: "warn",
   });
   const colored = renderTuiFrame(frameOptions(model, { width: 60, height: 20, style: createStyle(true) }));
-  expect(colored.lines.join("\n")).toContain("\x1b[33m│");
-  expect(colored.lines.join("\n")).toContain("Warn title");
+  expect(colored.lines.join("\n")).toContain("\x1b[33mWarn title");
+  const coloredTranscript = colored.lines.slice(3, 3 + colored.transcriptHeight).join("\n");
+  expect(coloredTranscript).not.toMatch(/[╭╮╰╯─│]/);
   expect(colored.lines.join("\n")).toContain("body line");
   expect(colored.lines.join("\n")).toContain("footer");
   const plain = renderTuiFrame(frameOptions(model, { width: 60, height: 20 }));
@@ -452,14 +441,49 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
     tone: "err",
   });
   const errFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 30, style: createStyle(true) }));
-  expect(errFrame.lines.join("\n")).toContain("\x1b[31m│");
+  expect(errFrame.lines.join("\n")).toContain("\x1b[31mError title");
+  const errTranscript = errFrame.lines.slice(3, 3 + errFrame.transcriptHeight).join("\n");
+  expect(errTranscript).not.toMatch(/[╭╮╰╯─│]/);
   expect(errFrame.lines.join("\n")).toContain("footer clean");
   expect(errFrame.lines.join("\n")).not.toContain("\x1b[32mclean");
 });
 
+test("renderTuiFrame wraps long notice titles, lines and footers within narrow widths", () => {
+  const model = new TuiModel();
+  model.pushItem({
+    kind: "notice",
+    title: "Notice \x1b[31m" + "น้ำ".repeat(8) + "\x1b[0m",
+    lines: ["body\t" + "😀".repeat(12), "\x1b[32msecond line\x1b[0m"],
+    footer: "footer " + "x".repeat(40),
+    tone: "brand",
+  });
+  for (const width of [20, 40]) {
+    const plainFrame = renderTuiFrame(frameOptions(model, { width, height: 24 }));
+    for (const line of plainFrame.lines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      expect(line).not.toContain("\t");
+      expect(line).not.toContain("\x1b");
+    }
+    const text = plainFrame.lines.join("\n");
+    expect(text).toContain("Notice");
+    expect(text).toContain("body");
+    expect(text).toContain("second line");
+    expect(text).toContain("footer");
+    const transcript = plainFrame.lines.slice(3, 3 + plainFrame.transcriptHeight).join("\n");
+    expect(transcript).not.toMatch(/[╭╮╰╯─│]/);
+    const colorFrame = renderTuiFrame(
+      frameOptions(model, { width, height: 24, style: createStyle(true) }),
+    );
+    for (const line of colorFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    const joined = colorFrame.lines.join("\n");
+    expect(joined).toContain("\x1b[2m");
+    expect(joined).not.toContain("\x1b[31m");
+    expect(joined).not.toContain("\x1b[32m");
+  }
+});
+
 test("renderTuiFrame shows custom menu labels in the input box", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.pushItem({ kind: "notice", title: "Session", lines: ["resume"] });
   const menu = { lines: ["one"], hint: "enter select", label: "session menu" };
   const frame = renderTuiFrame(frameOptions(model, { width: 60, height: 16, menu }));
@@ -472,7 +496,6 @@ test("renderTuiFrame shows custom menu labels in the input box", () => {
 
 test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.setInput("hello");
   model.cursor = 2;
   const idle = renderTuiFrame(frameOptions(model));
@@ -491,12 +514,11 @@ test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   model.hintArmed = true;
   const armed = renderTuiFrame(frameOptions(model));
   expect(armed.lines[23]).toContain("Press Ctrl-C again to exit");
-  expect(armed.lines.join("\n")).not.toContain("A small, clean coding harness");
+  expect(armed.lines.join("\n")).not.toContain("Getting started");
 });
 
 test("applyTurnEvent and footer report concurrent active tool counts", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const state: { assistant?: Extract<TuiItem, { kind: "assistant" }> } = {};
   const display = (name: string) => ({
     name,
@@ -528,7 +550,6 @@ test("applyTurnEvent and footer report concurrent active tool counts", () => {
 
 test("renderTuiFrame shows compact context usage and busy elapsed time in the footer", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const withContext = renderTuiFrame(
     frameOptions(model, { info: { ...info, context: "ctx 12%" } }),
   );
@@ -586,7 +607,6 @@ test("renderTuiFrame keeps long input windowed and cursor in bounds", () => {
 
 test("renderTuiFrame renders conversation items, notices, wrapping and scrolling", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const items: TuiItem[] = [
     { kind: "user", text: "please fix the long line" },
     {
@@ -608,7 +628,8 @@ test("renderTuiFrame renders conversation items, notices, wrapping and scrolling
   expect(text).toContain("bun test");
   expect(text).toContain("ok");
   expect(text).toContain("error: boom");
-  expect(text).toContain("│ Commands");
+  expect(text).toContain("Commands");
+  expect(text).not.toContain("│ Commands");
   expect(text).not.toContain("\uFFFD");
 
   model.items = Array.from({ length: 40 }, (_, i) => ({ kind: "assistant" as const, text: `line-${i + 1}` }));
@@ -626,7 +647,6 @@ test("renderTuiFrame renders conversation items, notices, wrapping and scrolling
 
 test("renderTuiFrame keeps multiline errors/notices inside fixed single-line rows", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.pushItem({ kind: "error", message: "first line\nsecond line" });
   model.pushItem({ kind: "notice", title: "Commands", lines: ["one\ntwo"], footer: "esc to dismiss" });
   const frame = renderTuiFrame(frameOptions(model, { width: 50, height: 20 }));
@@ -638,12 +658,12 @@ test("renderTuiFrame keeps multiline errors/notices inside fixed single-line row
   const text = frame.lines.join("\n");
   expect(text).toContain("first line");
   expect(text).toContain("second line");
-  expect(text).toContain("│ Commands");
+  expect(text).toContain("Commands");
+  expect(text).not.toContain("│ Commands");
 });
 
 test("renderTuiFrame sanitizes list indentation and keeps over-indented lists bounded", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.pushItem({ kind: "assistant", text: "\t- tab indented\r item" });
   model.pushItem({ kind: "assistant", text: `${" ".repeat(60)}- over indented item with words` });
   model.pushItem({
@@ -665,7 +685,6 @@ test("renderTuiFrame sanitizes list indentation and keeps over-indented lists bo
 
 test("renderTuiFrame renders markdown tables as box previews and leaves fenced tables raw", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const markdown = [
     "### Main pieces",
     "",
@@ -690,7 +709,6 @@ test("renderTuiFrame renders markdown tables as box previews and leaves fenced t
   expect(text).not.toContain("**");
 
   const fenced = new TuiModel();
-  fenced.welcome = false;
   fenced.pushItem({
     kind: "assistant",
     text: "```\n| A | B |\n| --- | --- |\n| 1 | 2 |\n```",
@@ -704,7 +722,6 @@ test("renderTuiFrame renders markdown tables as box previews and leaves fenced t
 
 test("renderTuiFrame keeps list-pipe lines raw and carries code fences across assistant items", () => {
   const listModel = new TuiModel();
-  listModel.welcome = false;
   listModel.pushItem({
     kind: "assistant",
     text: "- item | not a table\n  | --- | --- |\n  | x | y |",
@@ -714,7 +731,6 @@ test("renderTuiFrame keeps list-pipe lines raw and carries code fences across as
   expect(listFrame.lines.join("\n")).toContain("item | not a table");
 
   const splitFence = new TuiModel();
-  splitFence.welcome = false;
   splitFence.pushItem({ kind: "assistant", text: "```\n| A | B |" });
   splitFence.pushItem({
     kind: "tool",
@@ -729,7 +745,6 @@ test("renderTuiFrame keeps list-pipe lines raw and carries code fences across as
   expect(splitText).toContain("read");
 
   const nonFence = new TuiModel();
-  nonFence.welcome = false;
   nonFence.pushItem({ kind: "assistant", text: "```foo bar is not a fence" });
   nonFence.pushItem({ kind: "tool", display: { name: "read", target: "x.ts", ok: true, durationMs: 1 } });
   nonFence.pushItem({
@@ -742,7 +757,6 @@ test("renderTuiFrame keeps list-pipe lines raw and carries code fences across as
 
 test("renderTuiFrame wraps markdown lists with hanging indent and no literal markers", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.pushItem({
     kind: "assistant",
     text: "- **`src/cli.ts`** — flag parsing and configuration resolution for providers, models and sessions without breaking words",
@@ -764,7 +778,6 @@ test("renderTuiFrame wraps markdown lists with hanging indent and no literal mar
 
 test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.setInput("/m");
   const frame = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
   expect(frame.lines).toHaveLength(16);
@@ -819,8 +832,9 @@ test("renderTuiFrame handles narrow and wide widths with bounded lines and curso
   }
 });
 
-test("renderTuiFrame keeps short heights bounded with header, welcome and palette", () => {
+test("renderTuiFrame keeps short heights bounded with header, notice and palette", () => {
   const model = new TuiModel();
+  model.pushItem({ kind: "notice", title: "Notice", lines: ["hello world"], footer: "dismiss" });
   for (const height of [5, 6, 7, 8, 9]) {
     for (const input of ["", "/m"]) {
       model.setInput(input);
@@ -837,7 +851,6 @@ test("renderTuiFrame keeps short heights bounded with header, welcome and palett
 
 test("renderTuiFrame shows a scroll indicator in the footer while scrolled up", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.items = Array.from({ length: 30 }, (_, i) => ({ kind: "assistant" as const, text: `line-${i + 1}` }));
   const scrolled = renderTuiFrame(frameOptions(model, { width: 80, height: 20, scrollOffset: 20 }));
   expect(scrolled.lines[19]).toContain("^ scrolled 20 lines");
@@ -850,7 +863,6 @@ test("renderTuiFrame shows a scroll indicator in the footer while scrolled up", 
 
 test("renderTuiFrame reuses cached transcript items and invalidates streaming text", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const item: TuiItem = { kind: "assistant", text: "hello" };
   model.items = [item];
   const cache = createTuiRenderCache();
@@ -943,7 +955,6 @@ test("TuiModel tracks per-session usage stats and copies last answer", () => {
 
 test("renderTuiFrame grows the input box for multiline drafts and keeps the cursor visible", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.setInput("line1\nline2");
   const frame = renderTuiFrame(frameOptions(model, { width: 50, height: 24 }));
   expect(frame.lines).toHaveLength(24);
@@ -983,7 +994,6 @@ test("renderTuiFrame grows the input box for multiline drafts and keeps the curs
 
 test("renderTuiFrame shows active tool and retry wait status while busy", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.busy = true;
   model.activeTool = { name: "grep", target: "alpha in src" };
   const toolFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 16 }));
@@ -1244,7 +1254,6 @@ test("UndoAbortGuard aborts in-flight undo on Ctrl-C/cleanup and resets after fi
 
 test("applyTurnEvent reduces streamed text, tool status, receipts and errors", () => {
   const model = new TuiModel();
-  model.welcome = false;
   model.retryInfo = { attempt: 1, maxRetries: 1, delayMs: 10, reason: "HTTP 429", status: 429 };
   const state: { assistant?: Extract<TuiItem, { kind: "assistant" }> } = {};
   expect(applyTurnEvent(model, { type: "text", text: "Hel" }, state)).toBe("render");
@@ -1430,7 +1439,6 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
 
   await runTuiCommand("/clear", h.ctx);
   expect(h.calls.cleared).toBe(1);
-  expect(h.model.welcome).toBe(true);
   expect(h.model.items).toEqual([]);
 
   await runTuiCommand("/help", h.ctx);
@@ -1447,7 +1455,6 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
 
 test("renderTuiFrame displays effort and compact provider usage in the header", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const frame = renderTuiFrame(
     frameOptions(model, {
       width: 100,
@@ -1561,7 +1568,6 @@ test("runTuiCommand opens the provider menu and supports /provider add", async (
 
 test("renderTuiFrame displays provider menu panel, hint and focuses long menu windows", () => {
   const model = new TuiModel();
-  model.welcome = false;
   const lines = ["┌─ Providers ─┐", "│ > + Add provider │", "└─────────┘"];
   const frame = renderTuiFrame(
     frameOptions(model, {
@@ -2240,7 +2246,6 @@ test("TuiModel loadConversation rebuilds transcript from resumed messages", () =
     { role: "assistant", content: "", toolCalls: [{ id: "2", name: "edit", arguments: "{}" }] },
     { role: "tool", toolCallId: "2", toolName: "edit", content: "failed", isError: true },
   ]);
-  expect(model.welcome).toBe(false);
   expect(model.items.map((item) => item.kind)).toEqual(["user", "assistant", "tool", "tool"]);
   const tools = model.items.filter((item) => item.kind === "tool");
   expect(tools[0]?.kind === "tool" ? tools[0].display : undefined).toMatchObject({
