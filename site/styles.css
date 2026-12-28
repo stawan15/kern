@@ -102,8 +102,7 @@ main:focus {
   outline-color: var(--ink);
 }
 
-.install-paper .code-card :focus-visible,
-.install-paper .btn-ink:focus-visible {
+.install-paper .code-card :focus-visible {
   outline-color: var(--lime);
 }
 
@@ -2606,8 +2605,12 @@ kbd {
   }
 
   .ticker-pause {
-    min-height: 36px;
-    font-size: 0.65rem;
+    min-height: 44px;
+    font-size: 0.68rem;
+  }
+
+  .ticker-group {
+    padding: 15px 26px;
   }
 
   .site-nav a {
