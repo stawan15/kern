@@ -11,7 +11,7 @@ releases, during preparation.
 - [ ] `package.json`, `src/version.ts`, `CHANGELOG.md`, and the README match
       the intended version.
 - [ ] `bun run typecheck`, `bun test`, and `bun run build` pass locally.
-- [ ] CI is green on Linux, macOS, and Windows for the release commit.
+- [ ] CI is green on Linux and Windows for the release commit (macOS checks run via the manual `macOS (manual)` workflow when GitHub-hosted macOS runners are available).
 - [ ] Confirm repository visibility and whether release artifacts are public
       (the GitHub repository is currently public; change visibility only
       deliberately). For a public repository, verify the unauthenticated
@@ -62,7 +62,8 @@ and `--help`.
 - `verify` on every trigger: typecheck, tests, and tag/version/release-notes
   consistency (the tag must be `v<package version>`).
 - `build` on a matrix covering Linux x64/arm64, macOS arm64/x64, and Windows
-  x64; all binaries upload as workflow artifacts. A binary is smoke-tested
+  x64 (macOS arm64/x64 cross-compiled on Ubuntu); all binaries upload as
+  workflow artifacts. A binary is smoke-tested
   (`--version` must equal `kern <version>`) only when the runner architecture
   matches its target; cross-compiled targets are build-only in CI and require
   manual smoke testing on matching hardware (see section 4).
@@ -80,9 +81,9 @@ publishing.
 Record results in the release notes when signing off:
 
 - [ ] `kern --version` matches the tag and `kern --help` prints all flags.
-- [ ] Cross-compiled artifacts (such as Linux arm64 and whichever macOS
-      architecture does not match the CI runner) are smoke-tested on matching
-      hardware; CI only build-checks them.
+- [ ] All cross-compiled artifacts are smoke-tested on matching hardware; CI
+      only build-checks them: `kern-linux-arm64` (Linux arm64),
+      `kern-darwin-arm64` (macOS arm64), and `kern-darwin-x64` (macOS x64).
 - [ ] `--doctor` completes without printing secrets.
 - [ ] Compiled binary `kern --update` reports up to date (or installs a newer
       prerequisite release) with SHA-256 verification; `/update auto on|off`

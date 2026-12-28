@@ -58,6 +58,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- CI runs push/PR checks on Ubuntu and Windows; macOS checks live in a manual
+  `macOS (manual)` workflow, and release darwin arm64/x64 artifacts are
+  cross-compiled on Ubuntu so pipelines do not hang on unavailable GitHub-hosted
+  macOS runners.
 - Redesigned the TUI with a minimal editor layout: compact `>_ kern` brand
   header with quiet metadata, restrained sage/slate truecolor palette, plain
   notice blocks (no boxes, bars or welcome card), thin-ruled input box, new
