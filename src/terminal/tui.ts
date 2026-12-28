@@ -782,7 +782,14 @@ export interface TuiFrameOptions {
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
-  menu?: { lines: string[]; hint: string; focus?: number; errorLine?: number };
+  menu?: {
+    lines: string[];
+    hint: string;
+    focus?: number;
+    errorLine?: number;
+    /** Short label shown in the input box, e.g. "provider menu". */
+    label?: string;
+  };
   question?: {
     lines: string[];
     hint: string;
@@ -1131,8 +1138,6 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const innerWidth = Math.max(1, boxWidth - 4);
   const borderChar = (value: string) => style.brand(value);
   const titleBudget = Math.max(1, boxWidth - 6);
-  const titlePlain = `>_ kern ${cleaner(opts.info.version)} · terminal coding harness`;
-  const titlePlainFit = truncateToWidth(titlePlain, titleBudget);
   const titleStyled = renderStyledParts(
     [
       { text: ">_ ", render: (value) => style.bold(style.accent(value)) },
@@ -1142,11 +1147,11 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     ],
     titleBudget,
   );
-  const titleFill = Math.max(0, boxWidth - 5 - displayWidth(titlePlainFit));
+  const titleFill = Math.max(0, boxWidth - 5 - displayWidth(titleStyled));
   const topBorder = `${margin}${borderChar("╭─ ")}${titleStyled} ${borderChar("─".repeat(titleFill) + "╮")}`;
   const bottomBorder = `${margin}${borderChar("╰" + "─".repeat(boxWidth - 2) + "╯")}`;
-  const boxRow = (content: string, contentWidth: number) => {
-    const pad = Math.max(0, innerWidth - contentWidth);
+  const boxRow = (content: string) => {
+    const pad = Math.max(0, innerWidth - displayWidth(content));
     return `${margin}${borderChar("│")} ${content}${" ".repeat(pad)} ${borderChar("│")}`;
   };
   const modelLabel =
@@ -1158,10 +1163,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     ],
     innerWidth,
   );
-  const rowModel = boxRow(
-    modelStyled,
-    Math.min(innerWidth, 7 + displayWidth(modelLabel)),
-  );
+  const rowModel = boxRow(modelStyled);
   const modeStyled = renderStyledParts(
     [
       { text: "mode   ", render: (value) => style.bold(style.brand(value)) },
@@ -1171,10 +1173,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     ],
     innerWidth,
   );
-  const rowMode = boxRow(
-    modeStyled,
-    Math.min(innerWidth, 7 + displayWidth(cleaner(opts.info.mode)) + 3 + displayWidth(cleaner(opts.info.cwd))),
-  );
+  const rowMode = boxRow(modeStyled);
   const header: string[] = [topBorder, rowModel, rowMode, bottomBorder];
   const usageLine = opts.info.usage
     ? `${margin}  ${style.muted(truncateToWidth(cleaner(opts.info.usage), Math.max(0, cols - MARGIN * 2 - 2)))}`
@@ -1183,14 +1182,14 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
   // Transcript viewport (or question/menu panel when open).
-  const trimmedCommandInput = opts.inputText.trim();
+  const paletteInput = opts.inputText;
   const commandPaletteMatches =
     !questionActive &&
     !opts.menu &&
     !opts.busy &&
-    trimmedCommandInput.startsWith("/") &&
-    !/\s/.test(trimmedCommandInput)
-      ? TUI_COMMANDS.filter((command) => command.name.startsWith(trimmedCommandInput))
+    paletteInput.startsWith("/") &&
+    !/\s/.test(paletteInput)
+      ? TUI_COMMANDS.filter((command) => command.name.startsWith(paletteInput))
       : [];
   let offset = 0;
   let slice: string[];
@@ -1233,17 +1232,25 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   }
   if (commandPaletteMatches.length > 0 && transcriptHeight > 0) {
     const maxRows = Math.min(commandPaletteMatches.length, transcriptHeight, 4);
+    const showSummary = commandPaletteMatches.length > maxRows && maxRows > 1;
+    const listed = showSummary ? maxRows - 1 : maxRows;
     const startRow = ruleTopRow - maxRows;
     const paletteWidth = Math.max(1, cols - MARGIN * 2 - 2);
     const nameColumn = Math.min(17, paletteWidth);
     const descWidth = Math.max(0, paletteWidth - nameColumn - 1);
-    for (let i = 0; i < maxRows; i++) {
+    for (let i = 0; i < listed; i++) {
       const command = commandPaletteMatches[i]!;
       const name = truncateToWidth(command.name, nameColumn).padEnd(nameColumn, " ");
       const desc = descWidth > 0 ? truncateToWidth(command.description, descWidth) : "";
-      const marker = i === 0 ? style.bold(style.accent(">")) : " ";
-      const styledName = i === 0 ? style.bold(style.brand(name)) : style.bold(name);
-      lines[startRow + i] = `${margin}${marker} ${styledName}${desc ? ` ${style.muted(desc)}` : ""}`;
+      lines[startRow + i] = `${margin}${style.muted("·")} ${style.bold(style.brand(name))}${desc ? ` ${style.muted(desc)}` : ""}`;
+    }
+    if (showSummary) {
+      const hidden = commandPaletteMatches.length - listed;
+      const summary = truncateToWidth(
+        `  +${hidden} more command${hidden === 1 ? "" : "s"}`,
+        Math.max(0, cols - MARGIN * 2),
+      );
+      lines[startRow + listed] = `${margin}${style.muted(summary)}`;
     }
   }
 
@@ -1283,7 +1290,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     }
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${workingStyled}`;
   } else if (opts.menu) {
-    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth("provider menu", avail))}`;
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(opts.menu.label ?? "provider menu", avail))}`;
   } else if (opts.inputText.length === 0) {
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(INPUT_PLACEHOLDER, avail))}`;
     cursorRow = ruleTopRow + 1;
@@ -1403,11 +1410,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     leftPlain = `^ ${label}`;
     leftStyled = `${style.accent("^")} ${style.muted(label)}`;
   } else {
-    const trimmedInput = opts.inputText.trim();
-    const slashMatches =
-      trimmedInput.startsWith("/") && !/\s/.test(trimmedInput)
-        ? TUI_COMMANDS.filter((command) => command.name.startsWith(trimmedInput))
-        : [];
+    const slashMatches = commandPaletteMatches;
     if (slashMatches.length === 1) {
       const match = slashMatches[0]!;
       const label = `${match.name} - ${match.description}`;
@@ -2433,6 +2436,15 @@ export async function runTui(opts: TuiOptions): Promise<number> {
             opts.runtime.provider,
           )
         : undefined;
+    const menuLabel = sessionMenu
+      ? "session menu"
+      : providerMenu
+        ? providerMenu.mode === "picker"
+          ? "model picker"
+          : providerMenu.mode === "form"
+            ? "add provider"
+            : "provider menu"
+        : "menu";
     const frame = renderTuiFrame(
       {
         width: cols,
@@ -2458,6 +2470,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
                 lines: menuPanel.lines,
                 hint: menuPanel.hint,
                 focus: menuPanel.focus,
+                label: menuLabel,
                 ...(menuPanel.errorLine !== undefined ? { errorLine: menuPanel.errorLine } : {}),
               },
             }
