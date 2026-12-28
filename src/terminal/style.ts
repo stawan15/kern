@@ -21,13 +21,13 @@ export interface Style {
 export type Rgb = readonly [number, number, number];
 
 const PALETTE = {
-  brand: [94, 234, 212],
-  accent: [125, 211, 252],
-  ok: [134, 239, 172],
-  warn: [253, 224, 71],
-  err: [248, 113, 113],
-  muted: [148, 163, 184],
-  border: [100, 116, 139],
+  brand: [148, 196, 176],
+  accent: [170, 190, 198],
+  ok: [148, 196, 160],
+  warn: [210, 188, 132],
+  err: [218, 142, 142],
+  muted: [130, 138, 144],
+  border: [72, 80, 86],
 } as const satisfies Record<string, Rgb>;
 
 export function createStyle(enabled: boolean, truecolor = false): Style {

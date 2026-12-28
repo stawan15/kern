@@ -317,30 +317,28 @@ test("renderTuiFrame lays out header, welcome, input box and footer", () => {
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
 
   const text = frame.lines.join("\n");
-  expect(frame.lines[0]).toContain(">_ kern 0.1.0");
-  expect(frame.lines[0]).toContain("terminal coding harness");
-  expect(frame.lines[1]).toContain("model  opencode-go/deepseek-v4.1-flash");
-  expect(frame.lines[2]).toContain("mode   auto");
-  expect(frame.lines[2]).toContain("/Users/you/kern");
-  expect(frame.lines[3]).toContain("╰");
-  expect(text).toContain("│ kern 0.1.0");
+  expect(frame.lines[0]).toBe("  >_ kern 0.1.0");
+  expect(frame.lines[1]).toContain("opencode-go/deepseek-v4.1-flash");
+  expect(frame.lines[1]).toContain("auto");
+  expect(frame.lines[1]).toContain("/Users/you/kern");
+  expect(frame.lines[2]).toBe("");
+  expect(text).not.toContain("╭");
+  expect(text).toContain("│ Getting started");
   expect(text).toContain("A small, clean coding harness for the terminal.");
-  expect(text).toContain("GET STARTED");
-  expect(text).toContain("1  /provider");
-  expect(text).toContain("2  /model");
-  expect(text).toContain("3  type a task below");
-  expect(text).toContain("Shift+Tab auto/plan");
-  expect(text).toContain("esc to dismiss · /help for commands");
+  expect(text).toContain("/provider   connect a model provider");
+  expect(text).toContain("/model      pick or switch the model");
+  expect(text).toContain("/help       list every command");
+  expect(text).toContain("Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt");
 
-  expect(frame.lines[20]).toBe("═".repeat(80));
+  expect(frame.lines[20]).toBe("─".repeat(80));
   expect(frame.lines[21]).toContain("> Type a task, or / for commands...");
-  expect(frame.lines[22]).toBe("═".repeat(80));
+  expect(frame.lines[22]).toBe("─".repeat(80));
   expect(frame.lines[23]).toContain("? /help for commands");
   expect(frame.lines[23]).toContain("auto · opencode-go/deepseek-v4.1-flash");
   expect(frame.cursorVisible).toBe(true);
   expect(frame.cursorRow).toBe(21);
   expect(frame.cursorCol).toBe(4);
-  expect(frame.transcriptHeight).toBe(14);
+  expect(frame.transcriptHeight).toBe(17);
 });
 
 test("renderTuiFrame truecolor styling strips back to the plain frame", () => {
@@ -348,10 +346,51 @@ test("renderTuiFrame truecolor styling strips back to the plain frame", () => {
   const plainFrame = renderTuiFrame(frameOptions(model));
   const colorFrame = renderTuiFrame(frameOptions(model, { style: truecolor }));
   const joined = colorFrame.lines.join("\n");
-  expect(joined).toContain("\x1b[38;2;94;234;212m");
-  expect(joined).toContain("\x1b[38;2;253;224;71m");
+  expect(joined).toContain("\x1b[38;2;148;196;176m");
+  expect(joined).toContain("\x1b[38;2;170;190;198m");
   const stripped = colorFrame.lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
   expect(stripped).toEqual(plainFrame.lines);
+});
+
+test("renderTuiFrame 16-color styling strips back to the plain frame", () => {
+  const model = new TuiModel();
+  const plainFrame = renderTuiFrame(frameOptions(model));
+  const colorFrame = renderTuiFrame(frameOptions(model, { style: createStyle(true) }));
+  const joined = colorFrame.lines.join("\n");
+  expect(joined).toContain("\x1b[36m");
+  expect(joined).toContain("\x1b[94m");
+  expect(joined).not.toContain("38;2;");
+  const stripped = colorFrame.lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+  expect(stripped).toEqual(plainFrame.lines);
+});
+
+test("renderTuiFrame sanitizes tabs and ANSI in header, footer and usage metadata", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const dirtyInfo = {
+    version: "0.1.0\t\x1b[31m",
+    model: "provider/\tmodel\n😀",
+    mode: "auto\t",
+    cwd: "/work/\tproject\nx",
+    usage: "Go\t5h\n2% · \x1b[32m7d 38%",
+  };
+  const wide = renderTuiFrame(frameOptions(model, { width: 80, height: 16, info: dirtyInfo }));
+  expect(wide.lines[0]).toBe("  >_ kern 0.1.0");
+  expect(wide.lines[1]).toContain("provider/ model 😀");
+  expect(wide.lines[1]).toContain("/work/ project x");
+  expect(wide.lines[2]).toBe("  Go 5h 2% · 7d 38%");
+  const wideText = wide.lines.join("\n");
+  expect(wideText).not.toContain("\t");
+  expect(wideText).not.toContain("\x1b");
+  expect(wide.lines[15]).toContain("auto · provider/ model 😀");
+  for (const width of [20, 30, 40]) {
+    const narrow = renderTuiFrame(frameOptions(model, { width, height: 16, info: dirtyInfo }));
+    for (const line of narrow.lines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      expect(line).not.toContain("\t");
+      expect(line).not.toContain("\x1b");
+    }
+  }
 });
 
 test("renderTuiFrame adapts to narrow 40-column layouts without overflow", () => {
@@ -360,16 +399,16 @@ test("renderTuiFrame adapts to narrow 40-column layouts without overflow", () =>
   expect(frame.lines).toHaveLength(12);
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
   const text = frame.lines.join("\n");
-  expect(text).toContain("kern 0.1.0");
-  expect(frame.lines[8]).toBe("═".repeat(40));
+  expect(text).toContain(">_ kern 0.1.0");
+  expect(frame.lines[8]).toBe("─".repeat(40));
   expect(frame.lines[9]).toContain("> Type a task");
-  expect(frame.lines[10]).toBe("═".repeat(40));
+  expect(frame.lines[10]).toBe("─".repeat(40));
   expect(frame.lines[11]).toContain("auto · opencode-go");
   expect(frame.cursorCol).toBeLessThan(40);
   expect(frame.transcriptHeight).toBeGreaterThan(0);
 });
 
-test("renderTuiFrame aligns header rows with wide grapheme truncation", () => {
+test("renderTuiFrame keeps the minimal header bounded with wide grapheme truncation", () => {
   const model = new TuiModel();
   model.welcome = false;
   const frame = renderTuiFrame(
@@ -380,10 +419,10 @@ test("renderTuiFrame aligns header rows with wide grapheme truncation", () => {
     }),
   );
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
-  const headerWidths = frame.lines.slice(0, 4).map((line) => displayWidth(line));
-  expect(new Set(headerWidths).size).toBe(1);
-  expect(frame.lines[0]).toContain("╭");
-  expect(frame.lines[3]).toContain("╰");
+  expect(frame.lines[0]).toBe("  >_ kern 0.1.0");
+  expect(frame.lines[1]).toContain("provider/");
+  expect(frame.lines[2]).toBe("");
+  expect(frame.lines.slice(0, 3).join("\n")).not.toContain("╭");
 });
 
 test("renderTuiFrame renders sanitized warn and err notice cards", () => {
@@ -397,7 +436,7 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
     tone: "warn",
   });
   const colored = renderTuiFrame(frameOptions(model, { width: 60, height: 20, style: createStyle(true) }));
-  expect(colored.lines.join("\n")).toContain("\x1b[33m╭");
+  expect(colored.lines.join("\n")).toContain("\x1b[33m│");
   expect(colored.lines.join("\n")).toContain("Warn title");
   expect(colored.lines.join("\n")).toContain("body line");
   expect(colored.lines.join("\n")).toContain("footer");
@@ -413,7 +452,7 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
     tone: "err",
   });
   const errFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 30, style: createStyle(true) }));
-  expect(errFrame.lines.join("\n")).toContain("\x1b[31m╭");
+  expect(errFrame.lines.join("\n")).toContain("\x1b[31m│");
   expect(errFrame.lines.join("\n")).toContain("footer clean");
   expect(errFrame.lines.join("\n")).not.toContain("\x1b[32mclean");
 });
@@ -713,7 +752,7 @@ test("renderTuiFrame wraps markdown lists with hanging indent and no literal mar
   const text = frame.lines.join("\n");
   expect(text).not.toContain("**");
   expect(text).not.toContain("`");
-  const transcript = frame.lines.slice(6, 6 + frame.transcriptHeight);
+  const transcript = frame.lines.slice(3, 3 + frame.transcriptHeight);
   const bulletLines = transcript.filter((line) => line.startsWith("  - "));
   expect(bulletLines.length).toBe(1);
   expect(bulletLines[0]).toContain("flag parsing");
@@ -731,17 +770,22 @@ test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   expect(frame.lines).toHaveLength(16);
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   const paletteText = frame.lines.join("\n");
-  expect(paletteText).toContain("· /model");
+  expect(paletteText).toContain("/model");
   expect(paletteText).toContain("pick or set model id");
-  expect(paletteText).toContain("· /mode");
+  expect(paletteText).toContain("/mode");
   expect(paletteText).toContain("show or set mode: auto or plan");
+  expect(paletteText).toMatch(/\n {4}\/model\s+pick or set model id/);
+  const modelRow = frame.lines.find((line) => line.includes("pick or set model id"));
+  expect(modelRow).toBeDefined();
+  expect(modelRow).not.toContain("·");
+  expect(modelRow).not.toContain("•");
   expect(frame.lines[15]).toContain("/model /mode");
 
   model.setInput("/e");
   for (const width of [10, 15, 20, 24, 30, 40]) {
     const narrow = renderTuiFrame(frameOptions(model, { width, height: 16 }));
     for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
-    expect(narrow.lines.some((line) => line.includes("· /"))).toBe(true);
+    expect(narrow.lines.some((line) => /^\s{4}\//.test(line))).toBe(true);
   }
 
   model.setInput("/");
@@ -771,6 +815,23 @@ test("renderTuiFrame handles narrow and wide widths with bounded lines and curso
     for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
     expect(frame.cursorCol).toBeGreaterThanOrEqual(0);
     expect(frame.cursorCol).toBeLessThan(width);
+    if (width === 10) expect(frame.lines[0]).toContain("kern");
+  }
+});
+
+test("renderTuiFrame keeps short heights bounded with header, welcome and palette", () => {
+  const model = new TuiModel();
+  for (const height of [5, 6, 7, 8, 9]) {
+    for (const input of ["", "/m"]) {
+      model.setInput(input);
+      for (const infoOverride of [info, { ...info, usage: "Go 5h 2% · 7d 38% · 30d 55%" }]) {
+        const frame = renderTuiFrame(
+          frameOptions(model, { width: 30, height, info: infoOverride }),
+        );
+        expect(frame.lines).toHaveLength(height);
+        for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(30);
+      }
+    }
   }
 });
 
@@ -887,12 +948,12 @@ test("renderTuiFrame grows the input box for multiline drafts and keeps the curs
   const frame = renderTuiFrame(frameOptions(model, { width: 50, height: 24 }));
   expect(frame.lines).toHaveLength(24);
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(50);
-  expect(frame.lines[19]).toBe("═".repeat(50));
+  expect(frame.lines[19]).toBe("─".repeat(50));
   expect(frame.lines[20]).toContain("> line1");
   expect(frame.lines[21]).toContain("  line2");
-  expect(frame.lines[22]).toBe("═".repeat(50));
+  expect(frame.lines[22]).toBe("─".repeat(50));
   expect(frame.lines[23]).toContain("auto · opencode-go");
-  expect(frame.transcriptHeight).toBe(13);
+  expect(frame.transcriptHeight).toBe(16);
   expect(frame.cursorRow).toBe(21);
   expect(frame.cursorCol).toBe(9);
   expect(frame.cursorVisible).toBe(true);
@@ -909,7 +970,7 @@ test("renderTuiFrame grows the input box for multiline drafts and keeps the curs
 
   model.setInput("end\n");
   const trailing = renderTuiFrame(frameOptions(model, { width: 40, height: 20 }));
-  expect(trailing.lines[15]).toBe("═".repeat(40));
+  expect(trailing.lines[15]).toBe("─".repeat(40));
   expect(trailing.lines[16]).toContain("> end");
   expect(trailing.lines[17]).toContain("  ");
   expect(trailing.cursorRow).toBe(17);
@@ -1395,7 +1456,7 @@ test("renderTuiFrame displays effort and compact provider usage in the header", 
     }),
   );
   expect(frame.lines[1]).toContain("effort high");
-  expect(frame.lines[4]).toContain("Go 5h 2% · 7d 38% · 30d 55%");
+  expect(frame.lines[2]).toContain("Go 5h 2% · 7d 38% · 30d 55%");
   expect(frame.lines[23]).toContain("effort high");
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(100);
   const narrow = renderTuiFrame(
@@ -1509,7 +1570,7 @@ test("renderTuiFrame displays provider menu panel, hint and focuses long menu wi
       menu: { lines, hint: "up/down move · enter select · esc close", focus: 1 },
     }),
   );
-  expect(frame.lines[6]).toContain("Providers");
+  expect(frame.lines[3]).toContain("Providers");
   expect(frame.lines.join("\n")).toContain("> + Add provider");
   expect(frame.lines[21]).toContain("provider menu");
   expect(frame.lines[23]).toContain("up/down move · enter select · esc close");
@@ -2346,8 +2407,12 @@ test("renderTuiFrame renders a question panel with optional custom answer input"
   );
   expect(waiting.lines.join("\n")).toContain("answer question");
   expect(waiting.cursorVisible).toBe(false);
-  expect(questionViewportHeight(24)).toBe(14);
-  expect(questionViewportHeight(10)).toBe(1);
+  expect(questionViewportHeight(24)).toBe(17);
+  expect(questionViewportHeight(24, true)).toBe(16);
+  expect(questionViewportHeight(10)).toBe(3);
+  expect(questionViewportHeight(10, true)).toBe(2);
+  expect(questionViewportHeight(5)).toBe(1);
+  expect(questionViewportHeight(5, true)).toBe(1);
   const narrow = renderTuiFrame(
     frameOptions(model, {
       width: 40,

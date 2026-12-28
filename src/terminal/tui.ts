@@ -834,32 +834,26 @@ function renderNotice(notice: Extract<TuiItem, { kind: "notice" }>, cols: number
   const tone = notice.tone ?? "brand";
   const toneStyle = tone === "warn" ? style.warn : tone === "err" ? style.err : style.brand;
   const margin = " ".repeat(MARGIN);
-  const boxWidth = Math.max(7, cols - MARGIN * 2);
-  const inner = Math.max(1, boxWidth - 4);
-  const border = (value: string) => toneStyle(value);
-  const rows: string[] = [];
-  const pushWrapped = (content: string) => {
+  const contentWidth = Math.max(1, cols - MARGIN * 2 - 2);
+  const bar = toneStyle("│");
+  const out: string[] = [];
+  const pushWrapped = (content: string, styled?: string) => {
     if (content === "") {
-      rows.push("");
+      out.push(`${margin}${bar}`);
       return;
     }
-    for (const line of wrapAnsiLine(content, inner)) rows.push(line);
-  };
-  pushWrapped(style.bold(sanitizeTerminalText(notice.title)));
-  for (const line of notice.lines) pushWrapped(sanitizeTerminalText(line));
-  const out: string[] = [`${margin}${border("╭" + "─".repeat(boxWidth - 2) + "╮")}`];
-  const boxRow = (content: string) => {
-    const pad = Math.max(0, inner - displayWidth(content));
-    out.push(`${margin}${border("│")} ${content}${" ".repeat(pad)} ${border("│")}`);
-  };
-  for (const row of rows) boxRow(row);
-  if (notice.footer) {
-    out.push(`${margin}${border("├" + "─".repeat(boxWidth - 2) + "┤")}`);
-    for (const line of wrapAnsiLine(style.muted(sanitizeTerminalText(notice.footer)), inner)) {
-      boxRow(line);
+    for (const line of wrapAnsiLine(styled ?? content, contentWidth)) {
+      out.push(`${margin}${bar} ${line}`);
     }
+  };
+  const title = sanitizeTerminalText(notice.title);
+  const titleStyled = style.bold(tone === "warn" ? style.warn(title) : tone === "err" ? style.err(title) : style.brand(title));
+  pushWrapped(title, titleStyled);
+  for (const line of notice.lines) pushWrapped(sanitizeTerminalText(line));
+  if (notice.footer) {
+    out.push(`${margin}${bar}`);
+    pushWrapped(sanitizeTerminalText(notice.footer), style.muted(sanitizeTerminalText(notice.footer)));
   }
-  out.push(`${margin}${border("╰" + "─".repeat(boxWidth - 2) + "╯")}`);
   return out;
 }
 
@@ -994,18 +988,16 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
     } else {
       const welcome: Extract<TuiItem, { kind: "notice" }> = {
         kind: "notice",
-        title: `kern ${opts.info.version}`,
+        title: "Getting started",
         lines: [
           "A small, clean coding harness for the terminal.",
           "",
-          "GET STARTED",
-          "1  /provider   connect a model provider",
-          "2  /model      pick or switch the model",
-          "3  type a task below — /help lists every command",
+          "/provider   connect a model provider",
+          "/model      pick or switch the model",
+          "/help       list every command",
           "",
           "Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt",
         ],
-        footer: "esc to dismiss · /help for commands",
         tone: "brand",
       };
       const rendered = renderNotice(welcome, cols, opts.style);
@@ -1037,10 +1029,10 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 const MAX_INPUT_ROWS = 4;
 
 /** Visible transcript rows available to the question panel for a terminal height. */
-export function questionViewportHeight(totalRows: number): number {
+export function questionViewportHeight(totalRows: number, hasUsage = false): number {
   const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
   const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
-  const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
+  const headerRows = Math.min(hasUsage ? 4 : 3, Math.max(0, ruleTopRow - 1));
   return Math.max(0, ruleTopRow - headerRows);
 }
 
@@ -1129,56 +1121,39 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const inputRows = Math.max(1, Math.min(desiredInputRows, maxInputRows));
   const bottomRows = inputRows + 3;
   const ruleTopRow = rows - bottomRows;
-  const headerRows = Math.min(6, Math.max(0, ruleTopRow - 1));
-  const transcriptHeight = Math.max(0, ruleTopRow - headerRows);
 
-  // Header: framed brand bar with model, mode/cwd and optional usage row.
-  const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s*\n\s*/g, " ");
-  const boxWidth = Math.max(7, cols - MARGIN * 2);
-  const innerWidth = Math.max(1, boxWidth - 4);
-  const borderChar = (value: string) => style.brand(value);
-  const titleBudget = Math.max(1, boxWidth - 6);
-  const titleStyled = renderStyledParts(
+  // Header: minimal brand line, quiet metadata and optional usage line.
+  const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s+/g, " ").trim();
+  const textWidth = Math.max(1, cols - MARGIN * 2);
+  const brandBudget = Math.max(1, cols - MARGIN);
+  const brandStyled = renderStyledParts(
     [
       { text: ">_ ", render: (value) => style.bold(style.accent(value)) },
       { text: "kern ", render: (value) => style.bold(style.brand(value)) },
       { text: cleaner(opts.info.version), render: (value) => style.muted(value) },
-      { text: " · terminal coding harness", render: (value) => style.muted(value) },
     ],
-    titleBudget,
+    brandBudget,
   );
-  const titleFill = Math.max(0, boxWidth - 5 - displayWidth(titleStyled));
-  const topBorder = `${margin}${borderChar("╭─ ")}${titleStyled} ${borderChar("─".repeat(titleFill) + "╮")}`;
-  const bottomBorder = `${margin}${borderChar("╰" + "─".repeat(boxWidth - 2) + "╯")}`;
-  const boxRow = (content: string) => {
-    const pad = Math.max(0, innerWidth - displayWidth(content));
-    return `${margin}${borderChar("│")} ${content}${" ".repeat(pad)} ${borderChar("│")}`;
-  };
+  const brandLine = `${margin}${brandStyled}`;
   const modelLabel =
     cleaner(opts.info.model) + (opts.info.effort ? ` · effort ${cleaner(opts.info.effort)}` : "");
-  const modelStyled = renderStyledParts(
+  const metaStyled = renderStyledParts(
     [
-      { text: "model  ", render: (value) => style.bold(style.brand(value)) },
-      { text: modelLabel, render: (value) => style.muted(value) },
-    ],
-    innerWidth,
-  );
-  const rowModel = boxRow(modelStyled);
-  const modeStyled = renderStyledParts(
-    [
-      { text: "mode   ", render: (value) => style.bold(style.brand(value)) },
-      { text: cleaner(opts.info.mode), render: (value) => style.bold(style.warn(value)) },
+      { text: modelLabel, render: (value) => value },
+      { text: " · ", render: (value) => style.muted(value) },
+      { text: cleaner(opts.info.mode), render: (value) => style.brand(value) },
       { text: " · ", render: (value) => style.muted(value) },
       { text: cleaner(opts.info.cwd), render: (value) => style.muted(value) },
     ],
-    innerWidth,
+    textWidth,
   );
-  const rowMode = boxRow(modeStyled);
-  const header: string[] = [topBorder, rowModel, rowMode, bottomBorder];
-  const usageLine = opts.info.usage
-    ? `${margin}  ${style.muted(truncateToWidth(cleaner(opts.info.usage), Math.max(0, cols - MARGIN * 2 - 2)))}`
-    : "";
-  header.push(usageLine);
+  const header: string[] = [brandLine, `${margin}${metaStyled}`];
+  if (opts.info.usage) {
+    header.push(`${margin}${style.muted(truncateToWidth(cleaner(opts.info.usage), textWidth))}`);
+  }
+  header.push("");
+  const headerRows = Math.min(header.length, Math.max(0, ruleTopRow - 1));
+  const transcriptHeight = Math.max(0, ruleTopRow - headerRows);
   for (let i = 0; i < headerRows; i++) lines[i] = header[i] ?? "";
 
   // Transcript viewport (or question/menu panel when open).
@@ -1242,20 +1217,20 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       const command = commandPaletteMatches[i]!;
       const name = truncateToWidth(command.name, nameColumn).padEnd(nameColumn, " ");
       const desc = descWidth > 0 ? truncateToWidth(command.description, descWidth) : "";
-      lines[startRow + i] = `${margin}${style.muted("·")} ${style.bold(style.brand(name))}${desc ? ` ${style.muted(desc)}` : ""}`;
+      lines[startRow + i] = `${margin}  ${style.bold(style.brand(name))}${desc ? ` ${style.muted(desc)}` : ""}`;
     }
     if (showSummary) {
       const hidden = commandPaletteMatches.length - listed;
       const summary = truncateToWidth(
-        `  +${hidden} more command${hidden === 1 ? "" : "s"}`,
-        Math.max(0, cols - MARGIN * 2),
+        `+${hidden} more command${hidden === 1 ? "" : "s"}`,
+        paletteWidth,
       );
-      lines[startRow + listed] = `${margin}${style.muted(summary)}`;
+      lines[startRow + listed] = `${margin}  ${style.muted(summary)}`;
     }
   }
 
   // Bottom input box and footer.
-  const rule = style.border("═".repeat(cols));
+  const rule = style.border("─".repeat(cols));
   lines[ruleTopRow] = rule;
   lines[ruleTopRow + inputRows + 1] = rule;
 
@@ -2420,7 +2395,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const panel = questionHost.prompt!.renderPanel(
             cols,
             opts.style,
-            questionViewportHeight(rows),
+            questionViewportHeight(rows, Boolean(opts.info.usage)),
           );
           const input = questionHost.prompt!.customInput();
           return input ? { ...panel, input } : panel;

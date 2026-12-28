@@ -35,10 +35,10 @@ describe("style", () => {
 
   test("truecolor palette uses 24-bit escapes and respects color being enabled", () => {
     const truecolor = createStyle(true, true);
-    expect(truecolor.brand("kern")).toBe("\x1b[38;2;94;234;212mkern\x1b[0m");
-    expect(truecolor.accent(">")).toBe("\x1b[38;2;125;211;252m>\x1b[0m");
-    expect(truecolor.ok("ok")).toBe("\x1b[38;2;134;239;172mok\x1b[0m");
-    expect(truecolor.muted("x")).toBe("\x1b[38;2;148;163;184mx\x1b[0m");
+    expect(truecolor.brand("kern")).toBe("\x1b[38;2;148;196;176mkern\x1b[0m");
+    expect(truecolor.accent(">")).toBe("\x1b[38;2;170;190;198m>\x1b[0m");
+    expect(truecolor.ok("ok")).toBe("\x1b[38;2;148;196;160mok\x1b[0m");
+    expect(truecolor.muted("x")).toBe("\x1b[38;2;130;138;144mx\x1b[0m");
     expect(createStyle(false, true).brand("kern")).toBe("kern");
   });
 

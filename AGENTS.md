@@ -15,13 +15,13 @@ honest. This repository follows the workflow:
 - **Checks:** `bun run typecheck`, `bun test`, `bun run build` must pass.
   `gofmt`-style formatting is handled by the project's existing conventions;
   keep TypeScript formatted consistently with the surrounding code.
-- **Design:** interactive TTYs use a full-screen alt-screen TUI inspired by
-  Antigravity CLI (`src/terminal/tui.ts`): block `>_` mark, box-drawing
-  borders, a functional ASCII spinner while busy, and a truecolor palette with
-  16-color fallback. It must redraw/reflow on resize/tiling. No decorative
-  emoji, gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY
-  runs and `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII
-  scrollback UI (`> `, `ok`, `failed`, `-`, `*`).
+- **Design:** interactive TTYs use a full-screen alt-screen minimal-editor TUI
+  (`src/terminal/tui.ts`): block `>_` mark, thin hairline rules, a functional
+  ASCII spinner while busy, and a restrained truecolor palette with 16-color
+  fallback. It must redraw/reflow on resize/tiling. No decorative emoji,
+  gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY runs and
+  `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII scrollback
+  UI (`> `, `ok`, `failed`, `-`, `*`).
 - **Privacy:** no telemetry, update checks or hidden network calls. The only
   outbound requests are to the user-configured model provider, the opt-out
   OpenCode Go quota lookup (`--no-usage`/`KERN_USAGE=0`), and explicit
