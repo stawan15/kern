@@ -51,6 +51,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Redesigned the landing page with a light paper-and-ink visual system,
+  high-contrast lime/orange accents, a copy-install hero action, three-step
+  quick-start strip, refreshed logo and Open Graph assets, and updated site
+  copy for `/export`, sensitive-path blocking and 0600 sessions/exports.
 - CI cancels superseded branch/PR runs while never cancelling in-progress runs
   on `main`.
 - Made the GitHub repository public and documented the curl one-command

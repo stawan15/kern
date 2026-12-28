@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" role="img" aria-label="Kern mark">
-  <rect x="6" y="6" width="244" height="244" rx="56" fill="#0D1117" stroke="#30363D" stroke-width="6"/>
+  <rect x="6" y="6" width="244" height="244" rx="56" fill="#101114" stroke="#101114" stroke-width="6"/>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="20">
-    <path d="M78 87 L126 128 L78 169" stroke="#F0F6FC"/>
-    <path d="M150 169 H192" stroke="#81C995"/>
+    <path d="M78 87 L126 128 L78 169" stroke="#F6F2E7"/>
+    <path d="M150 169 H192" stroke="#C8F560"/>
   </g>
 </svg>

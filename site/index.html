@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Kern — a small, clean coding harness for the terminal</title>
   <meta name="description" content="Kern is a small, clean coding harness for the terminal. Full-screen TUI, six focused tools, structured questions, zero telemetry, zero runtime dependencies.">
-  <meta name="theme-color" content="#07090c">
+  <meta name="theme-color" content="#101114">
   <meta property="og:type" content="website">
   <meta property="og:title" content="Kern — a small, clean coding harness for the terminal">
   <meta property="og:description" content="Full-screen TUI, six focused tools, structured questions. No telemetry. No hidden calls. Install in one verified command.">
@@ -63,7 +63,7 @@
         <a href="#features">Features</a>
         <a href="#workflow">Workflow</a>
         <a href="#benchmarks">Benchmarks</a>
-        <a href="#install">Install</a>
+        <a class="nav-cta" href="#install">Install</a>
         <a class="nav-github" href="https://github.com/stawan15/kern" target="_blank" rel="noopener noreferrer">
           <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
           GitHub
@@ -75,24 +75,17 @@
 
   <main id="main" tabindex="-1">
     <section class="hero" id="top">
-      <div class="hero-backdrop" aria-hidden="true">
-        <div class="hero-grid-lines"></div>
-        <div class="hero-glow hero-glow-green"></div>
-        <div class="hero-glow hero-glow-blue"></div>
-      </div>
-
       <div class="container hero-layout">
         <div class="hero-copy">
           <p class="hero-meta">
-            <span class="pulse-dot" aria-hidden="true"></span>
-            <span class="hero-release">v0.1.0 · public release</span>
-            <span class="meta-slash" aria-hidden="true">/</span>
-            <span>macOS · Linux · Windows</span>
+            <span class="hero-release"><span class="pulse-dot" aria-hidden="true"></span> v0.1.0 · public release</span>
+            <span class="meta-chip">macOS · Linux · Windows</span>
+            <span class="meta-chip meta-chip-green">0 telemetry</span>
           </p>
           <h1 class="hero-title">
             <span class="title-line">Small</span>
             <span class="title-line">harness.</span>
-            <span class="title-line serif text-green">Serious work.</span>
+            <span class="title-line title-accent"><span>Serious work.</span></span>
           </h1>
           <p class="hero-lede">
             Kern is a small, clean coding harness for the terminal. It reads, edits, runs tests
@@ -100,15 +93,24 @@
             zero runtime dependencies.
           </p>
           <div class="hero-actions">
-            <a class="btn btn-primary" href="#install">
-              Install Kern
+            <button class="btn btn-primary" type="button" data-copy="#cta-command" data-copy-success="Install command copied to clipboard." aria-label="Copy install command">
+              <svg class="icon icon-copy" aria-hidden="true"><use href="#i-copy"></use></svg>
+              <svg class="icon icon-done" aria-hidden="true"><use href="#i-check"></use></svg>
+              <span class="copy-text">Copy install command</span>
+            </button>
+            <a class="btn btn-outline" href="#install">
+              Install guide
               <svg class="icon" aria-hidden="true"><use href="#i-arrow"></use></svg>
             </a>
             <a class="btn btn-ghost" href="https://github.com/stawan15/kern" target="_blank" rel="noopener noreferrer">
               <svg class="icon" aria-hidden="true"><use href="#i-github"></use></svg>
-              View source
+              GitHub
               <span class="sr-only">(opens in a new tab)</span>
             </a>
+          </div>
+          <div class="hero-install">
+            <code>macOS / Linux · one command · SHA-256 verified</code>
+            <span class="copy-status" role="status" aria-live="polite" data-copy-status></span>
           </div>
 
           <p class="sr-only" id="hero-stats-title">Kern at a glance</p>
@@ -130,6 +132,12 @@
               <dd>MIT</dd>
             </div>
           </dl>
+
+          <ol class="quick-steps" aria-label="Quick start in three steps">
+            <li><span class="quick-num">01</span><span><strong>Copy</strong> &amp; run the installer</span></li>
+            <li><span class="quick-num">02</span><span><strong>Launch</strong> with <code>kern</code></span></li>
+            <li><span class="quick-num">03</span><span><strong>Connect</strong> with <code>/provider</code></span></li>
+          </ol>
         </div>
 
         <div class="hero-visual">

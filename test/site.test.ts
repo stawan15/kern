@@ -210,14 +210,14 @@ test("landing page metadata, assets and references are internally consistent", (
 
   // Copy buttons point at existing targets, have labels and per-card status regions.
   const copyButtons = [...html.matchAll(/<button\b[^>]*data-copy="#([^"]+)"[^>]*>/g)];
-  expect(copyButtons.length).toBe(4);
+  expect(copyButtons.length).toBe(5);
   for (const button of copyButtons) {
     expect(ids).toContain(button[1]!);
     expect(button[0]).toContain("data-copy-success=");
   }
   expect(html).toContain('aria-label="Copy install command"');
-  expect([...html.matchAll(/data-copy-status/g)].length).toBe(4);
-  expect([...html.matchAll(/data-copy-success="/g)].length).toBe(4);
+  expect([...html.matchAll(/data-copy-status/g)].length).toBe(5);
+  expect([...html.matchAll(/data-copy-success="/g)].length).toBe(5);
 });
 
 test("landing page claims stay in sync with Kern sources and benchmark artifacts", () => {
