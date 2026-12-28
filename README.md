@@ -588,9 +588,9 @@ footer shows an ASCII spinner plus status (`grep running...`,
 `grep +2 more running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`),
 `ctrl+c interrupt` and elapsed turn time; tool activity streams into the
 transcript. `/help` adds
-a dismissible commands card; `/status` shows the local per-session usage
-summary (turns, tokens in/out, cache and elapsed time); resuming a session
-shows a Session card. The footer's compact `ctx` label shows percentage of a
+a dismissible commands notice block; `/status` shows the local per-session
+usage summary (turns, tokens in/out, cache and elapsed time); resuming a
+session shows a Session notice. The footer's compact `ctx` label shows percentage of a
 known context limit (or estimated tokens when the limit is unknown) and
 refreshes after turns, compaction, resume, clear and provider/model changes.
 It turns yellow at 85% (the auto-compact threshold) and red at 95% of the

@@ -414,7 +414,7 @@ test("renderTuiFrame keeps the minimal header bounded with wide grapheme truncat
   expect(frame.lines.slice(0, 3).join("\n")).not.toContain("╭");
 });
 
-test("renderTuiFrame renders sanitized warn and err notice cards", () => {
+test("renderTuiFrame renders sanitized warn and err notice blocks", () => {
   const model = new TuiModel();
   model.pushItem({
     kind: "notice",
@@ -425,7 +425,7 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
   });
   const colored = renderTuiFrame(frameOptions(model, { width: 60, height: 20, style: createStyle(true) }));
   expect(colored.lines.join("\n")).toContain("\x1b[33mWarn title");
-  expect(colored.lines.join("\n")).not.toContain("│");
+  expect(colored.lines.join("\n")).not.toMatch(/[╭╮╰╯─│]/);
   expect(colored.lines.join("\n")).toContain("body line");
   expect(colored.lines.join("\n")).toContain("footer");
   const plain = renderTuiFrame(frameOptions(model, { width: 60, height: 20 }));
@@ -441,9 +441,42 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
   });
   const errFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 30, style: createStyle(true) }));
   expect(errFrame.lines.join("\n")).toContain("\x1b[31mError title");
-  expect(errFrame.lines.join("\n")).not.toContain("│");
+  expect(errFrame.lines.join("\n")).not.toMatch(/[╭╮╰╯─│]/);
   expect(errFrame.lines.join("\n")).toContain("footer clean");
   expect(errFrame.lines.join("\n")).not.toContain("\x1b[32mclean");
+});
+
+test("renderTuiFrame wraps long notice titles, lines and footers within narrow widths", () => {
+  const model = new TuiModel();
+  model.pushItem({
+    kind: "notice",
+    title: "Notice \x1b[31m" + "น้ำ".repeat(8) + "\x1b[0m",
+    lines: ["body\t" + "😀".repeat(12), "\x1b[32msecond line\x1b[0m"],
+    footer: "footer " + "x".repeat(40),
+    tone: "brand",
+  });
+  for (const width of [20, 40]) {
+    const plainFrame = renderTuiFrame(frameOptions(model, { width, height: 24 }));
+    for (const line of plainFrame.lines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      expect(line).not.toContain("\t");
+      expect(line).not.toContain("\x1b");
+    }
+    const text = plainFrame.lines.join("\n");
+    expect(text).toContain("Notice");
+    expect(text).toContain("body");
+    expect(text).toContain("second line");
+    expect(text).toContain("footer");
+    expect(text).not.toMatch(/[╭╮╰╯─│]/);
+    const colorFrame = renderTuiFrame(
+      frameOptions(model, { width, height: 24, style: createStyle(true) }),
+    );
+    for (const line of colorFrame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    const joined = colorFrame.lines.join("\n");
+    expect(joined).toContain("\x1b[2m");
+    expect(joined).not.toContain("\x1b[31m");
+    expect(joined).not.toContain("\x1b[32m");
+  }
 });
 
 test("renderTuiFrame shows custom menu labels in the input box", () => {
@@ -478,7 +511,7 @@ test("renderTuiFrame shows input, cursor, busy spinner and exit hint", () => {
   model.hintArmed = true;
   const armed = renderTuiFrame(frameOptions(model));
   expect(armed.lines[23]).toContain("Press Ctrl-C again to exit");
-  expect(armed.lines.join("\n")).not.toContain("A small, clean coding harness");
+  expect(armed.lines.join("\n")).not.toContain("Getting started");
 });
 
 test("applyTurnEvent and footer report concurrent active tool counts", () => {
