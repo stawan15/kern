@@ -44,10 +44,12 @@ jobs:
           - os: ubuntu-latest
             target: bun-linux-arm64
             output: kern-linux-arm64
-          - os: macos-latest
+          # Cross-compile macOS binaries on Ubuntu so releases do not depend on
+          # GitHub-hosted macOS runner capacity; smoke-test on macOS manually.
+          - os: ubuntu-latest
             target: bun-darwin-arm64
             output: kern-darwin-arm64
-          - os: macos-latest
+          - os: ubuntu-latest
             target: bun-darwin-x64
             output: kern-darwin-x64
           - os: windows-latest
