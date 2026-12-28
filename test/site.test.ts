@@ -169,11 +169,8 @@ test("landing page includes accessibility and responsive safeguards", () => {
   expect(js).toContain("execCommand(\"copy\")");
   expect(js).toContain("aria-expanded");
   expect(js).toContain("Escape");
-  expect(js).toContain("data-ticker-toggle");
-  expect(html).toContain("data-ticker-toggle");
-  expect(html).toContain('aria-pressed="false"');
   expect(css).toContain("prefers-reduced-motion: reduce");
-  expect(css).toContain(".ticker-group + .ticker-group");
+  expect(css).toContain(".cursor");
   expect(html).toContain("<noscript>");
 });
 

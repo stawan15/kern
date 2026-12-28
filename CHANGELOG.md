@@ -32,12 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   supports `literal: true` plain-text matching.
 - GitHub Pages deployment workflow (`.github/workflows/pages.yml`) publishing
   `site/` at https://stawan15.github.io/kern/ with canonical/OG URLs updated.
-- Static product landing page under `site/`: light paper-and-ink design with
-  high-contrast lime/orange accents, framed terminal and question-tool hero
-  composition, copy-install action, three-step quick start, scrolling
-  capability ticker, bento feature grid, workflow and benchmark ledgers,
-  install cards with safe copy buttons, CTA, responsive and accessibility
-  safeguards, self-contained assets and refreshed Open Graph image; no build
+- Static product landing page under `site/`: minimal paper-and-ink editorial
+  design with generous whitespace, hairline rules and a single quiet sage
+  accent; terminal-first hero copy with copy-install action and three-step
+  quick start, compact editorial feature/workflow/benchmark sections, install
+  code cards with safe copy buttons, responsive and accessibility safeguards,
+  self-contained assets and a refreshed minimal Open Graph image; no build
   step or third-party requests.
 - Easy installer script `scripts/install.sh` for macOS/Linux: detects OS and
   architecture, validates versions, resolves the latest or requested release
