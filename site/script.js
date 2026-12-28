@@ -106,7 +106,7 @@
       const target = selector ? document.querySelector(selector) : null;
       if (!target) return;
       const status = button
-        .closest(".code-card, .cta-card, .hero-install")
+        .closest(".hero-copy, .code-card, .cta-card")
         ?.querySelector("[data-copy-status]");
 
       const existingTimer = copyTimers.get(button);

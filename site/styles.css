@@ -89,6 +89,24 @@ main:focus {
   outline: none;
 }
 
+.site-header :focus-visible,
+.benchmarks :focus-visible,
+.cta-card :focus-visible,
+.site-footer :focus-visible {
+  outline-color: var(--lime);
+}
+
+.workflow :focus-visible,
+.install-paper :focus-visible,
+.privacy-card :focus-visible {
+  outline-color: var(--ink);
+}
+
+.install-paper .code-card :focus-visible,
+.install-paper .btn-ink:focus-visible {
+  outline-color: var(--lime);
+}
+
 .sr-only {
   position: absolute !important;
   width: 1px;
@@ -995,6 +1013,20 @@ kbd {
 .ticker-pause:hover {
   background: var(--white);
   color: var(--ink);
+}
+
+/* Reserve a clean lime edge behind the pause control so scrolling text never
+   peeks out beside it. */
+.ticker::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1;
+  width: 68px;
+  background: var(--lime);
+  pointer-events: none;
 }
 
 /* Shared section structure */
@@ -2626,7 +2658,8 @@ kbd {
     flex-wrap: wrap;
   }
 
-  .ticker-pause {
+  .ticker-pause,
+  .ticker::after {
     display: none;
   }
 }

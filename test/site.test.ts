@@ -218,6 +218,15 @@ test("landing page metadata, assets and references are internally consistent", (
   expect(html).toContain('aria-label="Copy install command"');
   expect([...html.matchAll(/data-copy-status/g)].length).toBe(5);
   expect([...html.matchAll(/data-copy-success="/g)].length).toBe(5);
+  // Hero copy button and its live status share the .hero-copy container, and
+  // script resolves the status from that container (not the sibling install hint).
+  const heroCopy = html.slice(
+    html.indexOf('<div class="hero-copy">'),
+    html.indexOf('<div class="hero-visual">'),
+  );
+  expect(heroCopy).toContain('data-copy="#cta-command"');
+  expect(heroCopy).toContain("data-copy-status");
+  expect(js).toContain('.closest(".hero-copy, .code-card, .cta-card")');
 });
 
 test("landing page claims stay in sync with Kern sources and benchmark artifacts", () => {
