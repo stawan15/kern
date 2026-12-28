@@ -240,24 +240,26 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 ## CLI / TUI
 - Interactive TTY: full-screen alt-screen TUI (`src/terminal/tui.ts`,
   Antigravity CLI-inspired):
-  - header: framed teal brand bar `╭─ >_ kern <version> · terminal coding
-    harness ──╮` with `model` (plus effort when set) and `mode · cwd` rows;
+  - header: compact brand line `>_ kern <version>` (soft sage accent) with a
+    quiet `model · mode · cwd` metadata line (model includes effort when set);
     optional compact OpenCode Go quota line below (`Go 5h 2% · 7d 38% ·
     30d 55%`, remaining percentages), polling while the active provider is
     opencode-go (~60s refresh) with `/usage` for reset details and stale/error
     marking
-  - boxed notice cards (tone-colored border with header/content/separator and
-    footer) including a structured Getting started welcome card (`/provider`,
-    `/model`, task prompt and key hints), or a resumed-session notice;
+  - minimal notice blocks (tone-colored left hairline, bold title, wrapped
+    content and muted footer) including a concise Getting started welcome card
+    (`/provider`, `/model`, `/help` and key hints), or a resumed-session
+    notice;
     transcript viewport with markdown answers (diff-colored fenced code), user
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
     stacked label/value cards when the terminal is too narrow
-  - full-width input box with double rules, accent `>` prompt, placeholder
-    `Type a task, or / for commands...`, and a footer with key hints on the
-    left and `mode · model · ctx` on the right; grows up to four rows for
-    multiline drafts; typing `/` overlays a palette of matching commands with
-    descriptions above the input, with slash-command hints in the footer
+  - full-width input area with thin hairline rules, accent `>` prompt,
+    placeholder `Type a task, or / for commands...`, and a footer with key
+    hints on the left and `mode · model · ctx` on the right; grows up to four
+    rows for multiline drafts; typing `/` overlays a quiet palette of matching
+    commands with descriptions above the input, with slash-command hints in the
+    footer
   - raw input editing (arrows/Home/End per line/Delete/Backspace, Ctrl-U/K/W,
     history Up/Down, bracketed paste preserving newlines); Shift+Tab toggles
     auto/plan; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
@@ -316,8 +318,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
-  - palette: truecolor dark palette (teal brand, sky accent, amber/red/green
-    status colors, inspired by Antigravity CLI) with 16-color fallback and
+  - palette: restrained truecolor palette (soft sage brand/accent, muted
+    metadata, amber/red/green status tones) with 16-color fallback and
     `NO_COLOR` support
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,

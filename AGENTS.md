@@ -16,9 +16,9 @@ honest. This repository follows the workflow:
   `gofmt`-style formatting is handled by the project's existing conventions;
   keep TypeScript formatted consistently with the surrounding code.
 - **Design:** interactive TTYs use a full-screen alt-screen TUI inspired by
-  Antigravity CLI (`src/terminal/tui.ts`): block `>_` mark, box-drawing
-  borders, a functional ASCII spinner while busy, and a truecolor palette with
-  16-color fallback. It must redraw/reflow on resize/tiling. No decorative
+  minimal editor (`src/terminal/tui.ts`): block `>_` mark, thin hairline
+  rules, a functional ASCII spinner while busy, and a restrained truecolor
+  palette with 16-color fallback. It must redraw/reflow on resize/tiling. No decorative
   emoji, gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY
   runs and `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII
   scrollback UI (`> `, `ok`, `failed`, `-`, `*`).

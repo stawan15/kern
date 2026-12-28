@@ -10,7 +10,7 @@ test("displayWidth ignores ANSI and measures Thai/emoji graphemes", () => {
   expect(displayWidth("hello")).toBe(5);
   expect(displayWidth("สวัสดี")).toBe(4);
   expect(displayWidth("😀")).toBe(2);
-  expect(displayWidth("\x1b[38;2;94;234;212mkern\x1b[0m")).toBe(4);
+  expect(displayWidth("\x1b[38;2;148;196;176mkern\x1b[0m")).toBe(4);
 });
 
 test("truncateToWidth and tailToWidth respect display cells", () => {
@@ -39,7 +39,7 @@ test("wrapAnsiLine preserves SGR styling across wrapped lines", () => {
   expect(lines.length).toBeGreaterThan(1);
   for (const line of lines) {
     expect(displayWidth(line)).toBeLessThanOrEqual(12);
-    expect(line.startsWith("\x1b[38;2;94;234;212m")).toBe(true);
+    expect(line.startsWith("\x1b[38;2;148;196;176m")).toBe(true);
     expect(line.endsWith("\x1b[0m")).toBe(true);
   }
   expect(lines.map(stripAnsi).join("")).toBe("kern ".repeat(8).trim());
@@ -62,7 +62,7 @@ test("wrapAnsiLine keeps SGR active across embedded newlines", () => {
   const lines = wrapAnsiLine(style.brand("alpha\nbeta"), 10);
   expect(lines).toHaveLength(2);
   for (const line of lines) {
-    expect(line.startsWith("\x1b[38;2;94;234;212m")).toBe(true);
+    expect(line.startsWith("\x1b[38;2;148;196;176m")).toBe(true);
     expect(line.endsWith("\x1b[0m")).toBe(true);
   }
   expect(lines.map(stripAnsi)).toEqual(["alpha", "beta"]);
