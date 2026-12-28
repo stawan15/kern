@@ -282,6 +282,7 @@ test("createCliRuntime exposes auto-update preference and update hooks", async (
       status: "skipped",
       reason: "self-update requires the compiled kern binary",
     });
+    expect(runtime.autoUpdateEnvOverride?.()).toBeUndefined();
     runtime.setAutoUpdate!(true);
     expect(cfg.autoUpdate).toBe(true);
     expect(runtime.getAutoUpdate?.()).toBe(true);

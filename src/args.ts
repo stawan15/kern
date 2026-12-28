@@ -208,8 +208,29 @@ export function parseArgs(argv: string[]): CliOptions {
   if (opts.update && opts.autoUpdate !== undefined) {
     throw new ArgsError("--update cannot be combined with --auto-update or --no-auto-update");
   }
-  if (opts.autoUpdate !== undefined && opts.print !== undefined) {
-    throw new ArgsError("--auto-update/--no-auto-update cannot be combined with -p/--print");
+  if (
+    opts.autoUpdate !== undefined &&
+    (opts.help ||
+      opts.version ||
+      opts.provider !== undefined ||
+      opts.model !== undefined ||
+      opts.baseUrl !== undefined ||
+      opts.effort !== undefined ||
+      opts.mode !== "auto" ||
+      opts.print !== undefined ||
+      opts.continueSession ||
+      opts.session !== undefined ||
+      opts.noSession ||
+      opts.noTui ||
+      opts.noUsage ||
+      opts.json ||
+      opts.allowSensitive ||
+      opts.bashSandbox !== undefined ||
+      opts.maxSteps !== undefined ||
+      opts.keychain !== undefined ||
+      opts.doctor)
+  ) {
+    throw new ArgsError("--auto-update/--no-auto-update must be used alone");
   }
   return opts;
 }

@@ -35,6 +35,7 @@ import { VERSION } from "./version.ts";
 import {
   formatUpdateResult,
   isCompiledExecutable,
+  maybeRunStartupUpdate,
   runUpdate,
   UPDATE_REPO,
 } from "./update.ts";
@@ -60,7 +61,8 @@ export interface CliRuntimeHandle {
 export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHandle {
   const { cfg, agent, store, secrets, sessionBox } = opts;
   const modelCatalog = opts.modelCatalog ?? new ModelCatalog();
-  const sessionKeys = new SessionKeyStore(opts.env ?? process.env);
+  const runtimeEnv = opts.env ?? process.env;
+  const sessionKeys = new SessionKeyStore(runtimeEnv);
   const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
   let pendingModel = cfg.pendingModel;
   const lastModels = new Map<string, string>();
@@ -177,16 +179,22 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
     },
     autoCompact: cfg.autoCompact,
-    update: async () => {
+    update: async (actionOptions) => {
       if (!isCompiledExecutable()) {
         return { status: "skipped", reason: "self-update requires the compiled kern binary" };
       }
-      return await runUpdate({ currentVersion: VERSION, repo: UPDATE_REPO });
+      return await runUpdate({
+        currentVersion: VERSION,
+        repo: UPDATE_REPO,
+        ...(actionOptions?.signal ? { signal: actionOptions.signal } : {}),
+        ...(actionOptions?.onProgress ? { onProgress: actionOptions.onProgress } : {}),
+      });
     },
-    getAutoUpdate: () => cfg.autoUpdate,
+    getAutoUpdate: () => loadPreferences(cfg.configDir).autoUpdate === true,
+    autoUpdateEnvOverride: () => autoUpdateEnvOverride(runtimeEnv),
     setAutoUpdate: (enabled) => {
       saveAutoUpdate(cfg.configDir, enabled);
-      cfg.autoUpdate = enabled;
+      cfg.autoUpdate = autoUpdateEnvOverride(runtimeEnv) ?? enabled;
     },
     getContextLimit: (providerName, model) => {
       try {
@@ -253,14 +261,22 @@ export async function main(argv: string[]): Promise<number> {
       if (!isCompiledExecutable()) {
         throw new ConfigError("self-update requires the compiled kern binary (install with scripts/install.sh)");
       }
-      const result = await runUpdate({
-        currentVersion: VERSION,
-        repo: UPDATE_REPO,
-        onProgress: (message) => process.stderr.write(`${message}\n`),
-      });
-      if (result.status === "skipped") throw new ConfigError(result.reason);
-      process.stdout.write(`${formatUpdateResult(result)}\n`);
-      return 0;
+      const updateAbort = new AbortController();
+      const onSigint = () => updateAbort.abort();
+      process.once("SIGINT", onSigint);
+      try {
+        const result = await runUpdate({
+          currentVersion: VERSION,
+          repo: UPDATE_REPO,
+          signal: updateAbort.signal,
+          onProgress: (message) => process.stderr.write(`${message}\n`),
+        });
+        if (result.status === "skipped") throw new ConfigError(result.reason);
+        process.stdout.write(`${formatUpdateResult(result)}\n`);
+        return 0;
+      } finally {
+        process.removeListener("SIGINT", onSigint);
+      }
     }
     if (options.autoUpdate !== undefined) {
       saveAutoUpdate(configDir(process.env), options.autoUpdate);
@@ -272,31 +288,14 @@ export async function main(argv: string[]): Promise<number> {
     const autoUpdateEnabled =
       autoUpdateEnvOverride(process.env) ??
       loadPreferences(configDir(process.env)).autoUpdate === true;
-    if (autoUpdateEnabled && isCompiledExecutable() && process.env.KERN_UPDATE_REEXEC !== "1") {
-      try {
-        const result = await runUpdate({
-          currentVersion: VERSION,
-          repo: UPDATE_REPO,
-          checkTimeoutMs: 2_500,
-          downloadTimeoutMs: 30_000,
-        });
-        if (result.status === "updated") {
-          try {
-            const child = Bun.spawn([result.path, ...argv], {
-              stdin: "inherit",
-              stdout: "inherit",
-              stderr: "inherit",
-              env: { ...process.env, KERN_UPDATE_REEXEC: "1" },
-            });
-            return await child.exited;
-          } catch {
-            process.stderr.write(
-              `updated kern ${result.from} → ${result.to}; restart kern to use it\n`,
-            );
-          }
-        }
-      } catch {
-        // Auto-update failures never block startup.
+    if (autoUpdateEnabled) {
+      const startup = await maybeRunStartupUpdate({
+        enabled: true,
+        argv,
+        env: process.env,
+      });
+      if (startup.status === "updated" && startup.restarted) {
+        return startup.exitCode ?? 0;
       }
     }
     const wantsTui =

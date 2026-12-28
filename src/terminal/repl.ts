@@ -7,7 +7,7 @@ import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort, Mode } from "../types.ts";
-import { updateResultLines, type UpdateResult } from "../update.ts";
+import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -49,8 +49,10 @@ export interface ReplRuntime {
   getContextLimit?: (providerName: string, model: string) => number | undefined;
   autoCompact?: boolean;
   /** Explicit update action wired to the self-updater (CLI runtime). */
-  update?: () => Promise<UpdateResult>;
+  update?: (options?: UpdateActionOptions) => Promise<UpdateResult>;
+  /** Saved startup auto-update preference and env override state. */
   getAutoUpdate?: () => boolean;
+  autoUpdateEnvOverride?: () => boolean | undefined;
   setAutoUpdate?: (enabled: boolean) => void;
 }
 
@@ -239,7 +241,10 @@ export async function handleReplCommand(
           return "handled";
         }
         try {
-          const result = await runtime.update();
+          const result = await runtime.update({
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            onProgress: (message) => out(style.muted(clean(message)) + "\n"),
+          });
           for (const line of updateResultLines(result)) out(clean(line) + "\n");
         } catch (error) {
           reportError(`update failed: ${errorMessage(error)}`);
@@ -251,8 +256,17 @@ export async function handleReplCommand(
         return "handled";
       }
       if (parts.length === 1) {
-        const state = runtime.getAutoUpdate?.() ? "on" : "off";
-        out(style.muted(`auto-update: ${state} (use /update auto on|off)`) + "\n");
+        const saved = runtime.getAutoUpdate?.() ?? false;
+        const override = runtime.autoUpdateEnvOverride?.();
+        const suffix =
+          override !== undefined
+            ? ` · overridden by KERN_AUTO_UPDATE=${override ? "1" : "0"} this run`
+            : "";
+        out(
+          style.muted(
+            `auto-update: ${saved ? "on" : "off"} (saved in config.json${suffix}; use /update auto on|off)`,
+          ) + "\n",
+        );
         return "handled";
       }
       const value = parts[1]!.toLowerCase();
@@ -267,7 +281,14 @@ export async function handleReplCommand(
       const enabled = ["on", "true", "1", "yes"].includes(value);
       try {
         runtime.setAutoUpdate(enabled);
-        out(style.muted(`auto-update ${enabled ? "on" : "off"} (saved in config.json)`) + "\n");
+        const override = runtime.autoUpdateEnvOverride?.();
+        const suffix =
+          override !== undefined && override !== enabled
+            ? ` · KERN_AUTO_UPDATE=${override ? "1" : "0"} overrides this run`
+            : "";
+        out(
+          style.muted(`auto-update ${enabled ? "on" : "off"} (saved in config.json)${suffix}`) + "\n",
+        );
       } catch (error) {
         reportError(`could not save auto-update: ${errorMessage(error)}`);
       }

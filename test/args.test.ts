@@ -47,8 +47,9 @@ test("parseArgs defaults and flags", () => {
   expect(parseArgs(["--no-auto-update"]).autoUpdate).toBe(false);
   expect(() => parseArgs(["--update=1"])).toThrow(ArgsError);
   expect(() => parseArgs(["--auto-update", "--update"])).toThrow("--update cannot be combined");
+  expect(() => parseArgs(["--auto-update", "--no-tui"])).toThrow("must be used alone");
   expect(() => parseArgs(["--no-auto-update", "--update"])).toThrow("--update cannot be combined");
-  expect(() => parseArgs(["--auto-update", "-p", "hi"])).toThrow("--auto-update");
+  expect(() => parseArgs(["--auto-update", "-p", "hi"])).toThrow("must be used alone");
 });
 
 test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrides", () => {

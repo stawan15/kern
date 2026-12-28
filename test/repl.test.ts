@@ -220,22 +220,34 @@ describe("handleReplCommand", () => {
     const h = makeCommandContext();
     let auto = false;
     const setCalls: boolean[] = [];
-    h.ctx.runtime.update = async () => ({
-      status: "updated",
-      from: "0.1.0",
-      to: "0.2.0",
-      path: "/usr/local/bin/kern",
-    });
+    const signal = new AbortController().signal;
+    h.ctx.signal = signal;
+    h.ctx.runtime.update = async (options) => {
+      expect(options?.signal).toBe(signal);
+      options?.onProgress?.("downloading kern 0.2.0...");
+      return {
+        status: "updated",
+        from: "0.1.0",
+        to: "0.2.0",
+        path: "/usr/local/bin/kern",
+      };
+    };
     h.ctx.runtime.getAutoUpdate = () => auto;
     h.ctx.runtime.setAutoUpdate = (enabled) => {
       auto = enabled;
       setCalls.push(enabled);
     };
     expect(await handleReplCommand("/update", h.ctx)).toBe("handled");
-    expect(h.text()).toContain("updated kern 0.1.0 → 0.2.0");
+    expect(h.text()).toContain("downloading kern 0.2.0...");
+    expect(h.text()).toContain("updated kern 0.1.0 -> 0.2.0");
     expect(h.text()).toContain("restart kern to use the new version");
+    expect(h.text()).not.toContain("→");
+    h.ctx.runtime.autoUpdateEnvOverride = () => false;
     await handleReplCommand("/update auto", h.ctx);
-    expect(h.text()).toContain("auto-update: off (use /update auto on|off)");
+    expect(h.text()).toContain("auto-update: off (saved in config.json · overridden by KERN_AUTO_UPDATE=0 this run; use /update auto on|off)");
+    h.ctx.runtime.autoUpdateEnvOverride = undefined;
+    await handleReplCommand("/update auto", h.ctx);
+    expect(h.text()).toContain("auto-update: off (saved in config.json; use /update auto on|off)");
     await handleReplCommand("/update auto on", h.ctx);
     expect(setCalls).toEqual([true]);
     expect(auto).toBe(true);

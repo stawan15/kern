@@ -9,6 +9,7 @@ import {
   fetchLatestReleaseTag,
   formatUpdateResult,
   isCompiledExecutable,
+  maybeRunStartupUpdate,
   parseSha256Sums,
   parseVersionTag,
   releaseAssetName,
@@ -57,11 +58,62 @@ test("SHA256SUMS parsing finds the matching asset hash", () => {
 });
 
 test("compiled executable detection distinguishes standalone binaries from bun run", () => {
-  expect(isCompiledExecutable("/Users/me/.local/bin/kern", "bun")).toBe(true);
-  expect(isCompiledExecutable("/Users/me/project/dist/kern", "/Users/me/project/dist/kern")).toBe(false);
-  expect(isCompiledExecutable("/usr/local/bin/bun", "/usr/local/bin/bun")).toBe(false);
-  expect(isCompiledExecutable("/usr/local/bin/bun", "bun")).toBe(false);
-  expect(isCompiledExecutable("relative/kern", "bun")).toBe(false);
+  expect(isCompiledExecutable("/Users/me/.local/bin/kern", { standalone: true })).toBe(true);
+  expect(
+    isCompiledExecutable("/Users/me/.local/bin/kern", {
+      standalone: false,
+      argv0: "bun",
+      argv1: "/$bunfs/root/kern",
+    }),
+  ).toBe(true);
+  expect(
+    isCompiledExecutable("/Users/me/.local/bin/kern", {
+      standalone: false,
+      argv0: "bun",
+      argv1: "/Users/me/.local/bin/kern",
+    }),
+  ).toBe(true);
+  expect(
+    isCompiledExecutable("/usr/local/bin/bun", {
+      standalone: false,
+      argv0: "/usr/local/bin/bun",
+      argv1: "/project/src/cli.ts",
+    }),
+  ).toBe(false);
+  expect(
+    isCompiledExecutable("/Users/me/project/dist/kern", {
+      standalone: false,
+      argv0: "/Users/me/project/dist/kern",
+      argv1: "/Users/me/project/dist/kern",
+    }),
+  ).toBe(false);
+  expect(isCompiledExecutable("relative/kern", { standalone: false })).toBe(false);
+});
+
+test("a real compiled binary reports standalone executable detection", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-update-compiled-"));
+  try {
+    const updateModule = path.resolve(import.meta.dir, "../src/update.ts");
+    const entry = path.join(dir, "probe.ts");
+    await fs.writeFile(
+      entry,
+      `import { isCompiledExecutable } from ${JSON.stringify(updateModule)};\nconsole.log(JSON.stringify({ compiled: isCompiledExecutable(), standalone: Bun.isStandaloneExecutable }));\n`,
+    );
+    const out = path.join(dir, process.platform === "win32" ? "probe.exe" : "probe");
+    const build = Bun.spawnSync(
+      [process.execPath, "build", entry, "--compile", `--outfile=${out}`],
+      { stdout: "pipe", stderr: "pipe" },
+    );
+    expect(build.exitCode).toBe(0);
+    const run = Bun.spawnSync([out], { stdout: "pipe", stderr: "pipe" });
+    expect(run.exitCode).toBe(0);
+    expect(JSON.parse(new TextDecoder().decode(run.stdout))).toEqual({
+      compiled: true,
+      standalone: true,
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("fetchLatestReleaseTag follows the latest-release redirect and validates tags", async () => {
@@ -90,7 +142,7 @@ test("fetchLatestReleaseTag follows the latest-release redirect and validates ta
   );
   const httpError: UpdateFetch = async () => new Response("down", { status: 503 });
   await expect(fetchLatestReleaseTag({ fetchImpl: httpError })).rejects.toThrow(
-    "could not resolve latest release tag",
+    "could not resolve latest release tag (HTTP 503)",
   );
 });
 
@@ -101,6 +153,31 @@ test("update request timeouts abort cleanly", async () => {
     });
   await expect(
     fetchLatestReleaseTag({ fetchImpl: hanging, timeoutMs: 10 }),
+  ).rejects.toThrow("timed out after 10ms");
+});
+
+test("update request timeouts cover stalled response bodies", async () => {
+  const stalled: UpdateFetch = async (url, init) => {
+    if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        const signal = init?.signal;
+        const abort = () => controller.error(new Error("aborted"));
+        if (signal?.aborted) abort();
+        else signal?.addEventListener("abort", abort, { once: true });
+      },
+    });
+    return new Response(stream, { status: 200 });
+  };
+  await expect(
+    runUpdate({
+      currentVersion: VERSION,
+      fetchImpl: stalled,
+      platform: "darwin",
+      arch: "arm64",
+      executablePath: "/tmp/unused-kern-stalled",
+      downloadTimeoutMs: 10,
+    }),
   ).rejects.toThrow("timed out after 10ms");
 });
 
@@ -180,9 +257,11 @@ test("runUpdate downloads, verifies, smoke-tests and atomically replaces the bin
     expect(smokeSeen.startsWith(dir)).toBe(true);
     expect(smokeSeen.endsWith(":0.2.0")).toBe(true);
     expect(await fs.readdir(dir)).toEqual(["kern"]);
-    expect(formatUpdateResult(result)).toContain("updated kern 0.1.0 → 0.2.0");
+    expect(formatUpdateResult(result)).toBe(
+      `updated kern 0.1.0 -> 0.2.0 (${executable}); restart to use it`,
+    );
     expect(updateResultLines(result)).toEqual([
-      "updated kern 0.1.0 → 0.2.0",
+      "updated kern 0.1.0 -> 0.2.0",
       "restart kern to use the new version",
     ]);
   } finally {
@@ -229,7 +308,30 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
     expect(await fs.readdir(dir)).toEqual(["kern"]);
 
     await expect(
+      runUpdate({
+        ...base,
+        fetchImpl: makeFetch(assetBytes, goodHash),
+        smokeTest: () => ({ ok: true, output: "kern 0.1.0" }),
+      }),
+    ).rejects.toThrow("failed smoke test");
+    expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
+    expect(await fs.readdir(dir)).toEqual(["kern"]);
+
+    await expect(
       runUpdate({ ...base, fetchImpl: makeFetch(assetBytes, goodHash), maxAssetBytes: 3 }),
+    ).rejects.toThrow("too large");
+    expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
+    expect(await fs.readdir(dir)).toEqual(["kern"]);
+
+    const headerTooLarge: UpdateFetch = async (url) => {
+      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/SHA256SUMS")) {
+        return new Response(`${goodHash}  kern-darwin-arm64\n`, { status: 200 });
+      }
+      return new Response(assetBytes, { status: 200, headers: { "content-length": "999" } });
+    };
+    await expect(
+      runUpdate({ ...base, fetchImpl: headerTooLarge, maxAssetBytes: 3 }),
     ).rejects.toThrow("too large");
     expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
     expect(await fs.readdir(dir)).toEqual(["kern"]);
@@ -252,9 +354,10 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
   }
 });
 
-test("runUpdate skips unsupported platforms and source runs", async () => {
-  const fetchImpl: UpdateFetch = async (url) => {
-    if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+test("runUpdate skips unsupported platforms, Windows and source runs before networking", async () => {
+  let fetchCalls = 0;
+  const fetchImpl: UpdateFetch = async () => {
+    fetchCalls++;
     return new Response("unexpected", { status: 500 });
   };
   expect(
@@ -262,7 +365,7 @@ test("runUpdate skips unsupported platforms and source runs", async () => {
   ).toMatchObject({ status: "skipped", reason: "no update asset for freebsd/x64" });
   expect(
     await runUpdate({ currentVersion: VERSION, fetchImpl, platform: "win32", arch: "x64" }),
-  ).toMatchObject({ status: "skipped", reason: expect.stringContaining("Windows") });
+  ).toMatchObject({ status: "skipped", reason: expect.stringContaining("self-update is not supported on Windows") });
   const sourceSkip = await runUpdate({
     currentVersion: VERSION,
     fetchImpl,
@@ -273,4 +376,155 @@ test("runUpdate skips unsupported platforms and source runs", async () => {
     status: "skipped",
     reason: "self-update requires the compiled kern binary",
   });
+  expect(fetchCalls).toBe(0);
+});
+
+test("runUpdate supports external cancellation signals", async () => {
+  let fetchCalls = 0;
+  const preAborted = new AbortController();
+  preAborted.abort();
+  await expect(
+    runUpdate({
+      currentVersion: VERSION,
+      fetchImpl: async () => {
+        fetchCalls++;
+        return redirectTo("v0.2.0");
+      },
+      platform: "darwin",
+      arch: "arm64",
+      executablePath: "/tmp/unused-kern-abort",
+      signal: preAborted.signal,
+    }),
+  ).rejects.toThrow("update cancelled");
+  expect(fetchCalls).toBe(0);
+
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-update-abort-"));
+  try {
+    const executable = path.join(dir, "kern");
+    await fs.writeFile(executable, "old-binary", { mode: 0o755 });
+    const assetBytes = new TextEncoder().encode("new-binary");
+    const digest = sha256(assetBytes);
+    const controller = new AbortController();
+    const fetchImpl: UpdateFetch = async (url, init) => {
+      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/SHA256SUMS")) {
+        return new Response(`${digest}  kern-darwin-arm64\n`, { status: 200 });
+      }
+      const stream = new ReadableStream<Uint8Array>({
+        start(streamController) {
+          const signal = init?.signal;
+          const abort = () => streamController.error(new Error("aborted"));
+          if (signal?.aborted) abort();
+          else signal?.addEventListener("abort", abort, { once: true });
+          const timer = setTimeout(() => controller.abort(), 10);
+          signal?.addEventListener("abort", () => clearTimeout(timer));
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    await expect(
+      runUpdate({
+        currentVersion: VERSION,
+        fetchImpl,
+        platform: "darwin",
+        arch: "arm64",
+        executablePath: executable,
+        signal: controller.signal,
+      }),
+    ).rejects.toThrow("update cancelled");
+    expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
+    expect(await fs.readdir(dir)).toEqual(["kern"]);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("maybeRunStartupUpdate handles opt-in checks, re-exec guard, spawn fallback and errors", async () => {
+  const base = {
+    enabled: true,
+    currentVersion: "0.1.0",
+    env: {},
+    argv: ["--no-tui"],
+  };
+  expect(await maybeRunStartupUpdate({ ...base, enabled: false })).toEqual({
+    status: "skipped",
+    reason: "disabled",
+  });
+  expect(
+    await maybeRunStartupUpdate({ ...base, env: { KERN_UPDATE_REEXEC: "1" } }),
+  ).toEqual({ status: "skipped", reason: "already re-executed" });
+  expect(
+    await maybeRunStartupUpdate({ ...base, isCompiled: () => false }),
+  ).toEqual({ status: "skipped", reason: "not a compiled binary" });
+
+  let runCalls = 0;
+  const failed = await maybeRunStartupUpdate({
+    ...base,
+    isCompiled: () => true,
+    runUpdateImpl: async () => {
+      runCalls++;
+      throw new Error("offline");
+    },
+  });
+  expect(failed).toEqual({ status: "skipped", reason: "update check failed" });
+  expect(runCalls).toBe(1);
+
+  const upToDate = await maybeRunStartupUpdate({
+    ...base,
+    isCompiled: () => true,
+    runUpdateImpl: async () => ({ status: "up-to-date", current: "0.1.0", latest: "0.1.0" }),
+  });
+  expect(upToDate).toEqual({ status: "up-to-date" });
+
+  const spawned: Array<{ command: string[]; env: Record<string, string | undefined> }> = [];
+  const restarted = await maybeRunStartupUpdate({
+    ...base,
+    env: { PATH: "/bin" },
+    argv: ["-p", "hi"],
+    isCompiled: () => true,
+    runUpdateImpl: async () => ({
+      status: "updated",
+      from: "0.1.0",
+      to: "0.2.0",
+      path: "/opt/kern",
+    }),
+    spawnChild: async (command, childEnv) => {
+      spawned.push({ command, env: childEnv });
+      return 7;
+    },
+  });
+  expect(restarted).toEqual({
+    status: "updated",
+    path: "/opt/kern",
+    restarted: true,
+    exitCode: 7,
+  });
+  expect(spawned).toEqual([
+    {
+      command: ["/opt/kern", "-p", "hi"],
+      env: { PATH: "/bin", KERN_UPDATE_REEXEC: "1" },
+    },
+  ]);
+
+  const hint: string[] = [];
+  const spawnFailed = await maybeRunStartupUpdate({
+    ...base,
+    isCompiled: () => true,
+    runUpdateImpl: async () => ({
+      status: "updated",
+      from: "0.1.0",
+      to: "0.2.0",
+      path: "/opt/kern",
+    }),
+    spawnChild: async () => {
+      throw new Error("spawn failed");
+    },
+    onRestartHint: (message) => hint.push(message),
+  });
+  expect(spawnFailed).toEqual({
+    status: "updated",
+    path: "/opt/kern",
+    restarted: false,
+  });
+  expect(hint).toEqual(["updated kern 0.1.0 -> 0.2.0; restart kern to use it"]);
 });
