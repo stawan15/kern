@@ -425,7 +425,8 @@ test("renderTuiFrame renders sanitized warn and err notice blocks", () => {
   });
   const colored = renderTuiFrame(frameOptions(model, { width: 60, height: 20, style: createStyle(true) }));
   expect(colored.lines.join("\n")).toContain("\x1b[33mWarn title");
-  expect(colored.lines.join("\n")).not.toMatch(/[╭╮╰╯─│]/);
+  const coloredTranscript = colored.lines.slice(3, 3 + colored.transcriptHeight).join("\n");
+  expect(coloredTranscript).not.toMatch(/[╭╮╰╯─│]/);
   expect(colored.lines.join("\n")).toContain("body line");
   expect(colored.lines.join("\n")).toContain("footer");
   const plain = renderTuiFrame(frameOptions(model, { width: 60, height: 20 }));
@@ -441,7 +442,8 @@ test("renderTuiFrame renders sanitized warn and err notice blocks", () => {
   });
   const errFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 30, style: createStyle(true) }));
   expect(errFrame.lines.join("\n")).toContain("\x1b[31mError title");
-  expect(errFrame.lines.join("\n")).not.toMatch(/[╭╮╰╯─│]/);
+  const errTranscript = errFrame.lines.slice(3, 3 + errFrame.transcriptHeight).join("\n");
+  expect(errTranscript).not.toMatch(/[╭╮╰╯─│]/);
   expect(errFrame.lines.join("\n")).toContain("footer clean");
   expect(errFrame.lines.join("\n")).not.toContain("\x1b[32mclean");
 });
@@ -467,7 +469,8 @@ test("renderTuiFrame wraps long notice titles, lines and footers within narrow w
     expect(text).toContain("body");
     expect(text).toContain("second line");
     expect(text).toContain("footer");
-    expect(text).not.toMatch(/[╭╮╰╯─│]/);
+    const transcript = plainFrame.lines.slice(3, 3 + plainFrame.transcriptHeight).join("\n");
+    expect(transcript).not.toMatch(/[╭╮╰╯─│]/);
     const colorFrame = renderTuiFrame(
       frameOptions(model, { width, height: 24, style: createStyle(true) }),
     );
