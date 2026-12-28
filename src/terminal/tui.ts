@@ -1029,10 +1029,10 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 const MAX_INPUT_ROWS = 4;
 
 /** Visible transcript rows available to the question panel for a terminal height. */
-export function questionViewportHeight(totalRows: number): number {
+export function questionViewportHeight(totalRows: number, hasUsage = false): number {
   const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
   const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
-  const headerRows = Math.min(4, Math.max(0, ruleTopRow - 1));
+  const headerRows = Math.min(hasUsage ? 4 : 3, Math.max(0, ruleTopRow - 1));
   return Math.max(0, ruleTopRow - headerRows);
 }
 
@@ -1123,15 +1123,16 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   const ruleTopRow = rows - bottomRows;
 
   // Header: minimal brand line, quiet metadata and optional usage line.
-  const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s*\n\s*/g, " ");
+  const cleaner = (value: string) => sanitizeTerminalText(value).replace(/\s+/g, " ").trim();
   const textWidth = Math.max(1, cols - MARGIN * 2);
+  const brandBudget = Math.max(1, cols - MARGIN);
   const brandStyled = renderStyledParts(
     [
       { text: ">_ ", render: (value) => style.bold(style.accent(value)) },
       { text: "kern ", render: (value) => style.bold(style.brand(value)) },
       { text: cleaner(opts.info.version), render: (value) => style.muted(value) },
     ],
-    textWidth,
+    brandBudget,
   );
   const brandLine = `${margin}${brandStyled}`;
   const modelLabel =
@@ -2394,7 +2395,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const panel = questionHost.prompt!.renderPanel(
             cols,
             opts.style,
-            questionViewportHeight(rows),
+            questionViewportHeight(rows, Boolean(opts.info.usage)),
           );
           const input = questionHost.prompt!.customInput();
           return input ? { ...panel, input } : panel;

@@ -5,8 +5,8 @@
 problem statement, streams an answer, and uses six core tools to read, write,
 edit, run code and search (`grep`/`glob`), plus an interactive `question` tool
 in the TUI to clarify requirements with the user, in the current project. The
-feel is Pi-like minimalism with a clean full-screen terminal UI on interactive
-TTYs (inspired by Antigravity CLI) and a plain ASCII scrollback fallback for
+feel is Pi-like minimalism with a clean minimal-editor full-screen terminal UI
+on interactive TTYs and a plain ASCII scrollback fallback for
 pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no telemetry.
 
 ## North star
@@ -238,9 +238,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen TUI (`src/terminal/tui.ts`,
-  Antigravity CLI-inspired):
-  - header: compact brand line `>_ kern <version>` (soft sage accent) with a
+- Interactive TTY: full-screen alt-screen minimal-editor TUI
+  (`src/terminal/tui.ts`):
+  - header: compact brand line `>_ kern <version>` (soft sage brand) with a
     quiet `model · mode · cwd` metadata line (model includes effort when set);
     optional compact OpenCode Go quota line below (`Go 5h 2% · 7d 38% ·
     30d 55%`, remaining percentages), polling while the active provider is
@@ -318,8 +318,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
-  - palette: restrained truecolor palette (soft sage brand/accent, muted
-    metadata, amber/red/green status tones) with 16-color fallback and
+  - palette: restrained truecolor palette (soft sage brand, slate accent,
+    muted metadata, amber/red/green status tones) with 16-color fallback and
     `NO_COLOR` support
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,

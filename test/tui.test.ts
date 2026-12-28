@@ -352,6 +352,47 @@ test("renderTuiFrame truecolor styling strips back to the plain frame", () => {
   expect(stripped).toEqual(plainFrame.lines);
 });
 
+test("renderTuiFrame 16-color styling strips back to the plain frame", () => {
+  const model = new TuiModel();
+  const plainFrame = renderTuiFrame(frameOptions(model));
+  const colorFrame = renderTuiFrame(frameOptions(model, { style: createStyle(true) }));
+  const joined = colorFrame.lines.join("\n");
+  expect(joined).toContain("\x1b[36m");
+  expect(joined).toContain("\x1b[94m");
+  expect(joined).not.toContain("38;2;");
+  const stripped = colorFrame.lines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+  expect(stripped).toEqual(plainFrame.lines);
+});
+
+test("renderTuiFrame sanitizes tabs and ANSI in header, footer and usage metadata", () => {
+  const model = new TuiModel();
+  model.welcome = false;
+  const dirtyInfo = {
+    version: "0.1.0\t\x1b[31m",
+    model: "provider/\tmodel\n😀",
+    mode: "auto\t",
+    cwd: "/work/\tproject\nx",
+    usage: "Go\t5h\n2% · \x1b[32m7d 38%",
+  };
+  const wide = renderTuiFrame(frameOptions(model, { width: 80, height: 16, info: dirtyInfo }));
+  expect(wide.lines[0]).toBe("  >_ kern 0.1.0");
+  expect(wide.lines[1]).toContain("provider/ model 😀");
+  expect(wide.lines[1]).toContain("/work/ project x");
+  expect(wide.lines[2]).toBe("  Go 5h 2% · 7d 38%");
+  const wideText = wide.lines.join("\n");
+  expect(wideText).not.toContain("\t");
+  expect(wideText).not.toContain("\x1b");
+  expect(wide.lines[15]).toContain("auto · provider/ model 😀");
+  for (const width of [20, 30, 40]) {
+    const narrow = renderTuiFrame(frameOptions(model, { width, height: 16, info: dirtyInfo }));
+    for (const line of narrow.lines) {
+      expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      expect(line).not.toContain("\t");
+      expect(line).not.toContain("\x1b");
+    }
+  }
+});
+
 test("renderTuiFrame adapts to narrow 40-column layouts without overflow", () => {
   const model = new TuiModel();
   const frame = renderTuiFrame(frameOptions(model, { width: 40, height: 12 }));
@@ -734,6 +775,10 @@ test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   expect(paletteText).toContain("/mode");
   expect(paletteText).toContain("show or set mode: auto or plan");
   expect(paletteText).toMatch(/\n {4}\/model\s+pick or set model id/);
+  const modelRow = frame.lines.find((line) => line.includes("pick or set model id"));
+  expect(modelRow).toBeDefined();
+  expect(modelRow).not.toContain("·");
+  expect(modelRow).not.toContain("•");
   expect(frame.lines[15]).toContain("/model /mode");
 
   model.setInput("/e");
@@ -770,6 +815,23 @@ test("renderTuiFrame handles narrow and wide widths with bounded lines and curso
     for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
     expect(frame.cursorCol).toBeGreaterThanOrEqual(0);
     expect(frame.cursorCol).toBeLessThan(width);
+    if (width === 10) expect(frame.lines[0]).toContain("kern");
+  }
+});
+
+test("renderTuiFrame keeps short heights bounded with header, welcome and palette", () => {
+  const model = new TuiModel();
+  for (const height of [5, 6, 7, 8, 9]) {
+    for (const input of ["", "/m"]) {
+      model.setInput(input);
+      for (const infoOverride of [info, { ...info, usage: "Go 5h 2% · 7d 38% · 30d 55%" }]) {
+        const frame = renderTuiFrame(
+          frameOptions(model, { width: 30, height, info: infoOverride }),
+        );
+        expect(frame.lines).toHaveLength(height);
+        for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(30);
+      }
+    }
   }
 });
 
@@ -2345,8 +2407,12 @@ test("renderTuiFrame renders a question panel with optional custom answer input"
   );
   expect(waiting.lines.join("\n")).toContain("answer question");
   expect(waiting.cursorVisible).toBe(false);
-  expect(questionViewportHeight(24)).toBe(16);
-  expect(questionViewportHeight(10)).toBe(2);
+  expect(questionViewportHeight(24)).toBe(17);
+  expect(questionViewportHeight(24, true)).toBe(16);
+  expect(questionViewportHeight(10)).toBe(3);
+  expect(questionViewportHeight(10, true)).toBe(2);
+  expect(questionViewportHeight(5)).toBe(1);
+  expect(questionViewportHeight(5, true)).toBe(1);
   const narrow = renderTuiFrame(
     frameOptions(model, {
       width: 40,

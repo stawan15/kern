@@ -14,8 +14,8 @@ Kern takes a plain problem statement, streams an answer, and uses six core tools
 to read, write, edit, run code, search file contents (`grep`) and find files
 (`glob`) in the current project, plus an interactive `question` tool in the
 full-screen TUI for structured clarification. It runs on Bun with TypeScript (strict ESM),
-has zero runtime dependencies, and opens a full-screen alt-screen terminal UI
-on interactive TTYs, inspired by Antigravity CLI. Piped runs, `-p`, and
+has zero runtime dependencies, and opens a minimal full-screen alt-screen terminal
+UI on interactive TTYs. Piped runs, `-p`, and
 `--no-tui` use a plain line-based scrollback interface instead. No telemetry,
 no update checks.
 
@@ -406,12 +406,13 @@ line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 ## Interface
 
-On an interactive TTY, Kern opens a full-screen alt-screen TUI inspired by
-Antigravity CLI. The header pairs a block `>_` mark with the version, tagline,
-model (plus effort when set) and mode/cwd; when OpenCode Go quota is available,
-a compact usage line sits under the header (`Go 5h 2% · 7d 38% · 30d 55%`).
-The transcript viewport streams markdown, tool lines and receipts; a
-full-width input box and status footer anchor the bottom. When the model calls
+On an interactive TTY, Kern opens a full-screen alt-screen TUI designed as a
+minimal editor. The header pairs a block `>_` mark with the version, followed
+by a quiet metadata line with model (plus effort when set), mode and cwd; when
+OpenCode Go quota is available, a compact usage line sits under the header
+(`Go 5h 2% · 7d 38% · 30d 55%`).
+The transcript viewport streams markdown, tool lines and receipts; a thin-ruled
+input area and status footer anchor the bottom. When the model calls
 the `question` tool, the transcript area shows a bordered question panel with
 the question header, prompt, choices and a `Type your own answer` row; custom
 answers are typed in the input box. Esc dismisses the question and Ctrl-C
@@ -547,7 +548,7 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-Colors use a restrained truecolor palette (soft sage brand and accent, muted
+Colors use a restrained truecolor palette (soft sage brand, slate accent, muted
 metadata, amber/red/green status tones) when supported
 (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code, Warp, Windows
 Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb` disable styling.
