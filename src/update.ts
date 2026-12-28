@@ -110,21 +110,29 @@ export function parseSha256Sums(text: string, asset: string): string | null {
  */
 export function isCompiledExecutable(
   execPath: string = process.execPath,
-  options: { argv0?: string; argv1?: string; standalone?: boolean } = {},
+  options: { argv1?: string; standalone?: boolean } = {},
 ): boolean {
+  if (!execPath) return false;
+  const normalized = execPath.replace(/\\/g, "/");
+  const absolute =
+    path.isAbsolute(execPath) ||
+    /^[A-Za-z]:\//.test(normalized) ||
+    normalized.startsWith("//");
+  if (!absolute) return false;
+  // Never treat the Bun runtime as a self-updatable binary, even when
+  // Bun.isStandaloneExecutable is true (for example --no-compile-runtime).
+  const base = normalized.slice(normalized.lastIndexOf("/") + 1).toLowerCase();
+  if (base === "bun" || base === "bun.exe") return false;
   const standalone =
     options.standalone ??
     (typeof Bun !== "undefined" && typeof Bun.isStandaloneExecutable === "boolean"
       ? Bun.isStandaloneExecutable
       : undefined);
   if (standalone === true) return true;
-  if (!execPath || !path.isAbsolute(execPath)) return false;
-  const base = path.basename(execPath).toLowerCase();
-  if (base === "bun" || base === "bun.exe") return false;
   const argv1 = options.argv1 ?? process.argv[1] ?? "";
-  if (argv1.startsWith("/$bunfs/")) return true;
-  const argv0 = options.argv0 ?? process.argv[0] ?? "";
-  return path.resolve(argv0) !== path.resolve(execPath);
+  // Fallback for runtimes without isStandaloneExecutable: compiled binaries
+  // expose their embedded entry through a virtual Bun path.
+  return argv1.startsWith("/$bunfs/") || /^[A-Za-z]:[\\/]~BUN[\\/]root[\\/]/i.test(argv1);
 }
 
 function defaultExecutablePath(): string {
@@ -404,8 +412,13 @@ export async function runUpdate(opts: UpdateRunOptions = {}): Promise<UpdateResu
   let created = false;
   let installed = false;
   try {
-    fs.writeFileSync(staged, bytes, { mode: 0o755, flag: "wx" });
+    const fd = fs.openSync(staged, "wx", 0o755);
     created = true;
+    try {
+      fs.writeFileSync(fd, bytes);
+    } finally {
+      fs.closeSync(fd);
+    }
     try {
       fs.chmodSync(staged, 0o755);
     } catch {

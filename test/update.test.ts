@@ -59,31 +59,41 @@ test("SHA256SUMS parsing finds the matching asset hash", () => {
 
 test("compiled executable detection distinguishes standalone binaries from bun run", () => {
   expect(isCompiledExecutable("/Users/me/.local/bin/kern", { standalone: true })).toBe(true);
+  expect(isCompiledExecutable("/Users/me/.local/bin/kern", { standalone: false })).toBe(false);
   expect(
     isCompiledExecutable("/Users/me/.local/bin/kern", {
       standalone: false,
-      argv0: "bun",
       argv1: "/$bunfs/root/kern",
     }),
   ).toBe(true);
   expect(
-    isCompiledExecutable("/Users/me/.local/bin/kern", {
+    isCompiledExecutable("C:\\Users\\me\\.local\\bin\\kern.exe", {
       standalone: false,
-      argv0: "bun",
-      argv1: "/Users/me/.local/bin/kern",
+      argv1: "B:\\~BUN\\root\\kern.exe",
     }),
   ).toBe(true);
   expect(
+    isCompiledExecutable("/Users/me/.local/bin/kern", {
+      standalone: false,
+      argv1: "/Users/me/.local/bin/kern",
+    }),
+  ).toBe(false);
+  expect(
+    isCompiledExecutable("/usr/local/bin/bun", {
+      standalone: true,
+      argv1: "/$bunfs/root/cli.ts",
+    }),
+  ).toBe(false);
+  expect(isCompiledExecutable("/usr/local/bin/bun.exe", { standalone: true })).toBe(false);
+  expect(
     isCompiledExecutable("/usr/local/bin/bun", {
       standalone: false,
-      argv0: "/usr/local/bin/bun",
       argv1: "/project/src/cli.ts",
     }),
   ).toBe(false);
   expect(
     isCompiledExecutable("/Users/me/project/dist/kern", {
       standalone: false,
-      argv0: "/Users/me/project/dist/kern",
       argv1: "/Users/me/project/dist/kern",
     }),
   ).toBe(false);
@@ -475,6 +485,19 @@ test("maybeRunStartupUpdate handles opt-in checks, re-exec guard, spawn fallback
     runUpdateImpl: async () => ({ status: "up-to-date", current: "0.1.0", latest: "0.1.0" }),
   });
   expect(upToDate).toEqual({ status: "up-to-date" });
+
+  const skipped = await maybeRunStartupUpdate({
+    ...base,
+    isCompiled: () => true,
+    runUpdateImpl: async () => ({
+      status: "skipped",
+      reason: "self-update is not supported on Windows; download the latest release manually",
+    }),
+  });
+  expect(skipped).toEqual({
+    status: "skipped",
+    reason: "self-update is not supported on Windows; download the latest release manually",
+  });
 
   const spawned: Array<{ command: string[]; env: Record<string, string | undefined> }> = [];
   const restarted = await maybeRunStartupUpdate({

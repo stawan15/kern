@@ -365,8 +365,8 @@ kern -p "prompt" [options]
 | `--keychain` | opt in to OS keychain fallback when env keys are missing; saves keys entered in the provider menu |
 | `--no-keychain` | disable `KERN_KEYCHAIN` for this run |
 | `--update` | download, verify and install the latest release (SHA-256 verified) |
-| `--auto-update` | enable startup auto-updates (saved in `config.json`) |
-| `--no-auto-update` | disable startup auto-updates (saved in `config.json`) |
+| `--auto-update` | enable startup auto-updates (saved in `config.json`; use alone) |
+| `--no-auto-update` | disable startup auto-updates (saved in `config.json`; use alone) |
 | `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
 | `--json` | with `-p/--print`, print one machine-readable JSON result object to stdout |
 | `-h, --help` | show help |

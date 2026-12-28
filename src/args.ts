@@ -272,8 +272,8 @@ Options:
   --keychain           opt in to OS keychain fallback/save for provider keys
   --no-keychain        disable KERN_KEYCHAIN for this run
   --update             download and install the latest release (SHA-256 verified)
-  --auto-update        enable automatic updates on startup (saved in config.json)
-  --no-auto-update     disable automatic updates on startup (saved in config.json)
+  --auto-update        enable automatic updates on startup (saved in config.json; use alone)
+  --no-auto-update     disable automatic updates on startup (saved in config.json; use alone)
   --doctor             check provider/config/permissions/model list/sandbox/redaction
   -h, --help           show this help
   -v, --version        show version
