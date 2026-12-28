@@ -358,6 +358,7 @@ kern -p "prompt" [options]
 | `--no-session` | do not save this conversation |
 | `--no-tui` | use the plain scrollback REPL instead of the full-screen TUI |
 | `--no-usage` | disable OpenCode Go quota fetch in the TUI header |
+| `--brain` / `--no-brain` | opt in/out of Second Brain recall (`/brain` + read-only `brain_search` tool; env `KERN_BRAIN=1`) |
 | `--allow-sensitive` | allow credential-like paths such as `.env` or `*.pem` |
 | `--bash-sandbox` | run bash with writes restricted by `sandbox-exec`/`bwrap` |
 | `--no-bash-sandbox` | disable `KERN_BASH_SANDBOX` for this run |
@@ -389,6 +390,10 @@ Interactive TUI commands:
   summary
 - `/compact` — summarize older conversation turns via the current model and
   replace them with a compact summary (persisted as a compact snapshot)
+- `/brain [query|recent]` — opt-in Second Brain recall: search past sessions and
+  llm-wiki notes (`/brain <query>`), list recent sessions (`/brain recent`), or
+  show connection status (`/brain`); with `--brain`/`KERN_BRAIN=1` the model also
+  gets a read-only `brain_search` tool
 - `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/update [auto on|off]` — update Kern now, or show/toggle the saved
   auto-update setting (also available in the scrollback REPL)
@@ -802,11 +807,16 @@ written (regardless of key length).
   chat completion requests to the provider you configure, the optional OpenCode
   Go quota lookup (disable with `--no-usage` or `KERN_USAGE=0`), explicit
   **Fetch models** / `/model` picker / `--doctor` model-list requests (bounded
-  timeout/size/count, cached where applicable, never automatic), and explicit
+  timeout/size/count, cached where applicable, never automatic), explicit
   updates: `--update` / `/update`, or startup checks only after you opt in with
-  `--auto-update` (saved in `config.json`, override with `KERN_AUTO_UPDATE=1/0`).
-  Update requests go only to GitHub releases for `stawan15/kern` and verify
-  SHA-256 before replacing the binary.
+  `--auto-update` (saved in `config.json`, override with `KERN_AUTO_UPDATE=1/0`;
+  update requests go only to GitHub releases for `stawan15/kern` and verify
+  SHA-256 before replacing the binary), and — only when explicitly enabled with
+  `--brain` or `KERN_BRAIN=1` — requests to the local Second Brain API
+  (`KERN_BRAIN_URL`, default `http://127.0.0.1:4777`; loopback only unless
+  `KERN_BRAIN_ALLOW_REMOTE=1`; PIN from `KERN_BRAIN_PIN` or
+  `~/.config/second-brain/auth.pin`, never logged or written to disk; responses
+  capped and timed out).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt
   (including `/undo`).

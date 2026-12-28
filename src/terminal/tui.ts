@@ -11,6 +11,10 @@ import {
   truncate,
 } from "../util/format.ts";
 import { exportTranscript } from "../export.ts";
+import {
+  formatBrainRecentLines,
+  formatBrainSearchLines,
+} from "../brain.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import {
@@ -97,6 +101,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/usage", description: "show OpenCode Go quota windows" },
   { name: "/update", description: "update kern or toggle auto-update" },
   { name: "/compact", description: "summarize older messages to free context" },
+  { name: "/brain", description: "search Second Brain or show status" },
   { name: "/diff", description: "show files changed in this session" },
   { name: "/undo", description: "restore files from session checkpoints" },
   { name: "/sessions", description: "resume, rename or delete saved sessions" },
@@ -1435,8 +1440,8 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
-      "/update [auto on|off]  check GitHub releases; toggle auto-update",
-      "/compact          summarize older messages to free context",
+      "/brain [query|recent]  search Second Brain or show status",
+      "/update [auto on|off]  check GitHub releases; toggle auto-update",      "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
       "/undo [n]         restore files from checkpoints before write/edit",
@@ -2056,6 +2061,42 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         footer: "saved session metadata keeps its original model",
         tone: "brand",
       });
+      return;
+    }
+    case "/brain": {
+      if (!runtime.brain) {
+        model.addNotice({
+          title: "Second Brain",
+          lines: [
+            "disabled",
+            "start kern with --brain or KERN_BRAIN=1 to enable recall",
+          ],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      try {
+        let lines: string[];
+        let footer = "esc to dismiss";
+        if (!arg) {
+          const health = await runtime.brain.health();
+          lines = [
+            `enabled · ${runtime.brain.config.url}`,
+            `reachable${health.version ? ` · v${health.version}` : ""}`,
+            "use /brain <query> to search or /brain recent to list sessions",
+          ];
+        } else if (arg === "recent") {
+          lines = formatBrainRecentLines(runtime.brain.config.url, await runtime.brain.recent(8)).slice(0, 20);
+          footer = "esc to dismiss · /brain <query> to search";
+        } else {
+          lines = formatBrainSearchLines(runtime.brain.config.url, await runtime.brain.search(arg, 5)).slice(0, 24);
+          footer = "esc to dismiss · /brain recent to list sessions";
+        }
+        model.addNotice({ title: "Second Brain", lines, footer, tone: "brand" });
+      } catch (error) {
+        model.addError(`brain failed: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/compact": {

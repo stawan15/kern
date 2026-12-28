@@ -4,7 +4,7 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
-import {
+import { createBrainClient, type BrainClient } from "./brain.ts";import {
   createModelFetcher,
   createProviderModelFetcher,
   ModelCatalog,
@@ -49,6 +49,7 @@ export interface CliRuntimeFactoryOptions {
   env?: Record<string, string | undefined>;
   modelCatalog?: ModelCatalog;
   keychainSave?: (envName: string, secret: string) => void;
+  brainClient?: BrainClient;
 }
 
 export interface CliRuntimeHandle {
@@ -81,6 +82,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
     noSession: cfg.noSession,
     allowSensitive: cfg.allowSensitive,
     bashSandbox: cfg.bashSandbox,
+    ...(opts.brainClient ? { brain: opts.brainClient } : {}),
     ...(cfg.effort ? { effort: cfg.effort } : {}),
     listProviders: () =>
       listProviderChoices({
@@ -353,7 +355,9 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
 
+    const brainClient = cfg.brain ? createBrainClient(cfg.brain) : undefined;
     const agent = new Agent({
+      ...(brainClient ? { brainClient } : {}),
       provider,
       model: cfg.provider.model,
       cwd: cfg.cwd,
@@ -392,6 +396,7 @@ export async function main(argv: string[]): Promise<number> {
       secrets,
       sessionBox,
       env: runtimeEnv,
+      ...(brainClient ? { brainClient } : {}),
       ...(keychain ? { keychainSave: (envName: string, secret: string) => keychain!.set(envName, secret) } : {}),
     });
 

@@ -10,6 +10,7 @@ import {
 } from "./providers/index.ts";
 import { loadPreferences } from "./preferences.ts";
 import { configDir } from "./session.ts";
+import { resolveBrainConfig, type BrainConfig } from "./brain.ts";
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
 
@@ -28,6 +29,8 @@ export interface RuntimeConfig {
   mode: Mode;
   effort?: Effort;
   usage: boolean;
+  /** Opt-in Second Brain client config (undefined = disabled). */
+  brain?: BrainConfig;
   cwd: string;
   configDir: string;
   session?: string;
@@ -139,6 +142,7 @@ export function buildRuntimeConfig(
   }
 
   const pendingModel = needsProviderSetup ? options.model?.trim() : undefined;
+  const brain = resolveBrainConfig(options, env);
   return {
     provider,
     needsProviderSetup,
@@ -154,6 +158,7 @@ export function buildRuntimeConfig(
       env.KERN_USAGE === "0" ||
       env.KERN_USAGE?.toLowerCase() === "false"
     ),
+    ...(brain ? { brain } : {}),
     cwd: path.resolve(cwd),
     configDir: resolvedConfigDir,
     ...(options.session ? { session: options.session } : {}),

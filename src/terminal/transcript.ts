@@ -464,6 +464,7 @@ export function formatReplHelp(style: Style): string {
       row("/diff", "show files changed by write/edit this session"),
       row("/export", "export the transcript as markdown inside the workspace"),
       row("/undo", "restore files from checkpoints before write/edit"),
+      row("/brain", "search Second Brain or show status"),
       row("/compact", "summarize older messages to free context"),
       row("/update", "update kern or toggle auto-update on/off"),
       row("/clear", "clear the conversation and start a new session"),

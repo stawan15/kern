@@ -1,5 +1,6 @@
 import { firstLine, sanitizeTerminalText, truncate } from "../util/format.ts";
 import { bashTool } from "./bash.ts";
+import { brainSearchTool } from "./brain.ts";
 import { editTool } from "./edit.ts";
 import { globTool } from "./glob.ts";
 import { grepTool } from "./grep.ts";
@@ -11,10 +12,12 @@ import { validateToolArguments } from "./validate.ts";
 
 export const TOOLS: Tool[] = [readTool, writeTool, editTool, bashTool, grepTool, globTool, questionTool];
 export const TOOL_SCHEMAS = TOOLS.map((tool) => tool.definition);
+export const BRAIN_TOOL_SCHEMA = brainSearchTool.definition;
 
-const PLAN_ALLOWED_TOOLS = new Set(["read", "grep", "glob", "question"]);
+const PLAN_ALLOWED_TOOLS = new Set(["read", "grep", "glob", "question", "brain_search"]);
 
 export function getTool(name: string): Tool | undefined {
+  if (name === "brain_search") return brainSearchTool;
   return TOOLS.find((tool) => tool.definition.name === name);
 }
 
@@ -27,6 +30,7 @@ export interface ToolDisplay {
 }
 
 function rawToolTarget(name: string, args: Record<string, unknown>): string {
+  if (name === "brain_search") return firstLine(String(args.query ?? ""));
   if (name === "bash") return firstLine(String(args.command ?? ""));
   if (name === "grep" || name === "glob") {
     const pattern = String(args.pattern ?? "");
@@ -75,6 +79,8 @@ export function describeTool(
     detail = `${String(result.meta?.lines ?? 0)} lines`;
   } else if (name === "edit") {
     detail = `+${String(result.meta?.added ?? 0)} -${String(result.meta?.removed ?? 0)}`;
+  } else if (name === "brain_search") {
+    detail = `${String(result.meta?.results ?? 0)} results`;
   } else if (name === "grep") {
     detail = `${String(result.meta?.matches ?? 0)} matches`;
   } else if (name === "glob") {
@@ -104,6 +110,12 @@ export async function executeTool(
   if (ctx.mode === "plan" && !PLAN_ALLOWED_TOOLS.has(name)) {
     return {
       content: `Plan mode is read-only: ${name} is disabled. Describe the change in your plan instead.`,
+      isError: true,
+    };
+  }
+  if (name === "brain_search" && !ctx.brain) {
+    return {
+      content: "brain_search is not enabled (start kern with --brain or KERN_BRAIN=1).",
       isError: true,
     };
   }

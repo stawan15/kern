@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CliOptions } from "./args.ts";
+import { createBrainClient, resolveBrainConfig } from "./brain.ts";
 import { SystemKeychain, withKeychainEnv, type KeychainBackend } from "./keychain.ts";
 import { listProviderModels } from "./models.ts";
 import { loadPreferences } from "./preferences.ts";
@@ -247,6 +248,42 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
         detail: error instanceof Error ? error.message : String(error),
       });
     }
+  }
+
+  // Opt-in Second Brain connectivity (only reported when enabled).
+  try {
+    const brainCfg = resolveBrainConfig(opts.options, env);
+    if (brainCfg) {
+      let pinAvailable = Boolean(brainCfg.pin);
+      if (!pinAvailable) {
+        pinAvailable = await fs
+          .access(brainCfg.pinFile)
+          .then(() => true)
+          .catch(() => false);
+      }
+      try {
+        const health = await createBrainClient(brainCfg, opts.fetchImpl ?? fetch).health();
+        checks.push({
+          status: pinAvailable ? "ok" : "warn",
+          label: "brain",
+          detail: `enabled · ${brainCfg.url} · reachable${health.version ? ` · v${health.version}` : ""}${
+            pinAvailable ? "" : " · PIN file missing"
+          }`,
+        });
+      } catch (error) {
+        checks.push({
+          status: "warn",
+          label: "brain",
+          detail: `enabled · ${brainCfg.url} · ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  } catch (error) {
+    checks.push({
+      status: "fail",
+      label: "brain",
+      detail: error instanceof Error ? error.message : String(error),
+    });
   }
 
   // Sandbox availability.

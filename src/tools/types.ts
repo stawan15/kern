@@ -1,4 +1,5 @@
 import type { Mode, ToolSchema } from "../types.ts";
+import type { BrainClient } from "../brain.ts";
 
 import type { AskUser } from "./question.ts";
 
@@ -14,6 +15,8 @@ export interface ToolContext {
   sandbox?: boolean;
   /** Ask the user a structured question when the interface supports it. */
   askUser?: AskUser;
+  /** Opt-in Second Brain client for read-only brain_search recall. */
+  brain?: BrainClient;
 }
 
 export interface ToolResult {

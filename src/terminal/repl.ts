@@ -3,6 +3,11 @@ import type { Agent } from "../agent/loop.ts";
 import { formatContextUsage } from "../context.ts";
 import { exportTranscript } from "../export.ts";
 import type { ModelFetchRequest, ModelListResult } from "../models.ts";
+import {
+  formatBrainRecentLines,
+  formatBrainSearchLines,
+  type BrainClient,
+} from "../brain.ts";
 import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
@@ -54,7 +59,8 @@ export interface ReplRuntime {
   getAutoUpdate?: () => boolean;
   autoUpdateEnvOverride?: () => boolean | undefined;
   setAutoUpdate?: (enabled: boolean) => void;
-}
+  /** Opt-in Second Brain client (enabled with --brain / KERN_BRAIN=1). */
+  brain?: BrainClient;}
 
 export interface ReplOptions {
   agent: Agent;
@@ -291,6 +297,30 @@ export async function handleReplCommand(
         );
       } catch (error) {
         reportError(`could not save auto-update: ${errorMessage(error)}`);
+      }
+      return "handled";
+    }
+    case "/brain": {
+      if (!runtime.brain) {
+        out(style.muted("Second Brain is disabled — start kern with --brain or KERN_BRAIN=1") + "\n");
+        return "handled";
+      }
+      try {
+        let lines: string[];
+        if (!arg) {
+          const health = await runtime.brain.health();
+          lines = [
+            `Second Brain enabled · ${runtime.brain.config.url} · reachable${health.version ? ` · v${health.version}` : ""}`,
+            "use /brain <query> to search or /brain recent to list sessions",
+          ];
+        } else if (arg === "recent") {
+          lines = formatBrainRecentLines(runtime.brain.config.url, await runtime.brain.recent(8));
+        } else {
+          lines = formatBrainSearchLines(runtime.brain.config.url, await runtime.brain.search(arg, 5));
+        }
+        out(lines.map((line) => sanitizeTerminalText(line)).join("\n") + "\n");
+      } catch (error) {
+        reportError(errorMessage(error));
       }
       return "handled";
     }

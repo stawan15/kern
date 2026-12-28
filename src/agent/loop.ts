@@ -5,7 +5,8 @@ import { errorMessage } from "../util/format.ts";
 import { estimateContextTokens as estimateContextTokensFor, hasCompactableHistory } from "../context.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { isSensitivePath } from "../util/sensitive.ts";
-import { describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
+import { BRAIN_TOOL_SCHEMA, describeTool, describeToolTarget, executeTool, TOOL_SCHEMAS } from "../tools/index.ts";
+import type { BrainClient } from "../brain.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { AskUser } from "../tools/question.ts";
 import type { ToolContext, ToolResult } from "../tools/types.ts";
@@ -24,7 +25,7 @@ import type {
   Usage,
 } from "../types.ts";
 
-const READ_ONLY_TOOLS = new Set(["read", "grep", "glob"]);
+const READ_ONLY_TOOLS = new Set(["read", "grep", "glob", "brain_search"]);
 const MAX_PARALLEL_READ_TOOLS = 4;
 
 export type ToolRunner = (
@@ -68,6 +69,8 @@ export interface AgentOptions {
   onRetry?: (info: RetryInfo) => void;
   /** Optional tool executor override (defaults to the registered tools). */
   toolRunner?: ToolRunner;
+  /** Opt-in Second Brain client: exposes the read-only brain_search tool. */
+  brainClient?: BrainClient;
 }
 
 export type AgentEvent =
@@ -139,14 +142,16 @@ export class Agent {
       cwd: this.opts.cwd,
       mode: this.mode,
       interactiveQuestions: Boolean(this.askUser),
+      brainEnabled: Boolean(this.opts.brainClient),
       ...(this.opts.projectInstructions ? { projectInstructions: this.opts.projectInstructions } : {}),
     });
   }
 
   private activeToolSchemas(): ToolSchema[] {
-    return this.askUser
+    const base = this.askUser
       ? TOOL_SCHEMAS
       : TOOL_SCHEMAS.filter((definition) => definition.name !== "question");
+    return this.opts.brainClient ? [...base, BRAIN_TOOL_SCHEMA] : base;
   }
 
   setAskUser(askUser?: AskUser): void {
@@ -479,6 +484,7 @@ export class Agent {
       sandbox: this.bashSandbox,
       ...(this.opts.secrets ? { secrets: this.opts.secrets } : {}),
       ...(this.askUser ? { askUser: this.askUser } : {}),
+      ...(this.opts.brainClient ? { brain: this.opts.brainClient } : {}),
       ...(signal ? { signal } : {}),
     });
 

@@ -17,6 +17,7 @@ export interface CliOptions {
   noSession: boolean;
   noTui: boolean;
   noUsage: boolean;
+  brain?: boolean;
   json: boolean;
   allowSensitive: boolean;
   bashSandbox?: boolean;
@@ -155,6 +156,14 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.noUsage = true;
         break;
+      case "--brain":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.brain = true;
+        break;
+      case "--no-brain":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.brain = false;
+        break;
       case "--json":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.json = true;
@@ -264,6 +273,8 @@ Options:
   --no-session         do not save this conversation
   --no-tui             use the plain scrollback REPL instead of the full-screen TUI
   --no-usage           disable OpenCode Go quota fetch in the TUI header
+  --brain              opt in to Second Brain recall (/brain + brain_search tool; env KERN_BRAIN=1)
+  --no-brain           disable Second Brain recall for this run
   --json               with -p, print one machine-readable JSON result object
   --allow-sensitive    allow reading/editing credential-like paths such as .env or *.pem
   --bash-sandbox       run bash writes inside sandbox-exec (macOS) / bwrap (Linux)
@@ -308,9 +319,9 @@ Runtime overrides:
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
-  /status, /compact, /diff, /export [path], /undo [n], /sessions, /copy, /usage,
-  /update [auto on|off], /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
-Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
-  /undo [n], /compact, /update [auto on|off], /clear, /exit (also /quit)
-End a line with \\ to continue on the next line.
+  /status, /compact, /brain [query|recent], /diff, /export [path], /undo [n],
+  /sessions, /copy, /usage, /update [auto on|off], /allow-sensitive,
+  /sandbox [on|off], /clear, /exit (also /quit)Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
+  /brain [query|recent], /undo [n], /compact, /update [auto on|off], /clear,
+  /exit (also /quit)End a line with \\ to continue on the next line.
 `;

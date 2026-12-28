@@ -249,6 +249,7 @@ describe("CLI", () => {
     const scrollbackTokens = commandTokens(scrollbackSection);
     expect(new Set(scrollbackTokens).size).toBe(scrollbackTokens.length);
     expect(scrollbackTokens.sort()).toEqual([
+      "/brain",
       "/clear",
       "/compact",
       "/diff",

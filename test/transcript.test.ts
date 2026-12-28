@@ -407,6 +407,7 @@ describe("tool, receipt and banner lines", () => {
         "  /diff    show files changed by write/edit this session",
         "  /export  export the transcript as markdown inside the workspace",
         "  /undo    restore files from checkpoints before write/edit",
+        "  /brain   search Second Brain or show status",
         "  /compact summarize older messages to free context",
         "  /update  update kern or toggle auto-update on/off",
         "  /clear   clear the conversation and start a new session",
