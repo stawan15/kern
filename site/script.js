@@ -33,25 +33,6 @@
     });
   }
 
-
-  const ticker = document.querySelector("[data-ticker]");
-  const tickerToggle = document.querySelector("[data-ticker-toggle]");
-  if (ticker && tickerToggle) {
-    tickerToggle.addEventListener("click", () => {
-      const paused = ticker.classList.toggle("is-paused");
-      tickerToggle.setAttribute("aria-pressed", String(paused));
-      tickerToggle.setAttribute("aria-label", paused ? "Play ticker" : "Pause ticker");
-      tickerToggle.textContent = paused ? "Play" : "Pause";
-    });
-  }
-
-  function syncHeader() {
-    if (!header) return;
-    header.classList.toggle("is-scrolled", window.scrollY > 8);
-  }
-  syncHeader();
-  window.addEventListener("scroll", syncHeader, { passive: true });
-
   async function copyText(text) {
     if (navigator.clipboard && window.isSecureContext) {
       try {

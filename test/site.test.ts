@@ -7,6 +7,7 @@ import { VERSION } from "../src/version.ts";
 
 const repoRoot = path.resolve(import.meta.dir, "..");
 const siteDir = path.join(repoRoot, "site");
+const rootAssetsDir = path.join(repoRoot, "assets");
 const html = readFileSync(path.join(siteDir, "index.html"), "utf8");
 const css = readFileSync(path.join(siteDir, "styles.css"), "utf8");
 const js = readFileSync(path.join(siteDir, "script.js"), "utf8");
@@ -112,6 +113,15 @@ test("landing page is self-contained and makes no third-party runtime requests",
   for (const file of ["assets/logo.svg", "assets/logo-mark.svg", "assets/og-image.svg", "assets/og-image.png"]) {
     expect(existsSync(path.join(siteDir, file))).toBe(true);
   }
+  // Root README lockups stay in sync with the site brand assets.
+  for (const file of ["logo.svg", "logo-mark.svg"]) {
+    expect(readFileSync(path.join(rootAssetsDir, file), "utf8")).toBe(
+      readFileSync(path.join(siteDir, "assets", file), "utf8"),
+    );
+  }
+  for (const file of ["logo.png", "logo-mark.png"]) {
+    expect(statSync(path.join(rootAssetsDir, file)).size).toBeGreaterThan(1_000);
+  }
   expect(statSync(path.join(siteDir, "assets/og-image.png")).size).toBeGreaterThan(10_000);
 
   expect(html).not.toMatch(/href\s*=\s*https?:/i);
@@ -169,12 +179,18 @@ test("landing page includes accessibility and responsive safeguards", () => {
   expect(js).toContain("execCommand(\"copy\")");
   expect(js).toContain("aria-expanded");
   expect(js).toContain("Escape");
-  expect(js).toContain("data-ticker-toggle");
-  expect(html).toContain("data-ticker-toggle");
-  expect(html).toContain('aria-pressed="false"');
   expect(css).toContain("prefers-reduced-motion: reduce");
-  expect(css).toContain(".ticker-group + .ticker-group");
+  expect(css).toContain(".cursor");
   expect(html).toContain("<noscript>");
+  // No-JS fallback hides inert copy controls and spaces wrapped nav links.
+  expect(html).toContain("[data-copy] { display: none !important; }");
+  expect(html).toContain("gap: 4px 16px;");
+  // Copy status live regions stay in the accessibility tree when empty.
+  expect(css).not.toMatch(/\.copy-status:empty\s*\{[^}]*display:\s*none/);
+  expect(css).toContain(".copy-status:empty");
+  // Sticky header offset for anchors and skip targets.
+  expect(css).toContain("scroll-padding-top: calc(var(--header-height) + 16px)");
+  expect(css).not.toContain("scroll-margin-top");
 });
 
 test("landing page metadata, assets and references are internally consistent", () => {
@@ -257,4 +273,11 @@ test("landing page claims stay in sync with Kern sources and benchmark artifacts
   const minMedian = Math.min(...medians);
   const maxMedian = Math.max(...medians);
   expect(decoded).toContain(`${minMedian}–${maxMedian}<span> ms</span>`);
+  const expectedVersion = `v${VERSION}`;
+  const htmlVersions = [...html.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map((match) => match[0]);
+  expect(htmlVersions.length).toBeGreaterThan(0);
+  for (const version of htmlVersions) expect(version).toBe(expectedVersion);
+  const ogVersions = [...ogSvg.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map((match) => match[0]);
+  expect(ogVersions.length).toBeGreaterThan(0);
+  for (const version of ogVersions) expect(version).toBe(expectedVersion);
 });

@@ -1,98 +1,47 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1200" height="630" viewBox="0 0 1200 630" role="img" aria-label="Kern — a small, clean coding harness for the terminal">
-  <defs>
-    <pattern id="grid" width="52" height="52" patternUnits="userSpaceOnUse">
-      <path d="M 52 0 L 0 0 0 52" fill="none" stroke="#101114" stroke-opacity="0.07" stroke-width="1.5"/>
-    </pattern>
-  </defs>
-
-  <rect width="1200" height="630" fill="#f4f0e4"/>
-  <rect width="1200" height="630" fill="url(#grid)"/>
+  <rect width="1200" height="630" fill="#fbfaf7"/>
 
   <!-- Brand -->
-  <g transform="translate(68 58)">
-    <rect x="0" y="0" width="54" height="54" rx="10" fill="#101114"/>
-    <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="4.5">
-      <path d="M16 16 L26 26 L16 36" stroke="#f6f2e7"/>
-      <path d="M31 36 H40" stroke="#c8f560"/>
+  <g transform="translate(72 64)">
+    <rect x="0" y="0" width="44" height="44" rx="10" fill="#151613"/>
+    <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="3.5">
+      <path d="M13 13 L22 22 L13 31" stroke="#fbfaf7"/>
+      <path d="M27 31 H36" stroke="#b3d4c2"/>
     </g>
-    <text x="70" y="37" fill="#101114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="36" font-weight="800" letter-spacing="-1.5">kern</text>
-    <rect x="172" y="10" width="94" height="34" rx="4" fill="#101114"/>
-    <text x="219" y="32" text-anchor="middle" fill="#c8f560" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700">v0.1.0</text>
+    <text x="58" y="30" fill="#151613" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="600" letter-spacing="-1.2">kern</text>
+    <text x="142" y="29" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.1.0</text>
   </g>
 
   <!-- Headline -->
-  <text x="66" y="238" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="96" font-weight="900" letter-spacing="-6">SMALL</text>
-  <text x="66" y="326" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="96" font-weight="900" letter-spacing="-6">HARNESS.</text>
-  <g transform="translate(62 356)">
-    <rect x="10" y="10" width="584" height="94" fill="#101114"/>
-    <rect x="0" y="0" width="584" height="94" fill="#c8f560" stroke="#101114" stroke-width="3"/>
-    <text x="22" y="68" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="68" font-weight="900" letter-spacing="-4">SERIOUS WORK.</text>
-  </g>
+  <text x="70" y="236" fill="#151613" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="78" font-weight="600" letter-spacing="-3.4">Small harness.</text>
+  <text x="70" y="316" fill="#626760" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="78" font-weight="600" letter-spacing="-3.4">Serious work.</text>
+  <text x="74" y="368" fill="#3d403b" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20">A small, clean coding harness for the terminal.</text>
 
-  <text x="70" y="514" fill="#3d4138" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="22">A small, clean coding harness for the terminal.</text>
+  <!-- Meta -->
+  <text x="74" y="530" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.1.0 · macOS / Linux / Windows · 0 telemetry</text>
 
-  <!-- Feature chips -->
-  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14" font-weight="700" fill="#101114">
-    <rect x="68" y="548" width="150" height="36" rx="4" fill="#101114"/>
-    <text x="143" y="572" text-anchor="middle" fill="#c8f560">0 TELEMETRY</text>
-    <rect x="230" y="548" width="238" height="36" rx="4" fill="#fffdf6" stroke="#101114" stroke-width="2"/>
-    <text x="349" y="572" text-anchor="middle">6 TOOLS + QUESTION</text>
-    <rect x="480" y="548" width="114" height="36" rx="4" fill="#fffdf6" stroke="#101114" stroke-width="2"/>
-    <text x="537" y="572" text-anchor="middle">MIT</text>
-  </g>
+  <!-- Terminal panel -->
+  <g transform="translate(660 120)">
+    <rect width="468" height="390" rx="10" fill="#121412"/>
+    <text x="24" y="34" fill="#969d95" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">kern — ~/project</text>
+    <text x="444" y="34" text-anchor="end" fill="#b3d4c2" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="12">auto</text>
+    <path d="M0 52 H468" stroke="#252a25" stroke-width="1.5"/>
 
-  <!-- Terminal card -->
-  <g transform="translate(690 92)">
-    <rect x="12" y="12" width="442" height="342" rx="12" fill="#ff5b35"/>
-    <rect width="442" height="342" rx="12" fill="#101114" stroke="#101114" stroke-width="3"/>
-    <rect width="442" height="44" rx="12" fill="#181b21"/>
-    <rect y="32" width="442" height="12" fill="#181b21"/>
-    <path d="M0 44 H442" stroke="#f6f2e7" stroke-opacity="0.16" stroke-width="1.5"/>
-    <circle cx="23" cy="22" r="4.5" fill="#ff5b35"/>
-    <circle cx="39" cy="22" r="4.5" fill="#5a606b"/>
-    <circle cx="55" cy="22" r="4.5" fill="#c8f560"/>
-    <text x="74" y="26" fill="#c8c4b7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11">kern — ~/project</text>
-    <rect x="378" y="11" width="48" height="21" rx="3" fill="#c8f560"/>
-    <text x="402" y="26" text-anchor="middle" fill="#101114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9" font-weight="700">AUTO</text>
-
-    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13.5">
-      <text x="24" y="74" fill="#f6f2e7"><tspan fill="#c8f560" font-weight="700">&gt;</tspan> add rate limiting and test it</text>
-      <text x="24" y="102" fill="#d7d3c7"><tspan fill="#8ab4f8" font-weight="700">grep</tspan>  rateLimit in src <tspan fill="#929384">4 matches</tspan></text>
-      <text x="24" y="128" fill="#d7d3c7"><tspan fill="#8ab4f8" font-weight="700">read</tspan>  src/routes/auth.ts <tspan fill="#929384">118 lines</tspan></text>
-      <text x="24" y="154" fill="#d7d3c7"><tspan fill="#8ab4f8" font-weight="700">edit</tspan>  src/routes/auth.ts <tspan fill="#929384">+24 -3</tspan></text>
-      <text x="24" y="180" fill="#d7d3c7"><tspan fill="#8ab4f8" font-weight="700">bash</tspan>  bun test auth <tspan fill="#c8f560" font-weight="700">ok</tspan> <tspan fill="#929384">0.9s</tspan></text>
+    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="14">
+      <text x="24" y="88" fill="#e9e7e0"><tspan fill="#b3d4c2" font-weight="700">&gt;</tspan> add rate limiting and test it</text>
+      <text x="24" y="120" fill="#c9ccc5"><tspan fill="#b3d4c2" font-weight="600">grep</tspan>  rateLimit in src   <tspan fill="#969d95">4 matches</tspan></text>
+      <text x="24" y="148" fill="#c9ccc5"><tspan fill="#b3d4c2" font-weight="600">read</tspan>  src/routes/auth.ts  <tspan fill="#969d95">118 lines</tspan></text>
+      <text x="24" y="176" fill="#c9ccc5"><tspan fill="#b3d4c2" font-weight="600">edit</tspan>  src/routes/auth.ts  <tspan fill="#969d95">+24 -3</tspan></text>
+      <text x="24" y="204" fill="#c9ccc5"><tspan fill="#b3d4c2" font-weight="600">bash</tspan>  bun test auth      <tspan fill="#b3d4c2" font-weight="600">ok</tspan> <tspan fill="#969d95">0.9s</tspan></text>
     </g>
 
-    <rect x="24" y="200" width="394" height="74" rx="6" fill="#c8f560" fill-opacity="0.1"/>
-    <rect x="24" y="200" width="4" height="64" rx="2" fill="#c8f560"/>
-    <text x="42" y="222" fill="#e6e2d5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">Added a sliding-window limiter — 10 req/min</text>
-    <text x="42" y="246" fill="#e6e2d5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">per IP · <tspan fill="#c8f560" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">429 Retry-After</tspan> · tests pass.</text>
+    <path d="M24 230 V302" stroke="#3b463e" stroke-width="1.5"/>
+    <text x="40" y="250" fill="#d9dbd5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">Added a sliding-window limiter — 10 req/min</text>
+    <text x="40" y="272" fill="#d9dbd5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">per IP · <tspan fill="#b3d4c2" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">429 Retry-After</tspan></text>
+    <text x="40" y="294" fill="#d9dbd5" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="14">responses. Tests pass.</text>
 
-    <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5" fill="#aca99c">
-      <text x="24" y="276"><tspan fill="#c8f560" font-weight="700">ok</tspan> 4.8s · 4 tools</text>
-      <text x="24" y="304" fill="#c8f560" font-weight="700">&gt; <tspan fill="#101114" stroke="#c8f560" stroke-width="0"> </tspan></text>
-      <rect x="36" y="292" width="9" height="16" fill="#c8f560"/>
-    </g>
-  </g>
-
-  <!-- Question card -->
-  <g transform="translate(858 358)">
-    <rect x="9" y="9" width="284" height="246" rx="9" fill="#101114"/>
-    <rect width="284" height="246" rx="9" fill="#fffdf6" stroke="#101114" stroke-width="3"/>
-    <rect x="18" y="16" width="70" height="23" rx="3" fill="#ff5b35" stroke="#101114" stroke-width="2"/>
-    <text x="53" y="32" text-anchor="middle" fill="#101114" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10" font-weight="700">QUESTION</text>
-    <text x="266" y="32" text-anchor="end" fill="#4e5349" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="10">1 / 1</text>
-    <text x="18" y="65" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="800">Where should the limiter</text>
-    <text x="18" y="84" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="15" font-weight="800">store counters?</text>
-    <rect x="18" y="98" width="248" height="32" rx="4" fill="#c8f560" stroke="#101114" stroke-width="2"/>
-    <rect x="26" y="107" width="15" height="15" rx="2" fill="none" stroke="#101114" stroke-width="1.5"/>
-    <text x="47" y="119" fill="#101114" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12" font-weight="700">Redis</text>
-    <rect x="188" y="105" width="70" height="18" rx="3" fill="#101114"/>
-    <text x="223" y="117" text-anchor="middle" fill="#c8f560" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="8" font-weight="700">RECOMMENDED</text>
-    <text x="47" y="153" fill="#33382f" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12">In-memory</text>
-    <text x="47" y="176" fill="#33382f" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12">Postgres</text>
-    <path d="M18 190 H266" stroke="#101114" stroke-opacity="0.2" stroke-dasharray="4 4"/>
-    <text x="18" y="210" fill="#4e5349" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="12">Type your own answer…</text>
-    <text x="18" y="234" fill="#4e5349" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="9">ENTER SELECT · ESC DISMISS</text>
+    <text x="24" y="334" fill="#969d95" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="11.5"><tspan fill="#b3d4c2" font-weight="600">ok</tspan>  4.8s · 4 tools · 2.4k in / 412 out</text>
+    <text x="24" y="362" fill="#b3d4c2" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">&gt;</text>
+    <rect x="38" y="349" width="8" height="15" rx="1" fill="#b3d4c2"/>
   </g>
 </svg>

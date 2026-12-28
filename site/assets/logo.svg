@@ -1,9 +1,9 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 520 176" role="img" aria-label="Kern - a small, clean coding harness for the terminal">
-  <rect x="1" y="1" width="518" height="174" rx="28" fill="#101114" stroke="#101114" stroke-width="2"/>
-  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="13">
-    <path d="M74 61 L120 88 L74 115" stroke="#F6F2E7"/>
-    <path d="M136 115 H170" stroke="#C8F560"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 500 140" role="img" aria-label="Kern — a small, clean coding harness for the terminal">
+  <rect x="2" y="24" width="92" height="92" rx="18" fill="#151613"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round" stroke-width="7">
+    <path d="M30 54 L48 70 L30 86" stroke="#fbfaf7"/>
+    <path d="M58 86 H74" stroke="#b3d4c2"/>
   </g>
-  <text x="204" y="112" fill="#F6F2E7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="80" font-weight="700" letter-spacing="-4">kern</text>
-  <text x="208" y="143" fill="#C8C4B7" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="13" letter-spacing="2.6">TERMINAL CODING HARNESS</text>
+  <text x="122" y="90" fill="#151613" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="72" font-weight="600" letter-spacing="-3">kern</text>
+  <text x="126" y="118" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="11" letter-spacing="2.2">TERMINAL CODING HARNESS</text>
 </svg>
