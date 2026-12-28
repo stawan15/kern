@@ -404,6 +404,18 @@ test("renderTuiFrame renders sanitized warn and err notice cards", () => {
   const plain = renderTuiFrame(frameOptions(model, { width: 60, height: 20 }));
   expect(plain.lines.join("\n")).not.toContain("\x1b");
   expect(plain.lines.join("\n")).toContain("Warn title");
+
+  model.pushItem({
+    kind: "notice",
+    title: "Error \x1b[31mtitle\x1b[0m",
+    lines: ["failure"],
+    footer: "footer \x1b[32mclean\x1b[0m",
+    tone: "err",
+  });
+  const errFrame = renderTuiFrame(frameOptions(model, { width: 60, height: 30, style: createStyle(true) }));
+  expect(errFrame.lines.join("\n")).toContain("\x1b[31m╭");
+  expect(errFrame.lines.join("\n")).toContain("footer clean");
+  expect(errFrame.lines.join("\n")).not.toContain("\x1b[32mclean");
 });
 
 test("renderTuiFrame shows custom menu labels in the input box", () => {
