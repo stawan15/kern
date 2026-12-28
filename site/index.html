@@ -27,9 +27,16 @@
     <style>
       .nav-toggle { display: none !important; }
       .site-nav { display: flex !important; position: static !important; }
+      [data-copy] { display: none !important; }
       @media (max-width: 860px) {
         .site-header .nav-wrap { flex-wrap: wrap; }
-        .site-nav { flex-direction: row !important; flex-wrap: wrap; margin-left: auto; }
+        .site-nav {
+          flex-direction: row !important;
+          flex-wrap: wrap;
+          gap: 4px 16px;
+          margin-left: auto;
+        }
+        .site-nav a { padding: 10px 4px; border-bottom: 0; }
       }
     </style>
   </noscript>
