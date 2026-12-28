@@ -216,7 +216,11 @@ describe("CLI", () => {
     expect(help.stdout).toContain("KERN_BASH_PASS_SECRETS");
     expect(help.stdout).toContain("KERN_BASH_SANDBOX");
     expect(help.stdout).toContain("--doctor");
+    expect(help.stdout).toContain("--update");
+    expect(help.stdout).toContain("--auto-update");
+    expect(help.stdout).toContain("--no-auto-update");
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
+    expect(help.stdout).toContain("KERN_AUTO_UPDATE=1/0");
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).toContain("TUI commands: /help, /provider");
@@ -255,12 +259,34 @@ describe("CLI", () => {
       "/quit",
       "/status",
       "/undo",
+      "/update",
     ]);
     expect(HELP).toContain("TUI commands:");
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);
     expect(version.stdout).toBe("kern 0.1.0\n");
+  });
+
+  test("--auto-update persists the preference and source --update refuses safely", async () => {
+    const configDir = path.join(tmpRoot, "config-auto-update");
+    const enabled = await runCli(["--auto-update"], { env: { KERN_CONFIG_DIR: configDir } });
+    expect(enabled.code).toBe(0);
+    expect(enabled.stdout).toContain("auto-update enabled");
+    expect(JSON.parse(await fs.readFile(path.join(configDir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      autoUpdate: true,
+    });
+    const disabled = await runCli(["--no-auto-update"], { env: { KERN_CONFIG_DIR: configDir } });
+    expect(disabled.code).toBe(0);
+    expect(disabled.stdout).toContain("auto-update disabled");
+    expect(JSON.parse(await fs.readFile(path.join(configDir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      autoUpdate: false,
+    });
+    const update = await runCli(["--update"], { env: { KERN_CONFIG_DIR: configDir } });
+    expect(update.code).toBe(1);
+    expect(update.stderr).toContain("self-update requires the compiled kern binary");
   });
 
   test("--doctor reports provider/model-list diagnostics without leaking keys", async () => {

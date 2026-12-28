@@ -3,13 +3,13 @@ import { runDoctor } from "./doctor.ts";
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
-import { buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
+import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import {
   createModelFetcher,
   createProviderModelFetcher,
   ModelCatalog,
 } from "./models.ts";
-import { saveDefaultModel } from "./preferences.ts";
+import { loadPreferences, saveAutoUpdate, saveDefaultModel } from "./preferences.ts";
 import { SystemKeychain, withKeychainEnv } from "./keychain.ts";
 import {
   addCustomProvider,
@@ -32,6 +32,13 @@ import type { Message } from "./types.ts";
 import { fetchOpenCodeGoUsage } from "./usage.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
+import {
+  formatUpdateResult,
+  isCompiledExecutable,
+  maybeRunStartupUpdate,
+  runUpdate,
+  UPDATE_REPO,
+} from "./update.ts";
 
 export interface CliRuntimeFactoryOptions {
   cfg: RuntimeConfig;
@@ -54,7 +61,8 @@ export interface CliRuntimeHandle {
 export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHandle {
   const { cfg, agent, store, secrets, sessionBox } = opts;
   const modelCatalog = opts.modelCatalog ?? new ModelCatalog();
-  const sessionKeys = new SessionKeyStore(opts.env ?? process.env);
+  const runtimeEnv = opts.env ?? process.env;
+  const sessionKeys = new SessionKeyStore(runtimeEnv);
   const effectiveEnv = (): Record<string, string | undefined> => sessionKeys.env();
   let pendingModel = cfg.pendingModel;
   const lastModels = new Map<string, string>();
@@ -171,6 +179,23 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
     },
     autoCompact: cfg.autoCompact,
+    update: async (actionOptions) => {
+      if (!isCompiledExecutable()) {
+        return { status: "skipped", reason: "self-update requires the compiled kern binary" };
+      }
+      return await runUpdate({
+        currentVersion: VERSION,
+        repo: UPDATE_REPO,
+        ...(actionOptions?.signal ? { signal: actionOptions.signal } : {}),
+        ...(actionOptions?.onProgress ? { onProgress: actionOptions.onProgress } : {}),
+      });
+    },
+    getAutoUpdate: () => loadPreferences(cfg.configDir).autoUpdate === true,
+    autoUpdateEnvOverride: () => autoUpdateEnvOverride(runtimeEnv),
+    setAutoUpdate: (enabled) => {
+      saveAutoUpdate(cfg.configDir, enabled);
+      cfg.autoUpdate = autoUpdateEnvOverride(runtimeEnv) ?? enabled;
+    },
     getContextLimit: (providerName, model) => {
       try {
         const target = providerName.trim();
@@ -232,6 +257,47 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   try {
+    if (options.update) {
+      if (!isCompiledExecutable()) {
+        throw new ConfigError("self-update requires the compiled kern binary (install with scripts/install.sh)");
+      }
+      const updateAbort = new AbortController();
+      const onSigint = () => updateAbort.abort();
+      process.once("SIGINT", onSigint);
+      try {
+        const result = await runUpdate({
+          currentVersion: VERSION,
+          repo: UPDATE_REPO,
+          signal: updateAbort.signal,
+          onProgress: (message) => process.stderr.write(`${message}\n`),
+        });
+        if (result.status === "skipped") throw new ConfigError(result.reason);
+        process.stdout.write(`${formatUpdateResult(result)}\n`);
+        return 0;
+      } finally {
+        process.removeListener("SIGINT", onSigint);
+      }
+    }
+    if (options.autoUpdate !== undefined) {
+      saveAutoUpdate(configDir(process.env), options.autoUpdate);
+      process.stdout.write(
+        `auto-update ${options.autoUpdate ? "enabled" : "disabled"} (saved in config.json)\n`,
+      );
+      return 0;
+    }
+    const autoUpdateEnabled =
+      autoUpdateEnvOverride(process.env) ??
+      loadPreferences(configDir(process.env)).autoUpdate === true;
+    if (autoUpdateEnabled) {
+      const startup = await maybeRunStartupUpdate({
+        enabled: true,
+        argv,
+        env: process.env,
+      });
+      if (startup.status === "updated" && startup.restarted) {
+        return startup.exitCode ?? 0;
+      }
+    }
     const wantsTui =
       options.print === undefined && !options.noTui && shouldUseTui(process.env, process.stdin, process.stdout);
     const keychainEnabled =

@@ -216,6 +216,88 @@ describe("handleReplCommand", () => {
     expect(failing.errors()).toContain("compact failed: not enough conversation to compact");
   });
 
+  test("handles /update and auto-update toggle", async () => {
+    const h = makeCommandContext();
+    let auto = false;
+    const setCalls: boolean[] = [];
+    const signal = new AbortController().signal;
+    h.ctx.signal = signal;
+    h.ctx.runtime.update = async (options) => {
+      expect(options?.signal).toBe(signal);
+      options?.onProgress?.("downloading kern 0.2.0...");
+      return {
+        status: "updated",
+        from: "0.1.0",
+        to: "0.2.0",
+        path: "/usr/local/bin/kern",
+      };
+    };
+    h.ctx.runtime.getAutoUpdate = () => auto;
+    h.ctx.runtime.setAutoUpdate = (enabled) => {
+      auto = enabled;
+      setCalls.push(enabled);
+    };
+    expect(await handleReplCommand("/update", h.ctx)).toBe("handled");
+    expect(h.text()).toContain("downloading kern 0.2.0...");
+    expect(h.text()).toContain("updated kern 0.1.0 -> 0.2.0");
+    expect(h.text()).toContain("restart kern to use the new version");
+    expect(h.text()).not.toContain("→");
+    h.ctx.runtime.autoUpdateEnvOverride = () => false;
+    await handleReplCommand("/update auto", h.ctx);
+    expect(h.text()).toContain("auto-update: off (saved in config.json · overridden by KERN_AUTO_UPDATE=0 this run; use /update auto on|off)");
+    h.ctx.runtime.autoUpdateEnvOverride = undefined;
+    await handleReplCommand("/update auto", h.ctx);
+    expect(h.text()).toContain("auto-update: off (saved in config.json; use /update auto on|off)");
+    await handleReplCommand("/update auto on", h.ctx);
+    expect(setCalls).toEqual([true]);
+    expect(auto).toBe(true);
+    expect(h.text()).toContain("auto-update on (saved in config.json)");
+    await handleReplCommand("/update auto off", h.ctx);
+    expect(setCalls).toEqual([true, false]);
+    expect(auto).toBe(false);
+    await handleReplCommand("/update auto maybe", h.ctx);
+    expect(h.errors()).toContain("usage: /update [auto on|off]");
+    await handleReplCommand("/update nonsense", h.ctx);
+    expect(h.errors()).toContain("usage: /update [auto on|off]");
+
+    const upToDate = makeCommandContext();
+    upToDate.ctx.runtime.update = async () => ({
+      status: "up-to-date",
+      current: "0.1.0",
+      latest: "0.1.0",
+    });
+    await handleReplCommand("/update", upToDate.ctx);
+    expect(upToDate.text()).toContain("kern 0.1.0 is up to date");
+
+    const skipped = makeCommandContext();
+    skipped.ctx.runtime.update = async () => ({
+      status: "skipped",
+      reason: "self-update requires the compiled kern binary",
+    });
+    await handleReplCommand("/update", skipped.ctx);
+    expect(skipped.text()).toContain("update skipped: self-update requires the compiled kern binary");
+
+    const unavailable = makeCommandContext();
+    await handleReplCommand("/update", unavailable.ctx);
+    expect(unavailable.errors()).toContain("updating is not available");
+    await handleReplCommand("/update auto on", unavailable.ctx);
+    expect(unavailable.errors()).toContain("auto-update setting is not available");
+
+    const failing = makeCommandContext();
+    failing.ctx.runtime.update = async () => {
+      throw new Error("network down");
+    };
+    await handleReplCommand("/update", failing.ctx);
+    expect(failing.errors()).toContain("update failed: network down");
+
+    const saveFails = makeCommandContext();
+    saveFails.ctx.runtime.setAutoUpdate = () => {
+      throw new Error("disk full");
+    };
+    await handleReplCommand("/update auto on", saveFails.ctx);
+    expect(saveFails.errors()).toContain("could not save auto-update: disk full");
+  });
+
   test("sanitizes dynamic values in plain command output", async () => {
     const h = makeCommandContext({
       changes: [{ path: "bad\x1b[31m\npath", added: 1, removed: 0, tool: "write" }],

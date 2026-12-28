@@ -244,17 +244,19 @@
           <article class="feature">
             <p class="feature-meta"><span>05</span><span>Private by construction</span></p>
             <h3>Quiet by default.</h3>
-            <p class="zero-line"><span class="zero-number">0</span> telemetry · update checks · hidden calls</p>
+            <p class="zero-line"><span class="zero-number">0</span> telemetry · hidden calls · background trackers</p>
             <p>
-              The only outbound calls are to your provider, plus the OpenCode Go quota lookup
-              (enabled by default for <code>opencode-go</code> in the TUI; disable with
-              <code>--no-usage</code> or <code>KERN_USAGE=0</code>) and explicit model fetches.
+              The outbound calls are to your provider, the OpenCode Go quota lookup (enabled by
+              default for <code>opencode-go</code> in the TUI; disable with
+              <code>--no-usage</code> or <code>KERN_USAGE=0</code>), explicit model fetches, and
+              explicit or opt-in updates: <code>--update</code> / <code>/update</code>, or
+              startup auto-update only after you enable <code>--auto-update</code>.
             </p>
             <ul class="check-list">
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Sessions and exports written 0600 (macOS/Linux) with secret redaction</span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Credential-like paths blocked for file, search and export tools by default (<code>--allow-sensitive</code> opts in)</span></li>
               <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Bash strips provider credential env vars and configured secrets by default (<code>KERN_BASH_PASS_SECRETS=1</code> opts out)</span></li>
-              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Optional <code>--bash-sandbox</code> and <code>--keychain</code></span></li>
+              <li><svg class="icon" aria-hidden="true"><use href="#i-check"></use></svg><span>Optional <code>--bash-sandbox</code>, <code>--keychain</code> and SHA-256-verified updates (<code>--update</code>, <code>--auto-update</code>)</span></li>
             </ul>
           </article>
 

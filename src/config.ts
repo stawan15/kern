@@ -37,6 +37,8 @@ export interface RuntimeConfig {
   allowSensitive: boolean;
   bashSandbox: boolean;
   autoCompact: boolean;
+  /** Opt-in startup self-update (config autoUpdate or KERN_AUTO_UPDATE override). */
+  autoUpdate: boolean;
   maxSteps: number;
   print?: string;
 }
@@ -53,6 +55,18 @@ function isMissingProviderSetupError(error: unknown): boolean {
     /^missing .+ for provider "/.test(error.message) ||
     /^no model selected for provider "/.test(error.message)
   );
+}
+
+/** Parses the KERN_AUTO_UPDATE env override (undefined when unset). */
+export function autoUpdateEnvOverride(
+  env: Record<string, string | undefined>,
+): boolean | undefined {
+  const raw = env.KERN_AUTO_UPDATE;
+  if (raw === undefined) return undefined;
+  const value = raw.trim().toLowerCase();
+  if (["1", "true", "on", "yes"].includes(value)) return true;
+  if (["0", "false", "off", "no"].includes(value)) return false;
+  throw new ConfigError("KERN_AUTO_UPDATE must be 1/0/true/false/on/off");
 }
 
 function unconfiguredPlaceholder(): ResolvedProvider {
@@ -91,7 +105,9 @@ export function buildRuntimeConfig(
 
   const resolvedConfigDir = configDir(env);
   const customProviders = loadCustomProviders(resolvedConfigDir);
-  const modelOverrides = loadPreferences(resolvedConfigDir).modelOverrides;
+  const preferences = loadPreferences(resolvedConfigDir);
+  const modelOverrides = preferences.modelOverrides;
+  const autoUpdate = autoUpdateEnvOverride(env) ?? preferences.autoUpdate === true;
   const requestedProvider = (options.provider ?? env.KERN_PROVIDER ?? "").trim();
   let provider: ResolvedProvider;
   let needsProviderSetup = false;
@@ -152,6 +168,7 @@ export function buildRuntimeConfig(
       options.bashSandbox ??
       (env.KERN_BASH_SANDBOX === "1" || env.KERN_BASH_SANDBOX?.toLowerCase() === "true"),
     autoCompact: !(env.KERN_AUTO_COMPACT === "0" || env.KERN_AUTO_COMPACT?.toLowerCase() === "false"),
+    autoUpdate,
     maxSteps: maxSteps ?? 100,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };

@@ -7,6 +7,7 @@ import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort, Mode } from "../types.ts";
+import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
 import type { Style } from "./style.ts";
 import {
   formatError,
@@ -47,6 +48,12 @@ export interface ReplRuntime {
   setProviderDefaultModel?: (providerName: string, model: string) => void;
   getContextLimit?: (providerName: string, model: string) => number | undefined;
   autoCompact?: boolean;
+  /** Explicit update action wired to the self-updater (CLI runtime). */
+  update?: (options?: UpdateActionOptions) => Promise<UpdateResult>;
+  /** Saved startup auto-update preference and env override state. */
+  getAutoUpdate?: () => boolean;
+  autoUpdateEnvOverride?: () => boolean | undefined;
+  setAutoUpdate?: (enabled: boolean) => void;
 }
 
 export interface ReplOptions {
@@ -223,6 +230,67 @@ export async function handleReplCommand(
         );
       } catch (error) {
         reportError(`undo failed: ${errorMessage(error)}`);
+      }
+      return "handled";
+    }
+    case "/update": {
+      const parts = arg.split(/\s+/).filter(Boolean);
+      if (parts.length === 0) {
+        if (!runtime.update) {
+          reportError("updating is not available");
+          return "handled";
+        }
+        try {
+          const result = await runtime.update({
+            ...(ctx.signal ? { signal: ctx.signal } : {}),
+            onProgress: (message) => out(style.muted(clean(message)) + "\n"),
+          });
+          for (const line of updateResultLines(result)) out(clean(line) + "\n");
+        } catch (error) {
+          reportError(`update failed: ${errorMessage(error)}`);
+        }
+        return "handled";
+      }
+      if (parts[0]?.toLowerCase() !== "auto" || parts.length > 2) {
+        reportError("usage: /update [auto on|off]");
+        return "handled";
+      }
+      if (parts.length === 1) {
+        const saved = runtime.getAutoUpdate?.() ?? false;
+        const override = runtime.autoUpdateEnvOverride?.();
+        const suffix =
+          override !== undefined
+            ? ` · overridden by KERN_AUTO_UPDATE=${override ? "1" : "0"} this run`
+            : "";
+        out(
+          style.muted(
+            `auto-update: ${saved ? "on" : "off"} (saved in config.json${suffix}; use /update auto on|off)`,
+          ) + "\n",
+        );
+        return "handled";
+      }
+      const value = parts[1]!.toLowerCase();
+      if (!["on", "off", "true", "false", "1", "0", "yes", "no"].includes(value)) {
+        reportError("usage: /update [auto on|off]");
+        return "handled";
+      }
+      if (!runtime.setAutoUpdate) {
+        reportError("auto-update setting is not available");
+        return "handled";
+      }
+      const enabled = ["on", "true", "1", "yes"].includes(value);
+      try {
+        runtime.setAutoUpdate(enabled);
+        const override = runtime.autoUpdateEnvOverride?.();
+        const suffix =
+          override !== undefined && override !== enabled
+            ? ` · KERN_AUTO_UPDATE=${override ? "1" : "0"} overrides this run`
+            : "";
+        out(
+          style.muted(`auto-update ${enabled ? "on" : "off"} (saved in config.json)${suffix}`) + "\n",
+        );
+      } catch (error) {
+        reportError(`could not save auto-update: ${errorMessage(error)}`);
       }
       return "handled";
     }

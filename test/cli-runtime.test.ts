@@ -257,6 +257,49 @@ test("createCliRuntime remembers models per provider and saves defaults", async 
   }
 });
 
+test("createCliRuntime exposes auto-update preference and update hooks", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-update-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs([]),
+      { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k" },
+      dir,
+    );
+    expect(cfg.autoUpdate).toBe(false);
+    const { agent } = fakeAgent();
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: {},
+    });
+    expect(runtime.getAutoUpdate?.()).toBe(false);
+    expect(runtime.update).toBeDefined();
+    const result = await runtime.update!();
+    expect(result).toEqual({
+      status: "skipped",
+      reason: "self-update requires the compiled kern binary",
+    });
+    expect(runtime.autoUpdateEnvOverride?.()).toBeUndefined();
+    runtime.setAutoUpdate!(true);
+    expect(cfg.autoUpdate).toBe(true);
+    expect(runtime.getAutoUpdate?.()).toBe(true);
+    const saved = JSON.parse(await fs.readFile(path.join(dir, "config.json"), "utf8"));
+    expect(saved).toEqual({ modelOverrides: {}, autoUpdate: true });
+    runtime.setAutoUpdate!(false);
+    expect(cfg.autoUpdate).toBe(false);
+    expect(runtime.getAutoUpdate?.()).toBe(false);
+    expect(JSON.parse(await fs.readFile(path.join(dir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      autoUpdate: false,
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("createCliRuntime clears and replaces session keys and secret tracking", async () => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-clear-"));
   try {

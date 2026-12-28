@@ -84,6 +84,9 @@ Record results in the release notes when signing off:
       architecture does not match the CI runner) are smoke-tested on matching
       hardware; CI only build-checks them.
 - [ ] `--doctor` completes without printing secrets.
+- [ ] Compiled binary `kern --update` reports up to date (or installs a newer
+      prerequisite release) with SHA-256 verification; `/update auto on|off`
+      persists `autoUpdate` in `config.json` (use an isolated config dir).
 - [ ] Interactive TUI starts against a local mock or configured provider,
       `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.
 - [ ] Plain REPL (`--no-tui`) commands and Ctrl-C abort work.

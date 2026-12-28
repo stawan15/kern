@@ -42,6 +42,14 @@ test("parseArgs defaults and flags", () => {
   expect(parseArgs(["--keychain"]).keychain).toBe(true);
   expect(parseArgs(["--no-keychain"]).keychain).toBe(false);
   expect(() => parseArgs(["--keychain=1"])).toThrow(ArgsError);
+  expect(parseArgs(["--update"]).update).toBe(true);
+  expect(parseArgs(["--auto-update"]).autoUpdate).toBe(true);
+  expect(parseArgs(["--no-auto-update"]).autoUpdate).toBe(false);
+  expect(() => parseArgs(["--update=1"])).toThrow(ArgsError);
+  expect(() => parseArgs(["--auto-update", "--update"])).toThrow("--update cannot be combined");
+  expect(() => parseArgs(["--auto-update", "--no-tui"])).toThrow("must be used alone");
+  expect(() => parseArgs(["--no-auto-update", "--update"])).toThrow("--update cannot be combined");
+  expect(() => parseArgs(["--auto-update", "-p", "hi"])).toThrow("must be used alone");
 });
 
 test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrides", () => {
@@ -74,6 +82,28 @@ test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrid
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_USAGE: "0" }, "/tmp").usage).toBe(false);
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_USAGE: "false" }, "/tmp").usage).toBe(false);
   expect(buildRuntimeConfig(parseArgs(["--no-usage"]), { ...base }, "/tmp").usage).toBe(false);
+  expect(buildRuntimeConfig(parseArgs([]), base, "/tmp").autoUpdate).toBe(false);
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_AUTO_UPDATE: "1" }, "/tmp").autoUpdate).toBe(true);
+  expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_AUTO_UPDATE: "off" }, "/tmp").autoUpdate).toBe(false);
+  expect(() =>
+    buildRuntimeConfig(parseArgs([]), { ...base, KERN_AUTO_UPDATE: "maybe" }, "/tmp"),
+  ).toThrow("KERN_AUTO_UPDATE");
+});
+
+test("buildRuntimeConfig reads autoUpdate from config.json with env override", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-auto-update-config-"));
+  try {
+    await fs.writeFile(
+      path.join(dir, "config.json"),
+      JSON.stringify({ modelOverrides: {}, autoUpdate: true }),
+    );
+    const env = { OPENAI_API_KEY: "k", KERN_CONFIG_DIR: dir };
+    expect(buildRuntimeConfig(parseArgs([]), env, "/tmp").autoUpdate).toBe(true);
+    expect(buildRuntimeConfig(parseArgs([]), { ...env, KERN_AUTO_UPDATE: "0" }, "/tmp").autoUpdate).toBe(false);
+    expect(buildRuntimeConfig(parseArgs([]), { ...env, KERN_AUTO_UPDATE: "true" }, "/tmp").autoUpdate).toBe(true);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("buildRuntimeConfig loads custom providers from providers.json", async () => {

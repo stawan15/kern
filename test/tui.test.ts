@@ -64,6 +64,8 @@ function frameOptions(model: TuiModel, overrides: Partial<TuiFrameOptions> = {})
     inputText: model.inputText(),
     inputCursor: model.cursor,
     busy: model.busy,
+    updating: model.updating,
+    ...(model.updateProgress ? { updateProgress: model.updateProgress } : {}),
     spinner: model.spinner,
     scrollOffset: model.scrollOffset,
     hintArmed: model.hintArmed,
@@ -918,6 +920,8 @@ test("slash command completion and hint helpers", () => {
   expect(completeCommand("/s")).toBe("/status ");
   expect(completeCommand("/p")).toBe("/provider ");
   expect(completeCommand("/u")).toBe("/usage ");
+  expect(commandCompletions("/up")).toEqual(["/update"]);
+  expect(completeCommand("/up")).toBe("/update ");
   expect(completeCommand("/ef")).toBe("/effort ");
   expect(commandCompletions("/e")).toEqual(["/effort", "/export", "/exit"]);
   expect(completeCommand("/")).toBe("/help ");
@@ -1047,6 +1051,10 @@ interface CommandContextOptions {
   clearSessionKey?: ReplRuntime["clearSessionKey"];
   rememberModel?: ReplRuntime["rememberModel"];
   setProviderDefaultModel?: ReplRuntime["setProviderDefaultModel"];
+  update?: ReplRuntime["update"];
+  getAutoUpdate?: ReplRuntime["getAutoUpdate"];
+  autoUpdateEnvOverride?: ReplRuntime["autoUpdateEnvOverride"];
+  setAutoUpdate?: ReplRuntime["setAutoUpdate"];
 }
 
 function makeCommandContext(options: CommandContextOptions = {}) {
@@ -1099,6 +1107,12 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.setProviderDefaultModel
       ? { setProviderDefaultModel: options.setProviderDefaultModel }
       : {}),
+    ...(options.update ? { update: options.update } : {}),
+    ...(options.getAutoUpdate ? { getAutoUpdate: options.getAutoUpdate } : {}),
+    ...(options.autoUpdateEnvOverride
+      ? { autoUpdateEnvOverride: options.autoUpdateEnvOverride }
+      : {}),
+    ...(options.setAutoUpdate ? { setAutoUpdate: options.setAutoUpdate } : {}),
   };
   const agent: TuiCommandAgent = {
     messages: [{ role: "user", content: "hi" }],
@@ -2234,6 +2248,7 @@ test("TUI commands are unique and /help lists /compact once", async () => {
   const lines = lastNoticeLines(h.model);
   expect(lines.filter((line) => line.includes("/compact"))).toHaveLength(1);
   expect(lines.filter((line) => line.startsWith("/mode "))).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("/update"))).toHaveLength(1);
 });
 
 test("TuiModel loadConversation rebuilds transcript from resumed messages", () => {
@@ -2309,6 +2324,151 @@ test("runTuiCommand keeps the quota header when re-selecting opencode-go", async
   expect(h.runtime.provider).toBe("opencode-go");
   expect(h.runtime.model).toBe("deepseek-next");
   expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
+});
+
+test("runTuiCommand /update runs the updater and toggles auto-update", async () => {
+  let auto = false;
+  const setCalls: boolean[] = [];
+  const h = makeCommandContext({
+    update: async () => ({ status: "updated", from: "0.1.0", to: "0.2.0", path: "/usr/local/bin/kern" }),
+    getAutoUpdate: () => auto,
+    setAutoUpdate: (enabled) => {
+      auto = enabled;
+      setCalls.push(enabled);
+    },
+  });
+  await runTuiCommand("/update", h.ctx);
+  expect(lastNoticeLines(h.model)).toContain("updated kern 0.1.0 -> 0.2.0");
+  expect(lastNoticeLines(h.model)).toContain("restart kern to use the new version");
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Update", tone: "brand" });
+
+  await runTuiCommand("/update auto", h.ctx);
+  expect(lastNoticeLines(h.model)).toContain("auto-update off");
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", footer: "saved in config.json · use /update auto on|off" });
+  await runTuiCommand("/update auto on", h.ctx);
+  expect(setCalls).toEqual([true]);
+  expect(auto).toBe(true);
+  expect(lastNoticeLines(h.model)).toContain("auto-update on");
+  await runTuiCommand("/update auto off", h.ctx);
+  expect(setCalls).toEqual([true, false]);
+  expect(auto).toBe(false);
+  await runTuiCommand("/update auto maybe", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /update [auto on|off]");
+  await runTuiCommand("/update nonsense", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /update [auto on|off]");
+
+  const upToDate = makeCommandContext({
+    update: async () => ({ status: "up-to-date", current: "0.1.0", latest: "0.1.0" }),
+  });
+  await runTuiCommand("/update", upToDate.ctx);
+  expect(lastNoticeLines(upToDate.model)).toEqual(["kern 0.1.0 is up to date"]);
+
+  const skipped = makeCommandContext({
+    update: async () => ({ status: "skipped", reason: "self-update requires the compiled kern binary" }),
+  });
+  await runTuiCommand("/update", skipped.ctx);
+  expect(lastNoticeLines(skipped.model)).toContain("update skipped: self-update requires the compiled kern binary");
+  expect(skipped.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Update", tone: "warn" });
+
+  const unavailable = makeCommandContext();
+  await runTuiCommand("/update", unavailable.ctx);
+  expect(lastErrorMessage(unavailable.model)).toBe("updating is not available");
+  await runTuiCommand("/update auto on", unavailable.ctx);
+  expect(lastErrorMessage(unavailable.model)).toBe("auto-update setting is not available");
+
+  const failing = makeCommandContext({
+    update: async () => {
+      throw new Error("network down");
+    },
+  });
+  await runTuiCommand("/update", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("update failed: network down");
+
+  const saveFails = makeCommandContext({
+    setAutoUpdate: () => {
+      throw new Error("disk full");
+    },
+  });
+  await runTuiCommand("/update auto on", saveFails.ctx);
+  expect(lastErrorMessage(saveFails.model)).toBe("could not save auto-update: disk full");
+});
+
+test("runTuiCommand /update reports progress, guards concurrency, aborts and notes env override", async () => {
+  let resolveUpdate!: (result: { status: "up-to-date"; current: string; latest: string }) => void;
+  let progressDuring: string | undefined;
+  let updatingDuring = false;
+  let signalSeen: AbortSignal | undefined;
+  let optionsSeen: Parameters<NonNullable<ReplRuntime["update"]>>[0] | undefined;
+  let h!: ReturnType<typeof makeCommandContext>;
+  h = makeCommandContext({
+    update: async (options) => {
+      optionsSeen = options;
+      signalSeen = options?.signal;
+      updatingDuring = h.model.updating;
+      return await new Promise((resolve) => {
+        resolveUpdate = resolve;
+      });
+    },
+  });
+  const pending = runTuiCommand("/update", h.ctx);
+  expect(h.model.updating).toBe(true);
+  expect(h.model.updateProgress).toBe("checking for updates...");
+  expect(h.model.updateAbort?.signal.aborted).toBe(false);
+  expect(updatingDuring).toBe(true);
+  await runTuiCommand("/update", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("an update is already running");
+  optionsSeen?.onProgress?.("downloading kern 0.2.0...");
+  progressDuring = h.model.updateProgress;
+  expect(progressDuring).toBe("downloading kern 0.2.0...");
+  expect(signalSeen).toBe(h.model.updateAbort?.signal);
+  h.model.updateAbort?.abort();
+  resolveUpdate({ status: "up-to-date", current: "0.1.0", latest: "0.1.0" });
+  await pending;
+  expect(h.model.updating).toBe(false);
+  expect(h.model.updateProgress).toBeUndefined();
+  expect(h.model.updateAbort).toBeUndefined();
+  expect(lastNoticeLines(h.model)).toContain("kern 0.1.0 is up to date");
+
+  const aborted = makeCommandContext({
+    update: async (options) =>
+      await new Promise((_resolve, reject) => {
+        options?.signal?.addEventListener("abort", () => reject(new Error("update cancelled")));
+      }),
+  });
+  const abortRun = runTuiCommand("/update", aborted.ctx);
+  aborted.model.updateAbort?.abort();
+  await abortRun;
+  expect(lastErrorMessage(aborted.model)).toBe("update cancelled");
+
+  let overriddenAuto = true;
+  const overridden = makeCommandContext({
+    getAutoUpdate: () => overriddenAuto,
+    autoUpdateEnvOverride: () => false,
+    setAutoUpdate: (enabled) => {
+      overriddenAuto = enabled;
+    },
+  });
+  await runTuiCommand("/update auto", overridden.ctx);
+  expect(lastNoticeLines(overridden.model)).toContain("auto-update on");
+  expect(lastNoticeLines(overridden.model)).toContain("KERN_AUTO_UPDATE=0 overrides this run");
+  await runTuiCommand("/update auto off", overridden.ctx);
+  expect(lastNoticeLines(overridden.model)).toContain("auto-update off");
+  expect(lastNoticeLines(overridden.model)).not.toContain("KERN_AUTO_UPDATE=0 overrides this run");
+});
+
+test("renderTuiFrame shows updating progress and cancel hint", () => {
+  const model = new TuiModel();
+  model.updating = true;
+  model.updateProgress = "downloading kern 0.2.0...";
+  model.spinner = 1;
+  const frame = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
+  expect(frame.lines).toHaveLength(16);
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+  expect(frame.lines[13]).toContain("updating: downloading kern 0.2.0...");
+  expect(frame.lines[15]).toContain("updating... · ctrl+c cancel");
+  expect(frame.cursorVisible).toBe(false);
+  const narrow = renderTuiFrame(frameOptions(model, { width: 24, height: 16 }));
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(24);
 });
 
 test("runTuiCommand shows /usage detail, refresh, errors and availability", async () => {

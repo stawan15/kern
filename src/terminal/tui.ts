@@ -28,6 +28,7 @@ import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
+import { updateResultLines, type UpdateActionOptions } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { AskUser, QuestionSpec } from "../tools/question.ts";
 import type { Style } from "./style.ts";
@@ -94,6 +95,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
+  { name: "/update", description: "update kern or toggle auto-update" },
   { name: "/compact", description: "summarize older messages to free context" },
   { name: "/diff", description: "show files changed in this session" },
   { name: "/undo", description: "restore files from session checkpoints" },
@@ -350,6 +352,10 @@ export class TuiModel {
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
+  /** True while /update is checking/downloading/installing. */
+  updating = false;
+  updateProgress?: string;
+  updateAbort?: AbortController;
   stats: TuiStats = { turns: 0, inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, startedAt: Date.now() };
 
   inputText(): string {
@@ -765,6 +771,8 @@ export interface TuiFrameOptions {
   inputText: string;
   inputCursor: number;
   busy: boolean;
+  updating?: boolean;
+  updateProgress?: string;
   spinner: number;
   scrollOffset: number;
   hintArmed: boolean;
@@ -1212,6 +1220,12 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     } else {
       lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth("answer question", avail))}`;
     }
+  } else if (opts.updating) {
+    const progress = truncateToWidth(
+      `updating: ${cleaner(opts.updateProgress ?? "checking for updates...")}`,
+      avail,
+    );
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(progress)}`;
   } else if (opts.busy) {
     let workingStyled = style.muted(truncateToWidth("working...", avail));
     if (opts.activeTool) {
@@ -1310,6 +1324,11 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   if (questionActive) {
     leftPlain = opts.question!.hint;
     leftStyled = style.muted(leftPlain);
+  } else if (opts.updating) {
+    const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
+    const label = "updating... · ctrl+c cancel";
+    leftPlain = `${frame} ${label}`;
+    leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
   } else if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
     const elapsed =
@@ -1416,6 +1435,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
+      "/update [auto on|off]  check GitHub releases; toggle auto-update",
       "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
@@ -1471,6 +1491,7 @@ export interface TuiCommandContext {
   openProviderMenu?: (startInForm?: boolean) => void;
   openModelMenu?: () => void;
   openSessionMenu?: () => void;
+  onUpdateProgress?: () => void;
   undo?: (count?: number) => Promise<{ restored: string[]; remaining: number }>;
   compactConversation?: () => Promise<{
     before: number;
@@ -1858,6 +1879,96 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           : "esc to dismiss",
         tone: "brand",
       });
+      return;
+    }
+    case "/update": {
+      if (model.updating) {
+        model.addError("an update is already running");
+        return;
+      }
+      if (!arg) {
+        if (!runtime.update) {
+          model.addError("updating is not available");
+          return;
+        }
+        const controller = new AbortController();
+        model.updating = true;
+        model.updateProgress = "checking for updates...";
+        model.updateAbort = controller;
+        try {
+          const result = await runtime.update({
+            signal: controller.signal,
+            onProgress: (message) => {
+              if (model.updateAbort !== controller) return;
+              model.updateProgress = message;
+              ctx.onUpdateProgress?.();
+            },
+          });
+          model.addNotice({
+            title: "Update",
+            lines: updateResultLines(result),
+            tone: result.status === "skipped" ? "warn" : "brand",
+          });
+        } catch (error) {
+          model.addError(
+            controller.signal.aborted ? "update cancelled" : `update failed: ${errorMessage(error)}`,
+          );
+        } finally {
+          if (model.updateAbort === controller) {
+            model.updating = false;
+            model.updateProgress = undefined;
+            model.updateAbort = undefined;
+          }
+        }
+        return;
+      }
+      const parts = arg.split(/\s+/).filter(Boolean);
+      if (parts[0]?.toLowerCase() !== "auto" || parts.length > 2) {
+        model.addError("usage: /update [auto on|off]");
+        return;
+      }
+      if (parts.length === 1) {
+        const saved = runtime.getAutoUpdate?.() ?? false;
+        const override = runtime.autoUpdateEnvOverride?.();
+        model.addNotice({
+          title: "Update",
+          lines: [
+            `auto-update ${saved ? "on" : "off"}`,
+            ...(override !== undefined
+              ? [`KERN_AUTO_UPDATE=${override ? "1" : "0"} overrides this run`]
+              : []),
+          ],
+          footer: "saved in config.json · use /update auto on|off",
+          tone: "brand",
+        });
+        return;
+      }
+      const enabled = parseOnOff(parts[1]!);
+      if (enabled === null) {
+        model.addError("usage: /update [auto on|off]");
+        return;
+      }
+      if (!runtime.setAutoUpdate) {
+        model.addError("auto-update setting is not available");
+        return;
+      }
+      try {
+        runtime.setAutoUpdate(enabled);
+        const override = runtime.autoUpdateEnvOverride?.();
+        model.addNotice({
+          title: "Update",
+          lines: [
+            `auto-update ${enabled ? "on" : "off"}`,
+            ...(override !== undefined && override !== enabled
+              ? [`KERN_AUTO_UPDATE=${override ? "1" : "0"} overrides this run`]
+              : []),
+          ],
+          footer: "saved in config.json",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`could not save auto-update: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/usage": {
@@ -2389,6 +2500,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         inputText: model.inputText(),
         inputCursor: model.cursor,
         busy: model.busy,
+        updating: model.updating,
+        ...(model.updateProgress ? { updateProgress: model.updateProgress } : {}),
         spinner: model.spinner,
         scrollOffset: model.scrollOffset,
         hintArmed: model.hintArmed,
@@ -2453,7 +2566,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     stopSpinner();
     spinnerTimer = setInterval(() => {
       if (finished) return;
-      if (model.busy) {
+      if (model.busy || model.updating) {
         model.spinner++;
         safeRender();
       }
@@ -2479,6 +2592,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
+    model.updateAbort?.abort();
+    model.updateAbort = undefined;
     undoGuard.cleanup();
     usagePoller?.dispose();
     stdin.off("data", onData);
@@ -2504,6 +2619,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   function finish(code = 0): void {
     if (finished) return;
     finished = true;
+    model.updateAbort?.abort();
+    model.updateAbort = undefined;
     try {
       controller?.abort();
     } catch {
@@ -2805,6 +2922,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       finish: (code: number) => finish(code),
       clearConversation,
       now: () => Date.now(),
+      onUpdateProgress: () => safeRender(),
       openProviderMenu: showProviderMenu,
       openModelMenu: showModelMenu,
       openSessionMenu: showSessionMenu,
@@ -2833,16 +2951,21 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   function submit(text: string): void {
     if (text.startsWith("/")) {
-      void runTuiCommand(text, commandContext())
+      const command = runTuiCommand(text, commandContext());
+      if (model.updating) startSpinner();
+      void command
         .then(() => {
+          if (!model.updating && !model.busy) stopSpinner();
           refreshContextLabel();
           safeRender();
         })
         .catch((error: unknown) => {
+          if (!model.updating && !model.busy) stopSpinner();
           if (finished) return;
           model.addError(errorMessage(error));
           safeRender();
         });
+      if (model.updating) safeRender();
       return;
     }
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
@@ -2871,6 +2994,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   function processKeys(keys: TuiKey[]): void {
     for (const key of keys) {
       if (finished) return;
+      if (model.updating) {
+        if (key.name === "ctrl-c") model.updateAbort?.abort();
+        continue;
+      }
       if (fetchingModels) {
         const cancel = modelFetchCancelAction(key.name, setupRequired);
         if (cancel) {

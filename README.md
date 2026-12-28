@@ -16,8 +16,8 @@ to read, write, edit, run code, search file contents (`grep`) and find files
 full-screen TUI for structured clarification. It runs on Bun with TypeScript (strict ESM),
 has zero runtime dependencies, and opens a minimal full-screen alt-screen terminal
 UI on interactive TTYs. Piped runs, `-p`, and
-`--no-tui` use a plain line-based scrollback interface instead. No telemetry,
-no update checks.
+`--no-tui` use a plain line-based scrollback interface instead. No telemetry or
+hidden calls; updates are opt-in (`--update` or `--auto-update`).
 
 ## Requirements
 
@@ -116,6 +116,29 @@ GitHub release assets are downloadable without authentication; private forks or
 mirrors follow their own repository visibility. See `docs/release.md` for the
 maintainer release checklist.
 
+### Updates
+
+Compiled release binaries can update themselves from GitHub releases with
+SHA-256 verification:
+
+```sh
+kern --update          # check, verify and install the latest release now
+kern --auto-update     # enable startup auto-updates (saved in config.json)
+kern --no-auto-update  # disable startup auto-updates
+```
+
+`--update` (and `/update` in the TUI or scrollback REPL) resolves the latest
+GitHub release, downloads the matching platform asset plus `SHA256SUMS`,
+verifies the SHA-256 hash, smoke-tests the staged binary with `--version`, then
+atomically replaces the running executable. It never touches an existing
+binary if any step fails. Auto-updates are **opt-in**: when enabled, Kern checks
+GitHub releases on startup, installs a newer release the same way, and re-execs
+the new binary (failed checks are silent). `KERN_AUTO_UPDATE=1/0` overrides the
+saved setting for one run; `/update auto on|off` toggles it in the TUI/REPL.
+Self-update requires the compiled binary (not `bun run src/cli.ts`) and is not
+supported on Windows, which uses the manual release asset below. Update
+requests go only to `github.com/stawan15/kern/releases`.
+
 ## Quick start
 
 ```sh
@@ -212,6 +235,7 @@ Overrides:
 - `KERN_BASH_SANDBOX=1` — run bash in the opt-in filesystem sandbox (same as
   `--bash-sandbox`)
 - `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
+- `KERN_AUTO_UPDATE=1|0` — override the saved startup auto-update setting for this run
 
 Provider requests use a header timeout and bounded retries for transient
 network/timeout/status failures (HTTP 408/425/429/500/502/503/504) with
@@ -340,6 +364,9 @@ kern -p "prompt" [options]
 | `--max-steps <n>` | maximum model steps per turn |
 | `--keychain` | opt in to OS keychain fallback when env keys are missing; saves keys entered in the provider menu |
 | `--no-keychain` | disable `KERN_KEYCHAIN` for this run |
+| `--update` | download, verify and install the latest release (SHA-256 verified) |
+| `--auto-update` | enable startup auto-updates (saved in `config.json`; use alone) |
+| `--no-auto-update` | disable startup auto-updates (saved in `config.json`; use alone) |
 | `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
 | `--json` | with `-p/--print`, print one machine-readable JSON result object to stdout |
 | `-h, --help` | show help |
@@ -363,6 +390,8 @@ Interactive TUI commands:
 - `/compact` — summarize older conversation turns via the current model and
   replace them with a compact summary (persisted as a compact snapshot)
 - `/usage` — show OpenCode Go quota windows and reset countdowns
+- `/update [auto on|off]` — update Kern now, or show/toggle the saved
+  auto-update setting (also available in the scrollback REPL)
 - `/diff` — files changed by `write`/`edit` in this session
 - `/undo [n]` — restore files to before the last `n` `write`/`edit` calls
   (session-only in-memory checkpoints; defaults to 1)
@@ -377,7 +406,8 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/clear`, `/exit` and `/quit`
+`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/update [auto on|off]`,
+`/clear`, `/exit` and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
@@ -768,12 +798,15 @@ written (regardless of key length).
 
 ## Privacy and safety
 
-- No telemetry, no update checks, no hidden background network calls. The only
-  outbound HTTP requests are chat completion requests to the provider you
-  configure, the optional OpenCode Go quota lookup (disable with `--no-usage`
-  or `KERN_USAGE=0`), and explicit **Fetch models** / `/model` picker /
-  `--doctor` model-list requests (bounded timeout/size/count, cached where
-  applicable, never automatic).
+- No telemetry and no hidden network calls. The outbound HTTP requests are
+  chat completion requests to the provider you configure, the optional OpenCode
+  Go quota lookup (disable with `--no-usage` or `KERN_USAGE=0`), explicit
+  **Fetch models** / `/model` picker / `--doctor` model-list requests (bounded
+  timeout/size/count, cached where applicable, never automatic), and explicit
+  updates: `--update` / `/update`, or startup checks only after you opt in with
+  `--auto-update` (saved in `config.json`, override with `KERN_AUTO_UPDATE=1/0`).
+  Update requests go only to GitHub releases for `stawan15/kern` and verify
+  SHA-256 before replacing the binary.
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt
   (including `/undo`).
