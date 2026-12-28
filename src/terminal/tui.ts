@@ -28,6 +28,7 @@ import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
+import { updateResultLines } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { AskUser, QuestionSpec } from "../tools/question.ts";
 import type { Style } from "./style.ts";
@@ -94,6 +95,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
+  { name: "/update", description: "update kern or toggle auto-update" },
   { name: "/compact", description: "summarize older messages to free context" },
   { name: "/diff", description: "show files changed in this session" },
   { name: "/undo", description: "restore files from session checkpoints" },
@@ -1416,6 +1418,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
+      "/update [auto on|off]  check GitHub releases; toggle auto-update",
       "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
@@ -1858,6 +1861,60 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           : "esc to dismiss",
         tone: "brand",
       });
+      return;
+    }
+    case "/update": {
+      if (!arg) {
+        if (!runtime.update) {
+          model.addError("updating is not available");
+          return;
+        }
+        try {
+          const result = await runtime.update();
+          model.addNotice({
+            title: "Update",
+            lines: updateResultLines(result),
+            tone: result.status === "skipped" ? "warn" : "brand",
+          });
+        } catch (error) {
+          model.addError(`update failed: ${errorMessage(error)}`);
+        }
+        return;
+      }
+      const parts = arg.split(/\s+/).filter(Boolean);
+      if (parts[0]?.toLowerCase() !== "auto" || parts.length > 2) {
+        model.addError("usage: /update [auto on|off]");
+        return;
+      }
+      if (parts.length === 1) {
+        model.addNotice({
+          title: "Update",
+          lines: [`auto-update ${runtime.getAutoUpdate?.() ? "on" : "off"}`],
+          footer: "use /update auto on|off",
+          tone: "brand",
+        });
+        return;
+      }
+      const enabled = parseOnOff(parts[1]!);
+      if (enabled === null) {
+        model.addError("usage: /update [auto on|off]");
+        return;
+      }
+      if (!runtime.setAutoUpdate) {
+        model.addError("auto-update setting is not available");
+        return;
+      }
+      try {
+        runtime.setAutoUpdate(enabled);
+        model.addNotice({
+          title: "Update",
+          lines: [`auto-update ${enabled ? "on" : "off"}`],
+          footer: "saved in config.json",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`could not save auto-update: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/usage": {

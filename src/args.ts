@@ -4,6 +4,8 @@ import { parseEffort } from "./util/effort.ts";
 export interface CliOptions {
   help: boolean;
   version: boolean;
+  update: boolean;
+  autoUpdate?: boolean;
   provider?: string;
   model?: string;
   baseUrl?: string;
@@ -41,6 +43,7 @@ export function parseArgs(argv: string[]): CliOptions {
   const opts: CliOptions = {
     help: false,
     version: false,
+    update: false,
     mode: "auto",
     continueSession: false,
     noSession: false,
@@ -72,6 +75,18 @@ export function parseArgs(argv: string[]): CliOptions {
       case "--version":
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.version = true;
+        break;
+      case "--update":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.update = true;
+        break;
+      case "--auto-update":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.autoUpdate = true;
+        break;
+      case "--no-auto-update":
+        if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
+        opts.autoUpdate = false;
         break;
       case "--provider": {
         const { value, next } = takeValue(argv, i, flag, inline);
@@ -190,6 +205,12 @@ export function parseArgs(argv: string[]): CliOptions {
   if (opts.json && opts.print === undefined) {
     throw new ArgsError("--json requires -p/--print");
   }
+  if (opts.update && opts.autoUpdate !== undefined) {
+    throw new ArgsError("--update cannot be combined with --auto-update or --no-auto-update");
+  }
+  if (opts.autoUpdate !== undefined && opts.print !== undefined) {
+    throw new ArgsError("--auto-update/--no-auto-update cannot be combined with -p/--print");
+  }
   return opts;
 }
 
@@ -229,6 +250,9 @@ Options:
   --max-steps <n>      maximum model steps per turn (default 100)
   --keychain           opt in to OS keychain fallback/save for provider keys
   --no-keychain        disable KERN_KEYCHAIN for this run
+  --update             download and install the latest release (SHA-256 verified)
+  --auto-update        enable automatic updates on startup (saved in config.json)
+  --no-auto-update     disable automatic updates on startup (saved in config.json)
   --doctor             check provider/config/permissions/model list/sandbox/redaction
   -h, --help           show this help
   -v, --version        show version
@@ -259,12 +283,13 @@ Runtime overrides:
   KERN_BASH_SANDBOX=1 runs bash in sandbox-exec/bwrap by default
   KERN_KEYCHAIN=1 uses OS keychain fallback/save for provider keys (opt-in)
   KERN_AUTO_COMPACT=0 disables automatic context compaction
+  KERN_AUTO_UPDATE=1/0 overrides automatic updates for this run
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
   /status, /compact, /diff, /export [path], /undo [n], /sessions, /copy, /usage,
-  /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
+  /update [auto on|off], /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
 Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
-  /undo [n], /compact, /clear, /exit (also /quit)
+  /undo [n], /compact, /update [auto on|off], /clear, /exit (also /quit)
 End a line with \\ to continue on the next line.
 `;

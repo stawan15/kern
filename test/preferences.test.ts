@@ -7,6 +7,7 @@ import { parseArgs } from "../src/args.ts";
 import {
   loadPreferences,
   preferencesPath,
+  saveAutoUpdate,
   saveDefaultModel,
 } from "../src/preferences.ts";
 import { resolveProvider } from "../src/providers/index.ts";
@@ -46,6 +47,38 @@ test("preferences save model overrides atomically without secrets", async () => 
     expect(Object.hasOwn(parsed, "constructor")).toBe(true);
     expect(parsed["constructor"]).toBe("m");
     expect(Object.getPrototypeOf(parsed)).toBeNull();
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("preferences persist opt-in autoUpdate and preserve model overrides", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-prefs-auto-"));
+  try {
+    expect(loadPreferences(dir).autoUpdate).toBeUndefined();
+    saveDefaultModel(dir, "openai", "gpt");
+    expect(saveAutoUpdate(dir, true)).toBe(true);
+    expect(loadPreferences(dir)).toEqual({
+      modelOverrides: { openai: "gpt" },
+      autoUpdate: true,
+    });
+    const file = preferencesPath(dir);
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({
+      modelOverrides: { openai: "gpt" },
+      autoUpdate: true,
+    });
+    saveDefaultModel(dir, "openai", "gpt-2");
+    expect(loadPreferences(dir)).toEqual({
+      modelOverrides: { openai: "gpt-2" },
+      autoUpdate: true,
+    });
+    expect(saveAutoUpdate(dir, false)).toBe(false);
+    expect(loadPreferences(dir)).toEqual({
+      modelOverrides: { openai: "gpt-2" },
+      autoUpdate: false,
+    });
+    await fs.writeFile(file, JSON.stringify({ modelOverrides: {}, autoUpdate: "yes" }));
+    expect(() => loadPreferences(dir)).toThrow("autoUpdate must be a boolean");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

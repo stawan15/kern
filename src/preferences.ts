@@ -4,6 +4,7 @@ import { ConfigError } from "./providers/errors.ts";
 
 export interface Preferences {
   modelOverrides: Record<string, string>;
+  autoUpdate?: boolean;
 }
 
 const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -50,7 +51,7 @@ export function loadPreferences(configDir: string): Preferences {
     throw new ConfigError(`${file} must contain a JSON object`);
   }
   const value = parsed as Record<string, unknown>;
-  const unknown = Object.keys(value).filter((key) => key !== "modelOverrides");
+  const unknown = Object.keys(value).filter((key) => key !== "modelOverrides" && key !== "autoUpdate");
   if (unknown.length > 0) {
     throw new ConfigError(`${file}: unknown field(s): ${unknown.join(", ")}`);
   }
@@ -67,22 +68,22 @@ export function loadPreferences(configDir: string): Preferences {
       modelOverrides[provider] = cleanModelName(model, `${file}: modelOverrides.${provider}`);
     }
   }
+  if (Object.hasOwn(value, "autoUpdate")) {
+    if (typeof value.autoUpdate !== "boolean") {
+      throw new ConfigError(`${file}: autoUpdate must be a boolean`);
+    }
+    return { modelOverrides, autoUpdate: value.autoUpdate };
+  }
   return { modelOverrides };
 }
 
-/** Atomically saves one provider's default model override (never secrets). */
-export function saveDefaultModel(configDir: string, providerName: string, model: string): string {
-  const provider = providerName.trim();
-  if (!PROVIDER_NAME.test(provider)) {
-    throw new ConfigError(`invalid provider name for saved model: "${provider}"`);
-  }
-  const clean = cleanModelName(model, `provider "${provider}"`);
-  const existing = loadPreferences(configDir);
-  const modelOverrides: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [name, value] of Object.entries(existing.modelOverrides)) modelOverrides[name] = value;
-  modelOverrides[provider] = clean;
+function writePreferences(configDir: string, prefs: Preferences): void {
   const file = preferencesPath(configDir);
-  const json = JSON.stringify({ modelOverrides }, null, 2) + "\n";
+  const modelOverrides: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [name, value] of Object.entries(prefs.modelOverrides)) modelOverrides[name] = value;
+  const data: Record<string, unknown> = { modelOverrides };
+  if (prefs.autoUpdate !== undefined) data.autoUpdate = prefs.autoUpdate;
+  const json = JSON.stringify(data, null, 2) + "\n";
   const temp = path.join(
     configDir,
     `.config-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}.tmp`,
@@ -105,5 +106,32 @@ export function saveDefaultModel(configDir: string, providerName: string, model:
     if (error instanceof ConfigError) throw error;
     throw new ConfigError(`could not write config file ${file}: ${(error as Error).message}`);
   }
+}
+
+/** Atomically saves one provider's default model override (never secrets). */
+export function saveDefaultModel(configDir: string, providerName: string, model: string): string {
+  const provider = providerName.trim();
+  if (!PROVIDER_NAME.test(provider)) {
+    throw new ConfigError(`invalid provider name for saved model: "${provider}"`);
+  }
+  const clean = cleanModelName(model, `provider "${provider}"`);
+  const existing = loadPreferences(configDir);
+  const modelOverrides: Record<string, string> = Object.create(null) as Record<string, string>;
+  for (const [name, value] of Object.entries(existing.modelOverrides)) modelOverrides[name] = value;
+  modelOverrides[provider] = clean;
+  writePreferences(configDir, {
+    modelOverrides,
+    ...(existing.autoUpdate !== undefined ? { autoUpdate: existing.autoUpdate } : {}),
+  });
   return clean;
+}
+
+/** Saves the opt-in auto-update preference (non-secret) in config.json. */
+export function saveAutoUpdate(configDir: string, enabled: boolean): boolean {
+  const existing = loadPreferences(configDir);
+  writePreferences(configDir, {
+    modelOverrides: existing.modelOverrides,
+    autoUpdate: enabled,
+  });
+  return enabled;
 }

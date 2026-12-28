@@ -22,10 +22,12 @@ honest. This repository follows the workflow:
   gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY runs and
   `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII scrollback
   UI (`> `, `ok`, `failed`, `-`, `*`).
-- **Privacy:** no telemetry, update checks or hidden network calls. The only
-  outbound requests are to the user-configured model provider, the opt-out
-  OpenCode Go quota lookup (`--no-usage`/`KERN_USAGE=0`), and explicit
-  model-list requests (Fetch models, `/model`, `--doctor`). API keys come from
+- **Privacy:** no telemetry or hidden network calls. Outbound requests are the
+  user-configured model provider, the opt-out OpenCode Go quota lookup
+  (`--no-usage`/`KERN_USAGE=0`), explicit model-list requests (Fetch models,
+  `/model`, `--doctor`), and updates only via explicit `--update` / `/update`
+  or opt-in `--auto-update` (default off, saved in config; GitHub releases with
+  SHA-256 verification). API keys come from
   environment variables, session-only menu entry, or the opt-in OS keychain
   (`--keychain`); they are never written to Kern config, session/export files,
   or logs. Sessions and exports are written 0600 and keys are redacted. Bash

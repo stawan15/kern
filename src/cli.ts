@@ -3,13 +3,13 @@ import { runDoctor } from "./doctor.ts";
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
-import { buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
+import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import {
   createModelFetcher,
   createProviderModelFetcher,
   ModelCatalog,
 } from "./models.ts";
-import { saveDefaultModel } from "./preferences.ts";
+import { loadPreferences, saveAutoUpdate, saveDefaultModel } from "./preferences.ts";
 import { SystemKeychain, withKeychainEnv } from "./keychain.ts";
 import {
   addCustomProvider,
@@ -32,6 +32,12 @@ import type { Message } from "./types.ts";
 import { fetchOpenCodeGoUsage } from "./usage.ts";
 import { errorMessage, sanitizeTerminalText } from "./util/format.ts";
 import { VERSION } from "./version.ts";
+import {
+  formatUpdateResult,
+  isCompiledExecutable,
+  runUpdate,
+  UPDATE_REPO,
+} from "./update.ts";
 
 export interface CliRuntimeFactoryOptions {
   cfg: RuntimeConfig;
@@ -171,6 +177,17 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       }
     },
     autoCompact: cfg.autoCompact,
+    update: async () => {
+      if (!isCompiledExecutable()) {
+        return { status: "skipped", reason: "self-update requires the compiled kern binary" };
+      }
+      return await runUpdate({ currentVersion: VERSION, repo: UPDATE_REPO });
+    },
+    getAutoUpdate: () => cfg.autoUpdate,
+    setAutoUpdate: (enabled) => {
+      saveAutoUpdate(cfg.configDir, enabled);
+      cfg.autoUpdate = enabled;
+    },
     getContextLimit: (providerName, model) => {
       try {
         const target = providerName.trim();
@@ -232,6 +249,56 @@ export async function main(argv: string[]): Promise<number> {
   }
 
   try {
+    if (options.update) {
+      if (!isCompiledExecutable()) {
+        throw new ConfigError("self-update requires the compiled kern binary (install with scripts/install.sh)");
+      }
+      const result = await runUpdate({
+        currentVersion: VERSION,
+        repo: UPDATE_REPO,
+        onProgress: (message) => process.stderr.write(`${message}\n`),
+      });
+      if (result.status === "skipped") throw new ConfigError(result.reason);
+      process.stdout.write(`${formatUpdateResult(result)}\n`);
+      return 0;
+    }
+    if (options.autoUpdate !== undefined) {
+      saveAutoUpdate(configDir(process.env), options.autoUpdate);
+      process.stdout.write(
+        `auto-update ${options.autoUpdate ? "enabled" : "disabled"} (saved in config.json)\n`,
+      );
+      return 0;
+    }
+    const autoUpdateEnabled =
+      autoUpdateEnvOverride(process.env) ??
+      loadPreferences(configDir(process.env)).autoUpdate === true;
+    if (autoUpdateEnabled && isCompiledExecutable() && process.env.KERN_UPDATE_REEXEC !== "1") {
+      try {
+        const result = await runUpdate({
+          currentVersion: VERSION,
+          repo: UPDATE_REPO,
+          checkTimeoutMs: 2_500,
+          downloadTimeoutMs: 30_000,
+        });
+        if (result.status === "updated") {
+          try {
+            const child = Bun.spawn([result.path, ...argv], {
+              stdin: "inherit",
+              stdout: "inherit",
+              stderr: "inherit",
+              env: { ...process.env, KERN_UPDATE_REEXEC: "1" },
+            });
+            return await child.exited;
+          } catch {
+            process.stderr.write(
+              `updated kern ${result.from} → ${result.to}; restart kern to use it\n`,
+            );
+          }
+        }
+      } catch {
+        // Auto-update failures never block startup.
+      }
+    }
     const wantsTui =
       options.print === undefined && !options.noTui && shouldUseTui(process.env, process.stdin, process.stdout);
     const keychainEnabled =

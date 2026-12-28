@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Self-update support for compiled binaries: `kern --update` and
+  `/update` resolve the latest GitHub release, verify `SHA256SUMS`, smoke-test
+  the staged binary and atomically replace the executable; opt-in startup
+  auto-updates (`kern --auto-update`, `/update auto on|off`, `KERN_AUTO_UPDATE=1/0`)
+  install newer releases and re-exec the new binary. Update requests go only to
+  GitHub releases for `stawan15/kern`; source runs and Windows skip self-update.
 - Expanded default sensitive-path blocking: `.git-credentials`, `.htpasswd`,
   `.envrc`, `.pgpass`, `.dockercfg`, `.vault-token`, `.s3cfg`,
   `credentials.json`/`*credentials.json`, `.docker`/`.kube`/`.azure`/`.gcloud`

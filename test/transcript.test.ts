@@ -408,6 +408,7 @@ describe("tool, receipt and banner lines", () => {
         "  /export  export the transcript as markdown inside the workspace",
         "  /undo    restore files from checkpoints before write/edit",
         "  /compact summarize older messages to free context",
+        "  /update  update kern or toggle auto-update on/off",
         "  /clear   clear the conversation and start a new session",
         "  /exit    quit (also /quit)",
         "End a line with \\ to continue on the next line.",

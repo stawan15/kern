@@ -14,8 +14,8 @@ pipes/`--no-tui`/`-p`: no decorative emoji, no gradients, no telemetry.
   input and status in one calm frame; the scrollback fallback keeps `> `, tool
   activity and assistant text in normal terminal history.
 - **Small and honest.** A minimal system prompt, six core tools plus TUI
-  `question`, one visible agent loop, explicit errors, and no hidden upgrades,
-  analytics or background network calls.
+  `question`, one visible agent loop, explicit errors, no hidden upgrades,
+  analytics or background network calls (updates are opt-in or explicit).
 - **Responsive by construction.** The TUI redraws its layout on resize/tiling;
   the scrollback fallback naturally reflows in normal terminal history and is
   used for non-TTY, `TERM=dumb`, legacy consoles and `--no-tui`.
@@ -81,6 +81,7 @@ src/tools/
   search.ts                shared file-tree walker (ignored dirs, symlinks)
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
+src/update.ts              explicit/opt-in GitHub release self-update (SHA-256)
 site/                      static product/install landing page (no build step;
                            deployed to GitHub Pages by .github/workflows/pages.yml)
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
@@ -173,11 +174,13 @@ Auto-detect picks the first configured provider key when `--provider` is
 omitted; `KERN_MODEL` or `--model` overrides the default model.
 Only provider API calls leave the machine — plus, for interactive TUI runs with
 `opencode-go`, the optional quota lookup (`GET .../inference/go/v1/usage`,
-disabled with `--no-usage`/`KERN_USAGE=0`), and explicit user-initiated
+disabled with `--no-usage`/`KERN_USAGE=0`), explicit user-initiated
 model-list requests (`GET <baseUrl>/models`, Anthropic `/v1/models`, OpenCode Go
 `/inference/go/v1/models`) from the Add provider form or TUI `/model` picker,
-plus the explicit `--doctor` model-list diagnostic. No telemetry, update
-checks or automatic model fetching.
+the explicit `--doctor` model-list diagnostic, and update requests to GitHub
+releases for `stawan15/kern` only via explicit `--update`/`/update` or opt-in
+`--auto-update`. No telemetry, no automatic model fetching and no hidden update
+checks.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
@@ -360,7 +363,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   compactable history.
 
 ## Safety and privacy
-- No telemetry, no update checks, no hidden network calls.
+- No telemetry, no hidden network calls. Updates are explicit (`--update`,
+  `/update`) or opt-in startup checks (`--auto-update` / config `autoUpdate`,
+  default off, `KERN_AUTO_UPDATE=1/0` override); downloads verify SHA-256 and
+  smoke-test before atomic replacement.
 - API keys come from environment variables or session-only input in the TUI
   provider menu; never written to disk, never logged. Session-entered keys are
   masked in the UI, restricted to visible ASCII without whitespace, added to
@@ -501,8 +507,9 @@ Role definitions live in `.opencode/agents/`:
    sensitive credential files are blocked by default unless explicitly
    allowed (exported transcripts are redacted, 0600 and overwrite-safe);
    secrets are never persisted; no network request happens except the chosen
-   provider, the opt-out OpenCode Go quota lookup, and an explicit Fetch models,
-   `/model` picker, or `--doctor` model-list request.
+   provider, the opt-out OpenCode Go quota lookup, an explicit Fetch models,
+   `/model` picker, or `--doctor` model-list request, and explicit/opt-in
+   updates to GitHub releases.
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.
