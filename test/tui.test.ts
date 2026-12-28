@@ -320,7 +320,7 @@ test("renderTuiFrame lays out header, welcome, input box and footer", () => {
   expect(frame.lines[0]).toContain(">_ kern 0.1.0");
   expect(frame.lines[0]).toContain("terminal coding harness");
   expect(frame.lines[1]).toContain("model  opencode-go/deepseek-v4.1-flash");
-  expect(frame.lines[2]).toContain("mode  auto");
+  expect(frame.lines[2]).toContain("mode   auto");
   expect(frame.lines[2]).toContain("/Users/you/kern");
   expect(frame.lines[3]).toContain("╰");
   expect(text).toContain("│ kern 0.1.0");
@@ -676,9 +676,11 @@ test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   expect(frame.lines[15]).toContain("/model /mode");
 
   model.setInput("/e");
-  const narrow = renderTuiFrame(frameOptions(model, { width: 40, height: 16 }));
-  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
-  expect(narrow.lines.join("\n")).toContain("> /effort");
+  for (const width of [10, 15, 20, 24, 30, 40]) {
+    const narrow = renderTuiFrame(frameOptions(model, { width, height: 16 }));
+    for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(narrow.lines.some((line) => line.includes("> /"))).toBe(true);
+  }
 
   model.setInput("/zzz");
   const none = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));

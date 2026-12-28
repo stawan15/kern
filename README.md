@@ -556,7 +556,7 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 ```text
   ╭─ >_ kern 0.1.0 · terminal coding harness ─────────────────────────────╮
   │ model  opencode-go/deepseek-v4.1-flash                                 │
-  │ mode  auto · /Users/you/kern                                           │
+  │ mode   auto · /Users/you/kern                                           │
   ╰────────────────────────────────────────────────────────────────────────╯
 
   ╭────────────────────────────────────────────────────────────────────────╮

@@ -1164,7 +1164,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   );
   const modeStyled = renderStyledParts(
     [
-      { text: "mode  ", render: (value) => style.bold(style.brand(value)) },
+      { text: "mode   ", render: (value) => style.bold(style.brand(value)) },
       { text: cleaner(opts.info.mode), render: (value) => style.bold(style.warn(value)) },
       { text: " · ", render: (value) => style.muted(value) },
       { text: cleaner(opts.info.cwd), render: (value) => style.muted(value) },
@@ -1173,7 +1173,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   );
   const rowMode = boxRow(
     modeStyled,
-    Math.min(innerWidth, 6 + displayWidth(cleaner(opts.info.mode)) + 3 + displayWidth(cleaner(opts.info.cwd))),
+    Math.min(innerWidth, 7 + displayWidth(cleaner(opts.info.mode)) + 3 + displayWidth(cleaner(opts.info.cwd))),
   );
   const header: string[] = [topBorder, rowModel, rowMode, bottomBorder];
   const usageLine = opts.info.usage
@@ -1234,8 +1234,9 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   if (commandPaletteMatches.length > 0 && transcriptHeight > 0) {
     const maxRows = Math.min(commandPaletteMatches.length, transcriptHeight, 4);
     const startRow = ruleTopRow - maxRows;
-    const nameColumn = 17;
-    const descWidth = Math.max(0, cols - MARGIN * 2 - 2 - nameColumn - 1);
+    const paletteWidth = Math.max(1, cols - MARGIN * 2 - 2);
+    const nameColumn = Math.min(17, paletteWidth);
+    const descWidth = Math.max(0, paletteWidth - nameColumn - 1);
     for (let i = 0; i < maxRows; i++) {
       const command = commandPaletteMatches[i]!;
       const name = truncateToWidth(command.name, nameColumn).padEnd(nameColumn, " ");
