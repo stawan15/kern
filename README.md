@@ -547,24 +547,31 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-Colors use a truecolor dark palette (Google-style blue/green/yellow/red/grey)
+Colors use a truecolor dark palette (teal/sky/amber with green/red/yellow status)
 when supported (`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code,
 Warp, Windows Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb`
 disable styling. `TERM=dumb`, non-VT legacy Windows consoles and non-TTY runs
 fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 
 ```text
-  ██        kern 0.1.0
-    ██      terminal coding harness
-      ██    opencode-go/deepseek-v4.1-flash
-    ██      auto · /Users/you/kern
-  ██  ████
+  ╭─ >_ kern 0.1.0 · terminal coding harness ─────────────────────────────╮
+  │ model  opencode-go/deepseek-v4.1-flash                                 │
+  │ mode  auto · /Users/you/kern                                           │
+  ╰────────────────────────────────────────────────────────────────────────╯
 
-  │ kern 0.1.0
-  │ A small, clean coding harness for the terminal.
-  │ Ask for a change, a review or a question. Shift+Tab toggles auto / plan.
-  │ Quick start: /help · /model · /provider · /sessions · /status
-  │ esc to dismiss · /help for commands
+  ╭────────────────────────────────────────────────────────────────────────╮
+  │ kern 0.1.0                                                             │
+  │ A small, clean coding harness for the terminal.                        │
+  │                                                                        │
+  │ GET STARTED                                                            │
+  │ 1  /provider   connect a model provider                                │
+  │ 2  /model      pick or switch the model                                │
+  │ 3  type a task below — /help lists every command                       │
+  │                                                                        │
+  │ Shift+Tab auto/plan · Esc dismiss · Ctrl+C interrupt                   │
+  ├────────────────────────────────────────────────────────────────────────┤
+  │ esc to dismiss · /help for commands                                    │
+  ╰────────────────────────────────────────────────────────────────────────╯
 
   > add a --json flag to the CLI
 
@@ -578,12 +585,15 @@ fall back to the plain scrollback UI automatically; pass `--no-tui` to force it.
 
     ok  3.2s  3 tools  2.4k in / 412 out
 
-──────────────────────────────────────────────────────────────────────────────
-  > Ask Kern to build, fix or explain...
-──────────────────────────────────────────────────────────────────────────────
+══════════════════════════════════════════════════════════════════════════════
+  > Type a task, or / for commands...
+══════════════════════════════════════════════════════════════════════════════
   ? /help for commands    auto · opencode-go/deepseek-v4.1-flash · ctx 4%
 ```
 
+The TUI opens with a framed brand header, boxed notice cards and a structured
+Getting started card. Typing `/` opens a command palette with matching
+commands and descriptions above the input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
 in the transcript. While a turn is busy the input shows `working...` or the
 active tool name (plus `+N more` during a concurrent read-only batch), the

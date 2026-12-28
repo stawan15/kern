@@ -52,6 +52,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- Redesigned the TUI with a framed brand header, teal/sky/amber truecolor
+  palette, boxed notice cards, a structured Getting started welcome card,
+  double-rule input box, new placeholder and a slash-command palette with
+  command descriptions.
 - CI cancels superseded branch/PR runs while never cancelling in-progress runs
   on `main`.
 - Made the GitHub repository public and documented the curl one-command
