@@ -452,26 +452,34 @@ export function formatPrompt(style: Style, continuation = false): string {
   return continuation ? style.muted("... ") : `${style.bold(style.accent(">"))} `;
 }
 
-export function formatReplHelp(style: Style): string {
+export function formatReplHelp(
+  style: Style,
+  customCommands: ReadonlyArray<{ name: string; description: string }> = [],
+): string {
   const row = (command: string, label: string) =>
     `  ${style.bold(style.accent(command.padEnd(8, " ")))} ${style.muted(label)}`;
-  return (
-    [
-      style.bold(style.brand("Commands:")),
-      row("/help", "show this help"),
-      row("/mode", "show or set mode: auto or plan"),
-      row("/status", "show mode, model, session, messages and context estimate"),
-      row("/diff", "show files changed by write/edit this session"),
-      row("/export", "export the transcript as markdown inside the workspace"),
-      row("/undo", "restore files from checkpoints before write/edit"),
-      row("/brain", "search Second Brain or show status"),
-      row("/compact", "summarize older messages to free context"),
-      row("/update", "update kern or toggle auto-update on/off"),
-      row("/clear", "clear the conversation and start a new session"),
-      row("/exit", "quit (also /quit)"),
-      style.muted("End a line with \\ to continue on the next line."),
-    ].join("\n") + "\n"
-  );
+  const lines = [
+    style.bold(style.brand("Commands:")),
+    row("/help", "show this help"),
+    row("/mode", "show or set mode: auto or plan"),
+    row("/status", "show mode, model, session, messages and context estimate"),
+    row("/diff", "show files changed by write/edit this session"),
+    row("/export", "export the transcript as markdown inside the workspace"),
+    row("/undo", "restore files from checkpoints before write/edit"),
+    row("/brain", "search Second Brain or show status"),
+    row("/compact", "summarize older messages to free context"),
+    row("/update", "update kern or toggle auto-update on/off"),
+    row("/clear", "clear the conversation and start a new session"),
+  ];
+  for (const command of customCommands.slice(0, 20)) {
+    lines.push(row(`/${command.name}`, command.description));
+  }
+  if (customCommands.length > 20) {
+    lines.push(style.muted(`  ... and ${customCommands.length - 20} more custom commands`));
+  }
+  lines.push(row("/exit", "quit (also /quit)"));
+  lines.push(style.muted("End a line with \\ to continue on the next line."));
+  return lines.join("\n") + "\n";
 }
 
 export function formatError(message: string, style: Style): string {

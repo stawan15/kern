@@ -324,7 +324,7 @@ Runtime overrides:
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
   /status, /compact, /brain [query|recent|status],
-  /diff, /export [path], /undo [n], /sessions, /copy, /usage, /update [auto on|off],
+  /diff, /export [path], /undo [n], /sessions [query], /copy, /usage, /update [auto on|off],
   /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
 Scrollback commands: /help, /mode [auto|plan], /status, /diff,
   /export [path], /brain [query|recent|status], /undo [n], /compact, /update [auto on|off],

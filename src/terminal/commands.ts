@@ -25,17 +25,32 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/exit", description: "quit (also /quit)" },
 ];
 
-export function commandCompletions(input: string): string[] {
+/** Returns built-in commands plus any custom command rows without duplicates. */
+export function commandCatalog(extra: readonly TuiCommand[] = []): readonly TuiCommand[] {
+  if (extra.length === 0) return TUI_COMMANDS;
+  const seen = new Set(TUI_COMMANDS.map((command) => command.name));
+  const added: TuiCommand[] = [];
+  for (const command of extra) {
+    if (seen.has(command.name)) continue;
+    seen.add(command.name);
+    added.push(command);
+  }
+  return added.length === 0 ? TUI_COMMANDS : [...TUI_COMMANDS, ...added];
+}
+
+export function commandCompletions(input: string, extra: readonly TuiCommand[] = []): string[] {
   if (!input.startsWith("/")) return [];
   if (/\s/.test(input)) return [];
   const prefix = input.trim();
   if (!prefix) return [];
-  return TUI_COMMANDS.map((command) => command.name).filter((name) => name.startsWith(prefix));
+  return commandCatalog(extra)
+    .map((command) => command.name)
+    .filter((name) => name.startsWith(prefix));
 }
 
 /** Completes a slash command on Tab; returns null when nothing changes. */
-export function completeCommand(input: string): string | null {
-  const matches = commandCompletions(input);
+export function completeCommand(input: string, extra: readonly TuiCommand[] = []): string | null {
+  const matches = commandCompletions(input, extra);
   if (matches.length === 0) return null;
   const trimmedInput = input.trim();
   if (matches.includes(trimmedInput)) return `${trimmedInput} `;

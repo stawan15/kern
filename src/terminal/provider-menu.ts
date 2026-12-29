@@ -136,6 +136,16 @@ export function createSetupProviderMenu(
   return menu;
 }
 
+/** Creates a provider list with the active provider selected when present. */
+export function createCurrentProviderMenu(
+  choices: ProviderChoice[],
+  currentProvider: string,
+): ProviderMenu {
+  const menu = new ProviderMenu("list");
+  menu.selectProvider(currentProvider, choices, currentProvider);
+  return menu;
+}
+
 /**
  * Interactive TUI provider menu: lists configured providers, adds a provider
  * via a validated form, fetches a model list on explicit request, and connects
@@ -160,6 +170,7 @@ export class ProviderMenu {
   pickerProvider = "";
   modelMetadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
   modelQuery = "";
+  listQuery = "";
 
   constructor(
     mode: "list" | "form" | "picker" = "list",
@@ -178,6 +189,7 @@ export class ProviderMenu {
   /** Moves the list cursor to a provider by name, if present. */
   selectProvider(name: string, choices: ProviderChoice[], currentProvider: string): boolean {
     const target = name.trim();
+    this.listQuery = "";
     const items = this.listItems(choices, currentProvider);
     const index = items.findIndex((item) => item.kind === "provider" && item.choice.name === target);
     if (index < 0) return false;
@@ -245,7 +257,9 @@ export class ProviderMenu {
 
   hint(): string {
     if (this.mode === "list") {
-      return "up/down move · enter connect · k set key · esc close";
+      return this.listQuery
+        ? "type to filter · enter connect · esc clear"
+        : "type to filter · up/down move · enter connect · K set key · esc close";
     }
     if (this.mode === "key") {
       return this.pendingProvider?.available
@@ -281,10 +295,13 @@ export class ProviderMenu {
     choices: ProviderChoice[],
     currentProvider: string,
   ): Array<{ kind: "add" } | { kind: "provider"; choice: ProviderChoice }> {
-    const visible = choices.filter(
-      (choice) =>
-        !(choice.name === "custom" && !choice.available && choice.name !== currentProvider),
-    );
+    const query = this.listQuery.trim().toLowerCase();
+    const visible = choices.filter((choice) => {
+      if (choice.name === "custom" && !choice.available && choice.name !== currentProvider) {
+        return false;
+      }
+      return !query || choice.name.toLowerCase().includes(query);
+    });
     return [
       ...visible.map((choice) => ({ kind: "provider" as const, choice })),
       { kind: "add" as const },
@@ -636,7 +653,31 @@ export class ProviderMenu {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
       if (key.name === "esc") {
+        if (this.listQuery) {
+          this.listQuery = "";
+          this.selected = 0;
+          this.error = undefined;
+          return null;
+        }
         return { action: "close" };
+      }
+      if (key.name === "backspace") {
+        if (this.listQuery) {
+          const parts = graphemes(this.listQuery);
+          parts.pop();
+          this.listQuery = parts.join("");
+          this.selected = 0;
+          this.error = undefined;
+        }
+        return null;
+      }
+      if (key.name === "ctrl-u") {
+        if (this.listQuery) {
+          this.listQuery = "";
+          this.selected = 0;
+          this.error = undefined;
+        }
+        return null;
       }
       if (key.name === "up") {
         this.selected = (this.selected - 1 + items.length) % items.length;
@@ -658,7 +699,7 @@ export class ProviderMenu {
         this.error = undefined;
         return null;
       }
-      if (key.name === "text" && key.text === "k") {
+      if (key.name === "text" && key.text === "K" && !this.listQuery) {
         const item = items[this.selected];
         if (item?.kind === "provider") {
           const choice = item.choice;
@@ -674,7 +715,15 @@ export class ProviderMenu {
             this.mode = "key";
             this.error = undefined;
           }
+          return null;
         }
+      }
+      if (key.name === "text" || key.name === "paste") {
+        const clean = sanitizeTerminalText((key.text ?? "").replace(/[\r\n\t]+/g, " "));
+        if (!clean) return null;
+        this.listQuery = graphemes(this.listQuery + clean).slice(0, 60).join("");
+        this.selected = 0;
+        this.error = undefined;
         return null;
       }
       if (key.name === "enter") {
@@ -807,6 +856,7 @@ export class ProviderMenu {
     if (this.mode === "list") {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
+      if (this.listQuery) addRow(`filter: ${this.listQuery}`, "muted");
       const rowWidth = Math.max(1, contentWidth - 2);
       items.forEach((item, index) => {
         const selected = index === this.selected;

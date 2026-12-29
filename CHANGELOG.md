@@ -4,6 +4,26 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Custom slash commands from project `.kern/commands/*.md` and user
+  `<config>/commands/*.md` prompt templates (optional `description:`
+  frontmatter, `$ARGUMENTS` substitution/append, project overrides user,
+  built-in names reserved, regular files capped at 64 KiB). Commands appear in
+  the slash palette, Tab completion and help, and run as normal prompts in TUI
+  and scrollback REPL.
+- Session search and preview in `/sessions`: last-message preview, type-to-
+  search across id/name/provider/model/workspace/date/preview, `/sessions
+  <query>` prefill, and Tab scope filter (`all` → `workspace` → recent 7 days).
+
+### Changed
+
+- `/provider` now opens with the active provider preselected and supports
+  type-to-filter by provider name (Backspace/Ctrl-U edit, Esc clears filter
+  before closing).
+
 ## [0.5.2] - 2026-12-30
 
 Kern 0.5.2 cleans up the minimal provider list by dropping the default model column.

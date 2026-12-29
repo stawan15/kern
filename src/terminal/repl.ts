@@ -12,6 +12,11 @@ import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort, Mode } from "../types.ts";
+import {
+  loadCustomCommands,
+  resolveCustomCommand,
+  type CustomCommand,
+} from "../custom-commands.ts";
 import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
 import type { Style } from "./style.ts";
 import {
@@ -111,6 +116,7 @@ export interface ReplCommandContext {
   err: (data: string) => void;
   clearConversation: () => Promise<void> | void;
   signal?: AbortSignal;
+  customCommands?: readonly CustomCommand[];
 }
 
 export type ReplCommandResult = "handled" | "exit" | "not-command";
@@ -138,7 +144,7 @@ export async function handleReplCommand(
     case "/quit":
       return "exit";
     case "/help":
-      out(formatReplHelp(style));
+      out(formatReplHelp(style, ctx.customCommands ?? []));
       return "handled";
     case "/clear":
       try {
@@ -372,6 +378,10 @@ export function replSigintAction(opts: {
 
 export async function runRepl(opts: ReplOptions): Promise<number> {
   const errorStyle = opts.errorStyle ?? opts.style;
+  const customCommands = await loadCustomCommands(
+    opts.runtime.cwd,
+    opts.runtime.store.root,
+  ).catch(() => []);
   const rl = readline.createInterface({
     input: process.stdin,
     output: process.stdout,
@@ -443,7 +453,16 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       continue;
     }
     lastSigint = 0;
-    if (trimmed.startsWith("/")) {
+    const custom =
+      trimmed.startsWith("/") ? resolveCustomCommand(trimmed, customCommands) : undefined;
+    if (custom && !custom.prompt) {
+      process.stderr.write(
+        formatError(`/${custom.command.name} expanded to an empty prompt`, errorStyle) + "\n",
+      );
+      prompt();
+      continue;
+    }
+    if (trimmed.startsWith("/") && !custom) {
       busy = true;
       controller = new AbortController();
       let result: ReplCommandResult;
@@ -457,6 +476,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
           err: (data) => process.stderr.write(data),
           clearConversation: () => clearReplConversation({ runtime: opts.runtime, agent: opts.agent }),
           signal: controller.signal,
+          customCommands,
         });
       } finally {
         busy = false;
@@ -474,11 +494,12 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       continue;
     }
 
+    const promptInput = custom ? custom.prompt : input;
     busy = true;
     controller = new AbortController();
     const renderer = new StreamRenderer(opts.style, (s) => process.stdout.write(s));
     try {
-      for await (const event of opts.agent.run(input, controller.signal)) {
+      for await (const event of opts.agent.run(promptInput, controller.signal)) {
         if (event.type === "text") {
           renderer.push(event.text);
         } else if (event.type === "tool") {
