@@ -8,9 +8,12 @@ welcome when they keep it small, readable and honest.
 - **Stack:** Bun + TypeScript strict ESM. Zero runtime dependencies; dev
   dependencies are limited to `typescript` and `@types/bun`. Do not add a
   runtime package without a clear reason and a plan note.
-- **Privacy:** no telemetry, update checks or hidden network calls. Outbound
-  requests are limited to the configured model provider, the opt-out OpenCode
-  Go quota lookup, and explicit model-list requests.
+- **Privacy:** no telemetry or hidden network calls. Outbound requests are
+  limited to the configured model provider, the opt-out OpenCode Go quota
+  lookup, explicit model-list requests, explicit or opt-in GitHub release
+  updates (`stawan15/kern` releases only, SHA-256 verified), and the opt-in
+  Second Brain API (`--brain`; loopback by default, HTTPS required for remote
+  with `KERN_BRAIN_ALLOW_REMOTE=1`).
 - **Secrets:** API keys come from environment variables, session-only menu
   entry, or the opt-in OS keychain (`--keychain`), and are never written to
   Kern config, session/export files, or logs. Session and export files are

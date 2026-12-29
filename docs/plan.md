@@ -1,4 +1,4 @@
-# Kern v0.1 — Plan
+# Kern — Plan
 
 ## What we are building
 **Kern** is a small, clean coding harness for the terminal. It takes a plain
@@ -118,7 +118,7 @@ Data flow:
 `CLI -> config -> Provider stream -> Agent loop -> tool registry -> events -> transcript renderer -> terminal`
 with every message also appended to an optional JSONL session.
 
-## Providers (v0.1)
+## Providers
 Preset profiles (all overridable via `--provider`, `--model`, `--base-url`):
 - **openai** — `OPENAI_API_KEY`, `https://api.openai.com/v1` (OpenAI-compatible)
 - **anthropic** — `ANTHROPIC_API_KEY`, native Messages API
@@ -425,7 +425,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   marked if a refresh fails, polling stops/clears when switching away, and
   `--no-usage`/`KERN_USAGE=0` disables the lookup.
 
-## Non-goals for v0.1
+## Non-goals for v0.1 baseline
 No MCP, extensions, skills, images, subagents inside the harness, multiple
 session tabs, configurable themes, permission prompt UI, general mouse
 interaction beyond wheel scrolling, streaming markdown AST, web UI, or

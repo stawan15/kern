@@ -18,6 +18,10 @@ import {
   type UpdateFetch,
 } from "../src/update.ts";
 
+const [CURRENT_MAJOR = 0, CURRENT_MINOR = 0] = VERSION.split(".").map(Number);
+const NEXT_VERSION = `${CURRENT_MAJOR}.${CURRENT_MINOR + 1}.0`;
+const NEXT_TAG = `v${NEXT_VERSION}`;
+
 function sha256(bytes: Uint8Array): string {
   return createHash("sha256").update(bytes).digest("hex");
 }
@@ -130,9 +134,9 @@ test("fetchLatestReleaseTag follows the latest-release redirect and validates ta
   const calls: Array<{ url: string; init?: RequestInit }> = [];
   const fetchImpl: UpdateFetch = async (url, init) => {
     calls.push({ url, init });
-    return redirectTo("v0.2.0");
+    return redirectTo(NEXT_TAG);
   };
-  expect(await fetchLatestReleaseTag({ fetchImpl })).toBe("v0.2.0");
+  expect(await fetchLatestReleaseTag({ fetchImpl })).toBe(NEXT_TAG);
   expect(calls).toHaveLength(1);
   expect(calls[0]?.url).toBe("https://github.com/stawan15/kern/releases/latest");
   expect(calls[0]?.init?.redirect).toBe("manual");
@@ -168,7 +172,7 @@ test("update request timeouts abort cleanly", async () => {
 
 test("update request timeouts cover stalled response bodies", async () => {
   const stalled: UpdateFetch = async (url, init) => {
-    if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+    if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         const signal = init?.signal;
@@ -222,7 +226,7 @@ test("runUpdate downloads, verifies, smoke-tests and atomically replaces the bin
     let smokeSeen = "";
     const fetchImpl: UpdateFetch = async (url) => {
       calls.push(url);
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       if (url.endsWith("/SHA256SUMS")) {
         return new Response(`${"0".repeat(64)}  kern-linux-x64\n${digest}  kern-darwin-arm64\n`, {
           status: 200,
@@ -248,15 +252,15 @@ test("runUpdate downloads, verifies, smoke-tests and atomically replaces the bin
         return { ok: true, output: `kern ${expectedVersion}` };
       },
     });
-    expect(result).toEqual({ status: "updated", from: VERSION, to: "0.2.0", path: executable });
+    expect(result).toEqual({ status: "updated", from: VERSION, to: NEXT_VERSION, path: executable });
     expect(calls).toEqual([
       "https://github.com/stawan15/kern/releases/latest",
-      "https://github.com/stawan15/kern/releases/download/v0.2.0/SHA256SUMS",
-      "https://github.com/stawan15/kern/releases/download/v0.2.0/kern-darwin-arm64",
+      `https://github.com/stawan15/kern/releases/download/${NEXT_TAG}/SHA256SUMS`,
+      `https://github.com/stawan15/kern/releases/download/${NEXT_TAG}/kern-darwin-arm64`,
     ]);
     expect(progress).toEqual([
       "checking for updates...",
-      "downloading kern 0.2.0 (kern-darwin-arm64)...",
+      `downloading kern ${NEXT_VERSION} (kern-darwin-arm64)...`,
       "verifying SHA-256...",
       "installing...",
     ]);
@@ -265,13 +269,13 @@ test("runUpdate downloads, verifies, smoke-tests and atomically replaces the bin
       expect((await fs.stat(executable)).mode & 0o777).toBe(0o755);
     }
     expect(smokeSeen.startsWith(dir)).toBe(true);
-    expect(smokeSeen.endsWith(":0.2.0")).toBe(true);
+    expect(smokeSeen.endsWith(`:${NEXT_VERSION}`)).toBe(true);
     expect(await fs.readdir(dir)).toEqual(["kern"]);
     expect(formatUpdateResult(result)).toBe(
-      `updated kern 0.1.0 -> 0.2.0 (${executable}); restart to use it`,
+      `updated kern ${VERSION} -> ${NEXT_VERSION} (${executable}); restart to use it`,
     );
     expect(updateResultLines(result)).toEqual([
-      "updated kern 0.1.0 -> 0.2.0",
+      `updated kern ${VERSION} -> ${NEXT_VERSION}`,
       "restart kern to use the new version",
     ]);
   } finally {
@@ -286,7 +290,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
     const assetBytes = new TextEncoder().encode("tampered");
     const goodHash = sha256(assetBytes);
     const makeFetch = (asset: Uint8Array, sumsHash: string): UpdateFetch => async (url) => {
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       if (url.endsWith("/SHA256SUMS")) {
         return new Response(`${sumsHash}  kern-darwin-arm64\n`, { status: 200 });
       }
@@ -311,7 +315,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
       runUpdate({
         ...base,
         fetchImpl: makeFetch(assetBytes, goodHash),
-        smokeTest: () => ({ ok: false, output: "kern 0.1.0" }),
+        smokeTest: () => ({ ok: false, output: `kern ${VERSION}` }),
       }),
     ).rejects.toThrow("failed smoke test");
     expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
@@ -321,7 +325,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
       runUpdate({
         ...base,
         fetchImpl: makeFetch(assetBytes, goodHash),
-        smokeTest: () => ({ ok: true, output: "kern 0.1.0" }),
+        smokeTest: () => ({ ok: true, output: `kern ${VERSION}` }),
       }),
     ).rejects.toThrow("failed smoke test");
     expect(await fs.readFile(executable, "utf8")).toBe("old-binary");
@@ -334,7 +338,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
     expect(await fs.readdir(dir)).toEqual(["kern"]);
 
     const headerTooLarge: UpdateFetch = async (url) => {
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       if (url.endsWith("/SHA256SUMS")) {
         return new Response(`${goodHash}  kern-darwin-arm64\n`, { status: 200 });
       }
@@ -347,7 +351,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
     expect(await fs.readdir(dir)).toEqual(["kern"]);
 
     const missingSums: UpdateFetch = async (url) => {
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       if (url.endsWith("/SHA256SUMS")) return new Response("bad  other-asset\n", { status: 200 });
       return new Response(assetBytes, { status: 200 });
     };
@@ -355,7 +359,7 @@ test("runUpdate rejects checksum mismatches, smoke-test failures and oversized a
       "SHA256SUMS has no entry",
     );
     const notFound: UpdateFetch = async (url) => {
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       return new Response("missing", { status: 404 });
     };
     await expect(runUpdate({ ...base, fetchImpl: notFound })).rejects.toThrow("HTTP 404");
@@ -398,7 +402,7 @@ test("runUpdate supports external cancellation signals", async () => {
       currentVersion: VERSION,
       fetchImpl: async () => {
         fetchCalls++;
-        return redirectTo("v0.2.0");
+        return redirectTo(NEXT_TAG);
       },
       platform: "darwin",
       arch: "arm64",
@@ -416,7 +420,7 @@ test("runUpdate supports external cancellation signals", async () => {
     const digest = sha256(assetBytes);
     const controller = new AbortController();
     const fetchImpl: UpdateFetch = async (url, init) => {
-      if (url.endsWith("/releases/latest")) return redirectTo("v0.2.0");
+      if (url.endsWith("/releases/latest")) return redirectTo(NEXT_TAG);
       if (url.endsWith("/SHA256SUMS")) {
         return new Response(`${digest}  kern-darwin-arm64\n`, { status: 200 });
       }
