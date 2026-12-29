@@ -25,15 +25,21 @@ test("ApprovalPromptModel maps keys and renders a compact borderless panel", () 
   expect(model.handleKey({ name: "text", text: "?" })).toBe("update");
   expect(model.handleKey({ name: "down" })).toBe("update");
 
-  const panel = model.renderPanel(60, plain);
+  const panel = model.renderPanel(80, plain);
   const text = panel.lines.join("\n");
   expect(text).toContain("Approve tool");
   expect(text).toContain("bash · bun test -- --runInBand");
   expect(panel.hint).toContain("approve all this turn");
+  expect(panel.hint).toContain("ctrl+c interrupt");
   expect(panel.lines[panel.focus]).toContain("bash");
   expect(text).not.toContain("┌");
   expect(text).not.toContain("│");
-  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(60);
+  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+
+  const narrow = model.renderPanel(40, plain);
+  expect(narrow.hint).toContain("n deny");
+  expect(narrow.hint).toContain("ctrl+c");
+  expect(displayWidth(narrow.hint)).toBeLessThanOrEqual(36);
 
   const long = new ApprovalPromptModel({
     name: "bash",

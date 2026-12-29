@@ -151,7 +151,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
           secrets,
         );
       }
-      agent.setProvider(nextProvider);
+      agent.setProvider(nextProvider, resolved.name);
       agent.setModel(resolved.model);
       if (created) {
         sessionBox.session = created;
@@ -408,6 +408,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(brainClient ? { brainClient } : {}),
       provider,
       model: cfg.provider.model,
+      ...(cfg.needsProviderSetup ? {} : { providerName: cfg.provider.name }),
       cwd: cfg.cwd,
       mode: cfg.mode,
       maxSteps: cfg.maxSteps,

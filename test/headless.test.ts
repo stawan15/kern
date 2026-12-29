@@ -162,3 +162,35 @@ test("runHeadless text mode sanitizes retry reasons on stderr", async () => {
   expect(err).toBe("retry 1/1 in 1ms (rate limit)\n");
   expect(err).not.toContain("\x1b");
 });
+
+test("runHeadless collapses multiline fallback reasons into one warning line", async () => {
+  let out = "";
+  let err = "";
+  const agent = makeAgent(async function* () {
+    yield {
+      type: "fallback",
+      name: "backup",
+      model: "b",
+      reason: "HTTP 500\nbad \x1b[31mline",
+    };
+    yield { type: "text", text: "recovered" };
+    yield {
+      type: "turn_end",
+      durationMs: 1,
+      tools: 0,
+      usage: {},
+      steps: 1,
+      text: "recovered",
+    };
+  });
+  const code = await runHeadless({
+    agent,
+    prompt: "hi",
+    toolStyle: plain,
+    out: { write: (text) => (out += text) },
+    err: { write: (text) => (err += text) },
+  });
+  expect(code).toBe(0);
+  expect(out).toBe("recovered\n");
+  expect(err).toBe("fallback -> backup/b (HTTP 500 bad line)\n");
+});

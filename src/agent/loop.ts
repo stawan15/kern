@@ -99,8 +99,44 @@ export interface AgentOptions {
   brainClient?: BrainClient;
   /** Optional fallback provider/model tried when the primary fails before output. */
   fallback?: AgentFallback;
+  /** Resolved primary provider name (for fallback target comparisons). */
+  providerName?: string;
   /** Ask-mode approval callback for write/edit/bash. */
   approveTool?: ToolApprover;
+}
+
+const MAX_SNAPSHOT_BYTES = 2 * 1024 * 1024;
+
+async function readSnapshotFile(full: string): Promise<FileSnapshot | undefined> {
+  let handle: fs.FileHandle | undefined;
+  try {
+    handle = await fs.open(full, "r");
+    const stat = await handle.stat();
+    if (!stat.isFile()) return undefined;
+    const cap = MAX_SNAPSHOT_BYTES + 1;
+    const chunks: Buffer[] = [];
+    const buffer = Buffer.alloc(8192);
+    let total = 0;
+    for (;;) {
+      const toRead = Math.min(buffer.length, cap - total);
+      if (toRead <= 0) break;
+      const { bytesRead } = await handle.read(buffer, 0, toRead, null);
+      if (bytesRead === 0) break;
+      total += bytesRead;
+      if (total > MAX_SNAPSHOT_BYTES) return undefined;
+      chunks.push(Buffer.from(buffer.subarray(0, bytesRead)));
+    }
+    return {
+      existed: true,
+      content: Buffer.concat(chunks, total),
+      mode: stat.mode & 0o777,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { existed: false };
+    return undefined;
+  } finally {
+    await handle?.close().catch(() => {});
+  }
 }
 
 export interface AgentFallback {
@@ -187,6 +223,7 @@ export class Agent {
   private sessionId?: string;
   private mode: Mode;
   private model: string;
+  private providerName: string;
   private effort?: Effort;
   private systemPrompt: string;
   private allowSensitive: boolean;
@@ -209,6 +246,7 @@ export class Agent {
     this.sessionId = opts.sessionId;
     this.mode = opts.mode;
     this.model = opts.model;
+    this.providerName = opts.providerName ?? "";
     this.effort = opts.effort;
     this.allowSensitive = opts.allowSensitive ?? false;
     this.bashSandbox = opts.bashSandbox ?? false;
@@ -261,6 +299,21 @@ export class Agent {
   setModel(model: string): void {
     const trimmed = model.trim();
     if (trimmed) this.model = trimmed;
+    this.clearFallbackIfActive();
+  }
+
+  private fallbackMatchesPrimary(fallback: AgentFallback): boolean {
+    return (
+      this.providerName.length > 0 &&
+      fallback.name === this.providerName &&
+      fallback.model === this.model
+    );
+  }
+
+  private clearFallbackIfActive(): void {
+    if (this.fallback && this.fallbackMatchesPrimary(this.fallback)) {
+      this.fallback = undefined;
+    }
   }
 
   setEffort(effort?: Effort): void {
@@ -271,8 +324,10 @@ export class Agent {
     return this.effort;
   }
 
-  setProvider(provider: Provider): void {
+  setProvider(provider: Provider, providerName?: string): void {
     this.opts.provider = provider;
+    if (providerName !== undefined) this.providerName = providerName;
+    this.clearFallbackIfActive();
   }
 
   setFallback(fallback?: AgentFallback): void {
@@ -437,16 +492,7 @@ export class Agent {
     if (isSensitivePath(rel) && !this.allowSensitive) return undefined;
     try {
       const full = await resolveWorkspacePath(this.opts.cwd, rel);
-      try {
-        const stat = await fs.stat(full);
-        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return undefined;
-        const content = await fs.readFile(full);
-        if (content.length > 2 * 1024 * 1024) return undefined;
-        return { existed: true, content, mode: stat.mode & 0o777 };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return { existed: false };
-        return undefined;
-      }
+      return await readSnapshotFile(full);
     } catch {
       return undefined;
     }
@@ -454,7 +500,7 @@ export class Agent {
 
   private async captureUndo(
     args: Record<string, unknown>,
-  ): Promise<{ rel: string; existed: boolean; content?: Buffer; mode?: number } | undefined> {
+  ): Promise<(FileSnapshot & { rel: string }) | undefined> {
     if (this.mode === "plan" || typeof args.path !== "string") return undefined;
     try {
       const full = await resolveWorkspacePath(this.opts.cwd, args.path);
@@ -462,21 +508,9 @@ export class Agent {
       const rel = path.relative(root, full).split(path.sep).join("/");
       if (!rel || rel.startsWith("..")) return undefined;
       if (isSensitivePath(rel) && !this.allowSensitive) return undefined;
-      try {
-        const stat = await fs.stat(full);
-        if (!stat.isFile() || stat.size > 2 * 1024 * 1024) return undefined;
-        const content = await fs.readFile(full);
-        if (content.length > 2 * 1024 * 1024) return undefined;
-        return {
-          rel,
-          existed: true,
-          content,
-          mode: stat.mode & 0o777,
-        };
-      } catch (error) {
-        if ((error as NodeJS.ErrnoException).code === "ENOENT") return { rel, existed: false };
-        return undefined;
-      }
+      const state = await readSnapshotFile(full);
+      if (!state) return undefined;
+      return { rel, ...state };
     } catch {
       return undefined;
     }
@@ -664,6 +698,7 @@ export class Agent {
     this.messages.push(user);
     await this.persist(user);
     let usingFallbackForTurn = false;
+    let fallbackCause: string | undefined;
 
     while (steps < this.maxSteps) {
       if (signal?.aborted) {
@@ -679,7 +714,11 @@ export class Agent {
         attempts.push({ provider: fallback.provider, model: fallback.model, fallback });
       } else {
         attempts.push({ provider: this.opts.provider, model: this.model });
-        if (fallback && !(fallback.provider === this.opts.provider && fallback.model === this.model)) {
+        if (
+          fallback &&
+          !this.fallbackMatchesPrimary(fallback) &&
+          !(fallback.provider === this.opts.provider && fallback.model === this.model)
+        ) {
           attempts.push({ provider: fallback.provider, model: fallback.model, fallback });
         }
       }
@@ -720,6 +759,9 @@ export class Agent {
               mergeUsage(attemptUsage, event.usage);
             }
           }
+          if (stepText.trim().length === 0 && calls.length === 0) {
+            throw new Error("provider returned no content");
+          }
           mergeUsage(usage, attemptUsage);
           stepSucceeded = true;
           if (attempt.fallback) usingFallbackForTurn = true;
@@ -738,10 +780,12 @@ export class Agent {
             attempts.length > 1;
           if (canFallback) {
             primaryFailure = message;
+            fallbackCause = message;
             continue;
           }
+          const primaryReason = primaryFailure ?? fallbackCause;
           const finalMessage = attempt.fallback
-            ? `fallback ${attempt.fallback.name}/${attempt.fallback.model} failed: ${message}${primaryFailure ? `; primary failed: ${primaryFailure}` : ""}`
+            ? `fallback ${attempt.fallback.name}/${attempt.fallback.model} failed: ${message}${primaryReason ? `; primary failed: ${primaryReason}` : ""}`
             : message;
           yield { type: "error", message: finalMessage };
           return;
@@ -754,11 +798,6 @@ export class Agent {
 
       if (signal?.aborted) {
         yield { type: "error", message: "interrupted" };
-        return;
-      }
-
-      if (stepText.trim().length === 0 && calls.length === 0) {
-        yield { type: "error", message: "provider returned no content" };
         return;
       }
 
@@ -941,18 +980,20 @@ export class Agent {
         toolCount++;
         const previousChange = snapshot ? this.changes.get(snapshot.rel) : undefined;
         await this.recordChange(call.name, args, result);
-        if (snapshot && !result.isError && (call.name === "write" || call.name === "edit")) {
-          const after = await this.captureCurrentState(snapshot.rel);
-          const nextChange = this.changes.get(snapshot.rel);
-          this.undoStack.push({
-            ...snapshot,
-            tool: call.name,
-            ...(after ? { after } : {}),
-            ...(previousChange ? { previousChange } : {}),
-            ...(nextChange ? { nextChange: { ...nextChange } } : {}),
-          });
+        if (!result.isError && (call.name === "write" || call.name === "edit")) {
           this.redoStack.length = 0;
-          if (this.undoStack.length > 50) this.undoStack.shift();
+          if (snapshot) {
+            const after = await this.captureCurrentState(snapshot.rel);
+            const nextChange = this.changes.get(snapshot.rel);
+            this.undoStack.push({
+              ...snapshot,
+              tool: call.name,
+              ...(after ? { after } : {}),
+              ...(previousChange ? { previousChange } : {}),
+              ...(nextChange ? { nextChange: { ...nextChange } } : {}),
+            });
+            if (this.undoStack.length > 50) this.undoStack.shift();
+          }
         }
         const toolMessage: ToolMessage = {
           role: "tool",

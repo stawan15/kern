@@ -314,7 +314,7 @@ test("buildRuntimeConfig resolves fallback from flag/env, validates and supports
       { ...env, ANTHROPIC_API_KEY: "" },
       "/tmp",
     ),
-  ).toThrow("missing ANTHROPIC_API_KEY");
+  ).toThrow("fallback: missing ANTHROPIC_API_KEY");
   expect(() =>
     buildRuntimeConfig(
       parseArgs(["--provider", "openai", "--model", "gpt-primary", "--fallback", "anthropic/"]),

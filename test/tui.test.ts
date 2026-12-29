@@ -44,6 +44,7 @@ import {
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
 import { SessionMenu } from "../src/terminal/session-menu.ts";
+import { ApprovalPromptModel } from "../src/terminal/approval-prompt.ts";
 import type { Effort, Mode } from "../src/types.ts";
 import { buildSideBySideDiff } from "../src/tools/diff.ts";
 import type { UsageSnapshot } from "../src/usage.ts";
@@ -806,7 +807,7 @@ test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   expect(paletteText).toContain("/model");
   expect(paletteText).toContain("pick or set model id");
   expect(paletteText).toContain("/mode");
-  expect(paletteText).toContain("show or set mode: auto or plan");
+  expect(paletteText).toContain("show or set mode: auto, plan or ask");
   expect(paletteText).toMatch(/\n {4}\/model\s+pick or set model id/);
   const modelRow = frame.lines.find((line) => line.includes("pick or set model id"));
   expect(modelRow).toBeDefined();
@@ -2574,6 +2575,35 @@ test("runTuiCommand handles /redo and /fallback with validation", async () => {
   expect(lastErrorMessage(noFallback.model)).toBe("fallback is not available");
 });
 
+test("renderTuiFrame approval hint keeps deny and ctrl+c at 40 columns", () => {
+  const panel = new ApprovalPromptModel({
+    name: "write",
+    target: "a.txt",
+    args: { path: "a.txt" },
+  }).renderPanel(40, plain);
+  const model = new TuiModel();
+  model.busy = true;
+  model.activeTool = { name: "write", target: "a.txt" };
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      width: 40,
+      height: 16,
+      menu: {
+        lines: panel.lines,
+        hint: panel.hint,
+        focus: panel.focus,
+        label: "approval",
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("Approve tool");
+  expect(text).toContain("> approval");
+  expect(text).toContain("n deny");
+  expect(text).toContain("ctrl+c");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
+});
+
 test("renderTuiFrame shows approval menu label and key hint while busy", () => {
   const model = new TuiModel();
   model.busy = true;
@@ -2608,7 +2638,7 @@ test("applyTurnEvent shows a fallback notice and status includes checkpoints/fal
   expect(notice).toMatchObject({ kind: "notice", title: "Fallback", tone: "warn" });
   if (notice?.kind === "notice") {
     expect(notice.lines.join("\n")).toContain("primary failed: HTTP 429");
-    expect(notice.lines.join("\n")).toContain("using backup/b-model");
+    expect(notice.lines.join("\n")).toContain("trying backup/b-model");
     expect(notice.lines.join("\n")).not.toContain("\x1b");
   }
   const h = makeCommandContext();

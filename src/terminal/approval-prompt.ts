@@ -1,6 +1,6 @@
 import type { ToolApprovalRequest } from "../types.ts";
 import { sanitizeTerminalText } from "../util/format.ts";
-import { wrapAnsiLine } from "./ansi.ts";
+import { displayWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import type { Style } from "./style.ts";
 
 export interface ApprovalKey {
@@ -55,11 +55,19 @@ export class ApprovalPromptModel {
         }
       }
     }
-    return {
-      lines,
-      hint: "y/enter approve · a approve all this turn · n/esc deny",
-      focus,
-    };
+    const available = Math.max(1, cols - 4);
+    const wide = "y/enter approve · a approve all this turn · n/esc deny · ctrl+c interrupt";
+    const medium = "y/enter approve · a all this turn · n/esc deny · ctrl+c interrupt";
+    const narrow = "y approve · a all · n deny · ctrl+c";
+    const hint =
+      displayWidth(wide) <= available
+        ? wide
+        : displayWidth(medium) <= available
+          ? medium
+          : displayWidth(narrow) <= available
+            ? narrow
+            : truncateToWidth(narrow, available);
+    return { lines, hint, focus };
   }
 }
 

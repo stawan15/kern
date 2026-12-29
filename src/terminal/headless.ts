@@ -4,6 +4,7 @@ import type { RetryInfo, Usage } from "../types.ts";
 import { errorMessage, formatRetryNotice, sanitizeTerminalText } from "../util/format.ts";
 import type { Style } from "./style.ts";
 import { formatError, formatToolLine } from "./transcript.ts";
+import { formatFallbackReason } from "../fallback.ts";
 
 export interface HeadlessOptions {
   agent: Agent;
@@ -65,7 +66,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       } else if (event.type === "fallback") {
         if (!json) {
           opts.err.write(
-            `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${sanitizeTerminalText(event.reason)})\n`,
+            `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${formatFallbackReason(event.reason)})\n`,
           );
         }
       } else if (event.type === "error") {

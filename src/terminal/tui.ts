@@ -52,6 +52,7 @@ import type { ToolDiff } from "../tools/diff.ts";
 import { renderSideBySideDiff } from "./diff-view.ts";
 import { commandCatalog, completeCommand, TUI_COMMANDS, type TuiCommand } from "./commands.ts";
 import { loadCustomCommands, resolveCustomCommand, customCommandRows } from "../custom-commands.ts";
+import { formatFallbackReason } from "../fallback.ts";
 
 export interface TuiHeaderInfo {
   version: string;
@@ -705,8 +706,8 @@ export function applyTurnEvent(
       model.addNotice({
         title: "Fallback",
         lines: [
-          `primary failed: ${sanitizeTerminalText(event.reason)}`,
-          `using ${event.name}/${event.model} for the rest of this turn`,
+          `primary failed: ${formatFallbackReason(event.reason)}`,
+          `trying ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} for the rest of this turn`,
         ],
         footer: "configure fallback with --fallback or /fallback",
         tone: "warn",

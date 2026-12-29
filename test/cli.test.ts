@@ -18,7 +18,7 @@ interface MockRequest {
 
 let server: ReturnType<typeof Bun.serve>;
 let requests: MockRequest[] = [];
-let mode: "text" | "tool" | "env" = "text";
+let mode: "text" | "tool" | "env" | "echo-auth" | "multi" = "text";
 let transientFailures = 0;
 let baseUrl = "";
 let tmpRoot = "";
@@ -55,6 +55,50 @@ beforeAll(async () => {
       }
       const messages = (body.messages ?? []) as Array<Record<string, unknown>>;
       const isAnthropic = url.pathname.endsWith("/messages");
+
+      if (mode === "echo-auth") {
+        return sse([
+          {
+            choices: [
+              { delta: { content: `AUTH:${request.headers.get("authorization") ?? ""}` } },
+            ],
+          },
+          "[DONE]",
+        ]);
+      }
+
+      if (mode === "multi" && messages.at(-1)?.role === "user") {
+        return sse([
+          { choices: [{ delta: { content: "Working on two files..." } }] },
+          {
+            choices: [
+              {
+                delta: {
+                  tool_calls: [
+                    {
+                      index: 0,
+                      id: "multi_1",
+                      function: {
+                        name: "write",
+                        arguments: JSON.stringify({ path: "one.txt", content: "one\n" }),
+                      },
+                    },
+                    {
+                      index: 1,
+                      id: "multi_2",
+                      function: {
+                        name: "write",
+                        arguments: JSON.stringify({ path: "two.txt", content: "two\n" }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          "[DONE]",
+        ]);
+      }
 
       if (mode === "env") {
         const last = messages.at(-1);
@@ -678,6 +722,67 @@ describe("CLI", () => {
     }
   });
 
+  test("startup fallback key joins session redaction", async () => {
+    requests = [];
+    mode = "echo-auth";
+    let primaryHits = 0;
+    const failing = Bun.serve({
+      port: 0,
+      fetch() {
+        primaryHits++;
+        return new Response("primary down", { status: 503 });
+      },
+    });
+    try {
+      const configDir = path.join(tmpRoot, "config-fallback-redaction");
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(
+        path.join(configDir, "providers.json"),
+        JSON.stringify({
+          backup: {
+            baseUrl,
+            apiKeyEnv: "BACKUP_KEY",
+            defaultModel: "mock-model",
+          },
+        }),
+      );
+      const result = await runCli(
+        [
+          "-p",
+          "hello",
+          "--provider",
+          "custom",
+          "--base-url",
+          `http://127.0.0.1:${failing.port}/v1`,
+          "--model",
+          "mock-model",
+          "--fallback",
+          "backup",
+        ],
+        {
+          env: {
+            KERN_API_KEY: "primary-key",
+            BACKUP_KEY: "backup-key",
+            KERN_MAX_RETRIES: "0",
+            NO_COLOR: "1",
+            KERN_CONFIG_DIR: configDir,
+          },
+        },
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toContain("AUTH:Bearer backup-key");
+      expect(primaryHits).toBe(1);
+      const sessionDir = path.join(configDir, "sessions");
+      const files = (await fs.readdir(sessionDir)).filter((name) => name.endsWith(".jsonl"));
+      expect(files).toHaveLength(1);
+      const text = await fs.readFile(path.join(sessionDir, files[0]!), "utf8");
+      expect(text).not.toContain("backup-key");
+      expect(text).toContain("[REDACTED]");
+    } finally {
+      failing.stop(true);
+    }
+  });
+
   test("anthropic provider streams via native messages API", async () => {
     requests = [];
     mode = "text";
@@ -911,6 +1016,25 @@ describe("CLI", () => {
     expect(denied.stdout).toContain("Permission denied");
     await expect(fs.stat(path.join(deniedWorkspace, "note.txt"))).rejects.toThrow();
     expect(requests).toHaveLength(2);
+
+    requests = [];
+    mode = "multi";
+    const multiWorkspace = path.join(tmpRoot, "ws-repl-ask-multi");
+    await fs.mkdir(multiWorkspace, { recursive: true });
+    const multi = await runCli([...baseArgs(), "--mode", "ask"], {
+      cwd: multiWorkspace,
+      env: {
+        KERN_API_KEY: "kern-secret-key",
+        NO_COLOR: "1",
+        KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl-ask-multi"),
+      },
+      stdin: "write two files\na\n/exit\n",
+    });
+    expect(multi.code).toBe(0);
+    expect(multi.stdout.split("allow write:").length - 1).toBe(1);
+    expect(await fs.readFile(path.join(multiWorkspace, "one.txt"), "utf8")).toBe("one\n");
+    expect(await fs.readFile(path.join(multiWorkspace, "two.txt"), "utf8")).toBe("two\n");
+    expect(multi.stdout).not.toMatch(/[^\x20-\x7e\n]/);
 
     const headless = await runCli(["-p", "hi", "--mode", "ask", ...baseArgs()], {
       env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1" },

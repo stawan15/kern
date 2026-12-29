@@ -404,7 +404,7 @@ describe("tool, receipt and banner lines", () => {
         "  /help    show this help",
         "  /mode    show or set mode: auto, plan or ask",
         "  /fallback show or set fallback provider/model for this run",
-        "  /status  show mode, model, session, messages and context estimate",
+        "  /status  show mode, model, session, context, checkpoints/fallback",
         "  /diff    show files changed by write/edit this session",
         "  /export  export the transcript as markdown inside the workspace",
         "  /undo    restore files from checkpoints before write/edit",

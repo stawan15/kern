@@ -17,6 +17,7 @@ import {
   resolveCustomCommand,
   type CustomCommand,
 } from "../custom-commands.ts";
+import { formatFallbackReason } from "../fallback.ts";
 import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
 import type { Style } from "./style.ts";
 import {
@@ -228,7 +229,7 @@ export async function handleReplCommand(
       ];
       if (agent.getUndoCount && agent.getRedoCount) {
         lines.push(
-          `checkpoints: ${agent.getUndoCount()} undo · ${agent.getRedoCount()} redo (write/edit only; bash not tracked)`,
+          `checkpoints: ${agent.getUndoCount()} undo | ${agent.getRedoCount()} redo (write/edit only; bash not tracked)`,
         );
       }
       const fallback = agent.getFallback?.();
@@ -448,6 +449,16 @@ export function replSigintAction(opts: {
   return { action: "hint", lastSigint: opts.now };
 }
 
+export type ReplApprovalChoice = "approve" | "all" | "deny";
+
+/** Parses a plain-REPL ask-mode approval answer (default deny). */
+export function parseReplApprovalChoice(answer: string): ReplApprovalChoice {
+  const choice = answer.trim().toLowerCase();
+  if (choice === "y" || choice === "yes") return "approve";
+  if (choice === "a" || choice === "all") return "all";
+  return "deny";
+}
+
 export async function runRepl(opts: ReplOptions): Promise<number> {
   const errorStyle = opts.errorStyle ?? opts.style;
   const customCommands = await loadCustomCommands(
@@ -470,6 +481,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
   let lineWaiter: ((line: string | null) => void) | undefined;
 
   const waitNextLine = (signal?: AbortSignal): Promise<string | null> => {
+    if (signal?.aborted) return Promise.reject(new Error("approval interrupted"));
     if (queuedLines.length > 0) return Promise.resolve(queuedLines.shift()!);
     if (closed) return Promise.resolve(null);
     return new Promise<string | null>((resolve, reject) => {
@@ -547,14 +559,14 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     const detail = rawDetail.length > 160 ? `${rawDetail.slice(0, 160)}...` : rawDetail;
     process.stdout.write(
       opts.style.warn(
-        `allow ${sanitizeTerminalText(request.name)}: ${detail}? [y] yes · [a] all this turn · [N] no `,
+        `allow ${sanitizeTerminalText(request.name)}: ${detail}? [y] yes | [a] all this turn | [N] no `,
       ),
     );
     const answer = await waitNextLine(signal);
     if (answer === null) return false;
-    const choice = answer.trim().toLowerCase();
-    if (choice === "y" || choice === "yes") return true;
-    if (choice === "a" || choice === "all") {
+    const choice = parseReplApprovalChoice(answer);
+    if (choice === "approve") return true;
+    if (choice === "all") {
       allowAllThisTurn = true;
       return true;
     }
@@ -647,7 +659,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
           renderer.finish();
           process.stdout.write(
             opts.style.warn(
-              `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${sanitizeTerminalText(event.reason)})`,
+              `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${formatFallbackReason(event.reason)})`,
             ) + "\n",
           );
         } else if (event.type === "tool") {

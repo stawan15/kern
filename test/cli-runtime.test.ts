@@ -21,11 +21,13 @@ function fakeAgent() {
     models: [] as string[],
     sessions: [] as Array<string | undefined>,
     sessionIds: [] as Array<string | undefined>,
+    providerNames: [] as Array<string | undefined>,
     fallbacks: [] as Array<string | undefined>,
   };
   const agent = {
-    setProvider: () => {
+    setProvider: (_provider?: unknown, name?: string) => {
       calls.providers++;
+      calls.providerNames.push(name);
     },
     setModel: (model: string) => {
       calls.models.push(model);
@@ -90,6 +92,7 @@ test("createCliRuntime connects with a session key, creates a session lazily and
     const switched = await runtime.switchProvider!("openai");
     expect(switched).toEqual({ provider: "openai", model: "forced-model" });
     expect(calls.providers).toBe(1);
+    expect(calls.providerNames).toEqual(["openai"]);
     expect(calls.models).toEqual(["forced-model"]);
     const session = sessionBox.session;
     expect(session).toBeDefined();

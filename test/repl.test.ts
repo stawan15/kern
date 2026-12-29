@@ -7,6 +7,7 @@ import { createStyle } from "../src/terminal/style.ts";
 import {
   clearReplConversation,
   handleReplCommand,
+  parseReplApprovalChoice,
   replSigintAction,
   type ReplCommandContext,
   type ReplRuntime,
@@ -487,6 +488,17 @@ test("handleReplCommand /status shows checkpoints and fallback when available", 
   h.ctx.agent.getRedoCount = () => 1;
   h.ctx.agent.getFallback = () => ({ name: "backup", model: "b-model" });
   await handleReplCommand("/status", h.ctx);
-  expect(h.text()).toContain("checkpoints: 3 undo · 1 redo (write/edit only; bash not tracked)");
+  expect(h.text()).toContain("checkpoints: 3 undo | 1 redo (write/edit only; bash not tracked)");
   expect(h.text()).toContain("fallback: backup/b-model");
+});
+
+test("parseReplApprovalChoice approves y/a and denies blanks or anything else", () => {
+  expect(parseReplApprovalChoice("y")).toBe("approve");
+  expect(parseReplApprovalChoice(" YES ")).toBe("approve");
+  expect(parseReplApprovalChoice("a")).toBe("all");
+  expect(parseReplApprovalChoice("all")).toBe("all");
+  expect(parseReplApprovalChoice("")).toBe("deny");
+  expect(parseReplApprovalChoice("n")).toBe("deny");
+  expect(parseReplApprovalChoice("no")).toBe("deny");
+  expect(parseReplApprovalChoice("maybe")).toBe("deny");
 });

@@ -463,7 +463,7 @@ export function formatReplHelp(
     row("/help", "show this help"),
     row("/mode", "show or set mode: auto, plan or ask"),
     row("/fallback", "show or set fallback provider/model for this run"),
-    row("/status", "show mode, model, session, messages and context estimate"),
+    row("/status", "show mode, model, session, context, checkpoints/fallback"),
     row("/diff", "show files changed by write/edit this session"),
     row("/export", "export the transcript as markdown inside the workspace"),
     row("/undo", "restore files from checkpoints before write/edit"),

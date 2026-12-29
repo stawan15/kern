@@ -282,7 +282,7 @@ Options:
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --fallback <spec>    fallback provider[/model] if the primary fails before output
                        (env KERN_FALLBACK; use "off" to disable)
-  --mode <mode>        auto (default: tools run) or plan (read-only)
+  --mode <mode>        auto (default), plan (read-only) or ask (approve write/edit/bash)
   -p, --print <text>   run one prompt without the interactive REPL
   -c, --continue       resume the latest session for this workspace
   --session <id>       resume a specific session id

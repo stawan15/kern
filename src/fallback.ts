@@ -6,6 +6,7 @@ import {
 } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
 import type { Provider } from "./types.ts";
+import { sanitizeTerminalText } from "./util/format.ts";
 
 export interface FallbackSpec {
   provider: string;
@@ -76,4 +77,10 @@ export function resolveFallback(
 
 export function formatFallback(fallback: { name: string; model: string }): string {
   return `${fallback.name}/${fallback.model}`;
+}
+
+/** Collapses provider error text for one-line fallback warnings/notices. */
+export function formatFallbackReason(reason: string): string {
+  const clean = sanitizeTerminalText(reason).replace(/\s+/g, " ").trim();
+  return clean || "primary provider failed";
 }

@@ -134,11 +134,16 @@ export function buildRuntimeConfig(
   const fallbackInput = options.fallback ?? env.KERN_FALLBACK;
   let fallback: ResolvedFallback | undefined;
   if (fallbackInput !== undefined) {
-    fallback = resolveFallback(fallbackInput, {
-      env,
-      customProviders,
-      modelOverrides,
-    });
+    try {
+      fallback = resolveFallback(fallbackInput, {
+        env,
+        customProviders,
+        modelOverrides,
+      });
+    } catch (error) {
+      if (error instanceof ConfigError) throw new ConfigError(`fallback: ${error.message}`);
+      throw error;
+    }
     if (
       fallback &&
       !needsProviderSetup &&

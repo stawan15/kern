@@ -1652,3 +1652,269 @@ test("ask mode denies mutating tools when no approver is attached", async () => 
   expect(message?.isError).toBe(true);
   expect(message?.content).toContain("ask mode requires interactive approval");
 });
+
+test("agent fails over on empty primary responses and reports empty/broken fallbacks", async () => {
+  const primary = new ScriptedProvider([{ events: [] }]);
+  const fallback = new ScriptedProvider([{ events: [{ type: "text", text: "recovered" }] }]);
+  const agent = new Agent({
+    provider: primary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: fallback },
+  });
+  const events = await collect(agent, "go");
+  expect(events[0]).toEqual({
+    type: "fallback",
+    name: "backup",
+    model: "b",
+    reason: "provider returned no content",
+  });
+  expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "recovered" });
+
+  const emptyPrimary = new ScriptedProvider([{ events: [] }]);
+  const emptyFallback = new ScriptedProvider([{ events: [] }]);
+  const bothEmpty = new Agent({
+    provider: emptyPrimary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: emptyFallback },
+  });
+  const failed = await collect(bothEmpty, "go");
+  expect(failed.map((event) => event.type)).toEqual(["fallback", "error"]);
+  expect(failed[1]).toEqual({
+    type: "error",
+    message:
+      "fallback backup/b failed: provider returned no content; primary failed: provider returned no content",
+  });
+
+  let fallbackCalls = 0;
+  const toolThenError: Provider = {
+    id: "tool-then-error",
+    async *stream() {
+      yield {
+        type: "tool_call",
+        call: { id: "t1", name: "write", arguments: JSON.stringify({ path: "x.txt", content: "x" }) },
+      };
+      throw new Error("stream died after tool call");
+    },
+  };
+  const afterTool = new Agent({
+    provider: toolThenError,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: {
+      name: "backup",
+      model: "b",
+      provider: {
+        id: "backup",
+        async *stream() {
+          fallbackCalls++;
+          yield { type: "text", text: "wrong" };
+        },
+      },
+    },
+  });
+  const afterToolEvents = await collect(afterTool, "go");
+  expect(afterToolEvents.some((event) => event.type === "fallback")).toBe(false);
+  expect(afterToolEvents.at(-1)).toEqual({
+    type: "error",
+    message: "stream died after tool call",
+  });
+  expect(fallbackCalls).toBe(0);
+  await expect(fs.stat(path.join(workspace, "x.txt"))).rejects.toThrow();
+});
+
+test("sticky fallback failure on a later step reports both reasons", async () => {
+  const primary = new ScriptedProvider([{ events: [], error: "primary down" }]);
+  const fallback = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "f1",
+            name: "write",
+            arguments: JSON.stringify({ path: "later.txt", content: "ok\n" }),
+          },
+        },
+      ],
+    },
+    { events: [], error: "later failure" },
+  ]);
+  const agent = new Agent({
+    provider: primary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: fallback },
+  });
+  const events = await collect(agent, "go");
+  expect(events.some((event) => event.type === "turn_end")).toBe(false);
+  expect(events.at(-1)).toEqual({
+    type: "error",
+    message: "fallback backup/b failed: later failure; primary failed: primary down",
+  });
+  expect(await fs.readFile(path.join(workspace, "later.txt"), "utf8")).toBe("ok\n");
+});
+
+test("agent clears fallback when primary switches to the same provider/model", async () => {
+  const fallbackProvider: Provider = {
+    id: "fallback",
+    async *stream() {
+      yield { type: "text", text: "fallback" };
+    },
+  };
+  const primary: Provider = { id: "primary", async *stream() {} };
+  const make = () =>
+    new Agent({
+      provider: primary,
+      providerName: "openai",
+      model: "base-model",
+      cwd: workspace,
+      mode: "auto",
+      fallback: { name: "backup", model: "backup-model", provider: fallbackProvider },
+    });
+
+  const byModel = make();
+  byModel.setModel("base-2");
+  expect(byModel.getFallback()).toEqual({ name: "backup", model: "backup-model" });
+  byModel.setProvider({ id: "backup", async *stream() {} }, "backup");
+  expect(byModel.getFallback()).toEqual({ name: "backup", model: "backup-model" });
+  byModel.setModel("backup-model");
+  expect(byModel.getFallback()).toBeUndefined();
+
+  const byProvider = make();
+  byProvider.setProvider({ id: "backup", async *stream() {} }, "backup");
+  expect(byProvider.getFallback()).toEqual({ name: "backup", model: "backup-model" });
+  byProvider.setModel("backup-model");
+  expect(byProvider.getFallback()).toBeUndefined();
+
+  const sameProviderModel = new Agent({
+    provider: primary,
+    providerName: "openai",
+    model: "m1",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "openai", model: "m2", provider: fallbackProvider },
+  });
+  sameProviderModel.setModel("m2");
+  expect(sameProviderModel.getFallback()).toBeUndefined();
+});
+
+test("successful write clears redo even when the prior snapshot is unavailable", async () => {
+  const file = path.join(workspace, "redo-big.txt");
+  await fs.writeFile(file, "orig\n");
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "c1",
+            name: "write",
+            arguments: JSON.stringify({ path: "redo-big.txt", content: "v1\n" }),
+          },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "first" }] },
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "c2",
+            name: "write",
+            arguments: JSON.stringify({ path: "redo-big.txt", content: "v2\n" }),
+          },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "second" }] },
+  ]);
+  const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+  await collect(agent, "first write");
+  expect(await fs.readFile(file, "utf8")).toBe("v1\n");
+  await agent.undo();
+  expect(agent.getRedoCount()).toBe(1);
+  expect(await fs.readFile(file, "utf8")).toBe("orig\n");
+  // Simulate a large pre-existing file so the next write has no undo snapshot.
+  await fs.writeFile(file, Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
+  await collect(agent, "second write");
+  expect(await fs.readFile(file, "utf8")).toBe("v2\n");
+  expect(agent.getUndoCount()).toBe(0);
+  expect(agent.getRedoCount()).toBe(0);
+  await expect(agent.redo()).rejects.toThrow("nothing to redo");
+});
+
+test("redo rejects sensitive paths when sensitive access is disabled", async () => {
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "c1", name: "write", arguments: JSON.stringify({ path: ".env", content: "S=1\n" }) },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "done" }] },
+  ]);
+  const agent = new Agent({
+    provider,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    allowSensitive: true,
+  });
+  await collect(agent, "write env");
+  await agent.undo();
+  expect(agent.getRedoCount()).toBe(1);
+  agent.setAllowSensitive(false);
+  await expect(agent.redo()).rejects.toThrow("sensitive path");
+  expect(agent.getRedoCount()).toBe(1);
+  expect(agent.getUndoCount()).toBe(0);
+  agent.setAllowSensitive(true);
+  expect(await agent.redo()).toEqual({ restored: [".env"], remaining: 0 });
+  expect(await fs.readFile(path.join(workspace, ".env"), "utf8")).toBe("S=1\n");
+});
+
+test("ask mode approval does not bypass sensitive-path protection", async () => {
+  const approvals: string[] = [];
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "w1",
+            name: "write",
+            arguments: JSON.stringify({ path: ".env", content: "SECRET=1\n" }),
+          },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "blocked" }] },
+  ]);
+  const agent = new Agent({
+    provider,
+    model: "m",
+    cwd: workspace,
+    mode: "ask",
+    approveTool: async (request) => {
+      approvals.push(`${request.name}:${request.target}`);
+      return true;
+    },
+  });
+  await collect(agent, "try secret write");
+  expect(approvals).toEqual(["write:.env"]);
+  const toolMessage = agent.messages.find(
+    (message): message is ToolMessage => message.role === "tool",
+  );
+  expect(toolMessage?.isError).toBe(true);
+  expect(toolMessage?.content).toContain("sensitive");
+  await expect(fs.stat(path.join(workspace, ".env"))).rejects.toThrow();
+  expect(agent.getUndoCount()).toBe(0);
+});
