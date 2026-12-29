@@ -7,6 +7,7 @@ import {
   DEFAULT_THEME,
   parseThemeName,
   THEME_NAMES,
+  themeHasBackground,
   themeLabel,
 } from "../src/terminal/style.ts";
 import {
@@ -76,6 +77,9 @@ test("theme parser, labels and palette switching", () => {
   expect(themeLabel("pink-night")).toBe("SAKURA · NIGHT");
   expect(themeLabel("sky-day")).toBe("SAKURA · DAY");
   expect(themeLabel("minimal")).toBe("SAGE · MINIMAL");
+  expect(themeHasBackground("pink-night")).toBe(true);
+  expect(themeHasBackground("sky-day")).toBe(true);
+  expect(themeHasBackground("minimal")).toBe(false);
 
   const style = createStyle(true, true, "minimal");
   expect(style.theme).toBe("minimal");
@@ -107,6 +111,19 @@ test("theme parser, labels and palette switching", () => {
   expect(sixteen.brand("K")).toBe("\x1b[95mK\x1b[0m");
   expect(sixteen.diffAdded("A")).toBe("\x1b[42;30mA\x1b[0m");
   expect(sixteen.paintLine("x")).toBe("x");
+
+  style.setTheme("pink-night");
+  expect(style.pixel(undefined, undefined)).toBe(" ");
+  expect(style.pixel([1, 2, 3], undefined)).toBe(
+    "\x1b[38;2;1;2;3;48;2;21;15;24m▀\x1b[0m",
+  );
+  expect(style.pixel(undefined, [4, 5, 6])).toBe(
+    "\x1b[38;2;4;5;6;48;2;21;15;24m▄\x1b[0m",
+  );
+  expect(style.pixel([7, 8, 9], [10, 11, 12])).toBe(
+    "\x1b[38;2;7;8;9;48;2;10;11;12m▀\x1b[0m",
+  );
+  expect(style.pixel([7, 8, 9], [7, 8, 9])).toBe("\x1b[38;2;7;8;9m█\x1b[0m");
 });
 
 test("hero renders responsive pixel whale and KERN HARNESS blocks without overflow", () => {
@@ -123,12 +140,12 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(full.join("\n")).toContain("38;2;255;121;188");
   for (const line of full) expect(displayWidth(line)).toBeLessThanOrEqual(100);
 
-  const medium = renderHeroLines(heroInfo, 80, pixelStyle, 20);
+  const medium = renderHeroLines(heroInfo, 80, pixelStyle, 13);
   expect(medium.length).toBeLessThan(full.length);
   expect(stripAnsi(medium.join("\n"))).toContain("Explore the uncharted!");
   expect(stripAnsi(medium.join("\n"))).toMatch(/[▀▄█]/);
 
-  const compact = renderHeroLines(heroInfo, 40, pixelStyle, 12);
+  const compact = renderHeroLines(heroInfo, 40, pixelStyle, 11);
   const compactPlain = stripAnsi(compact.join("\n"));
   expect(compactPlain).toContain(`KERN ${VERSION}`);
   expect(compactPlain).toContain("Explore the uncharted!");
@@ -152,6 +169,40 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   const day = renderHeroLines(heroInfo, 100, createStyle(true, true, "sky-day"), 40)
     .join("\n");
   expect(day).toContain("38;2;45;94;197");
+
+  // Exact breakpoints: width 54/69 and available rows 12/14.
+  expect(stripAnsi(renderHeroLines(heroInfo, 53, pixelStyle, 40).join("\n"))).toContain(
+    `KERN ${VERSION}`,
+  );
+  expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 12).join("\n"))).toMatch(
+    /[▀▄█]/,
+  );
+  expect(stripAnsi(renderHeroLines(heroInfo, 69, pixelStyle, 13).join("\n"))).not.toContain(
+    "HARNESS",
+  );
+  const fullAtBreakpoint = renderHeroLines(heroInfo, 69, pixelStyle, 14);
+  expect(fullAtBreakpoint.length).toBeGreaterThan(
+    renderHeroLines(heroInfo, 69, pixelStyle, 13).length,
+  );
+  for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(69);
+
+  // 16-color/plain fallback never emits half-block art, and minimal (no bg) stays compact.
+  const sixteen = createStyle(true, false, "pink-night");
+  const sixteenHero = renderHeroLines(heroInfo, 100, sixteen, 40).join("\n");
+  expect(stripAnsi(sixteenHero)).toContain(`KERN ${VERSION}`);
+  expect(stripAnsi(sixteenHero)).not.toMatch(/[▀▄█]/);
+  const minimalTrue = renderHeroLines(heroInfo, 100, createStyle(true, true, "minimal"), 40).join(
+    "\n",
+  );
+  expect(stripAnsi(minimalTrue)).toContain(`KERN ${VERSION}`);
+  expect(stripAnsi(minimalTrue)).not.toMatch(/[▀▄█]/);
+
+  // paintLine must re-open the theme background after every reset in pixel art.
+  const open = "\x1b[38;2;239;222;232;48;2;21;15;24m";
+  for (const line of full) {
+    const painted = pixelStyle.paintLine(line);
+    expect(painted.replaceAll(`\x1b[0m${open}`, "")).not.toContain("\x1b[0m");
+  }
 });
 
 test("side-by-side diff rendering pairs removed and added lines and falls back narrowly", () => {
@@ -505,4 +556,47 @@ test("sakura tool headers sanitize malicious tool names and details", () => {
   expect(joined).toContain("evilname(a.txt)");
   expect(joined).toContain("baddetail");
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+});
+
+test("sakura context row hides unknown-limit bars and handles non-finite context", () => {
+  const model = new TuiModel();
+  const style = createStyle(false, false, "pink-night");
+  const unknown = renderTuiFrame(
+    sakuraOptions(model, style, {
+      info: { ...heroInfo, context: "ctx ~39k", contextUsed: 39_000 },
+    }),
+  );
+  const progressUnknown = unknown.lines.at(-2) ?? "";
+  expect(progressUnknown).toContain("Context: ~39k · estimated");
+  expect(progressUnknown).not.toContain("█");
+  expect(progressUnknown).not.toContain("░");
+  expect(progressUnknown).not.toContain("NaN");
+  expect(unknown.lines.at(-1)).toContain("ctx ~39k");
+
+  for (const limit of [0, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const frame = renderTuiFrame(
+      sakuraOptions(model, style, {
+        info: { ...heroInfo, context: "ctx ~39k", contextUsed: 39_000, contextLimit: limit },
+      }),
+    );
+    const line = frame.lines.at(-2) ?? "";
+    expect(line).toContain("Context: ~39k · estimated");
+    expect(line).not.toContain("NaN");
+    expect(line).not.toContain("Infinity");
+    expect(line).not.toContain("█");
+    for (const row of frame.lines) expect(displayWidth(row)).toBeLessThanOrEqual(80);
+  }
+
+  const badUsed = renderTuiFrame(
+    sakuraOptions(model, style, {
+      info: {
+        ...heroInfo,
+        context: "ctx ~39k",
+        contextUsed: Number.NaN,
+        contextLimit: 128_000,
+      },
+    }),
+  );
+  expect(badUsed.lines.at(-2)).toContain("Context: ~39k · estimated");
+  expect(badUsed.lines.join("\n")).not.toContain("NaN");
 });

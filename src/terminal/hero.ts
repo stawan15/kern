@@ -1,6 +1,6 @@
 import { sanitizeTerminalText } from "../util/format.ts";
-import { displayWidth, truncateAnsiToWidth, truncateToWidth } from "./ansi.ts";
-import { themeColors, type Rgb, type Style } from "./style.ts";
+import { truncateToWidth } from "./ansi.ts";
+import { themeColors, themeHasBackground, type Rgb, type Style } from "./style.ts";
 
 export interface HeroInfo {
   version: string;
@@ -40,7 +40,7 @@ const WHALE: readonly string[] = [
   "....###############.....",
   "......###########.......",
 ];
-const WHALE_WIDTH = 24;
+const WHALE_WIDTH = Math.max(...WHALE.map((row) => row.length));
 const WHALE_BODY: Rgb = [91, 140, 255];
 const WHALE_BODY_TOP: Rgb = [126, 176, 255];
 const WHALE_BELLY: Rgb = [235, 244, 255];
@@ -126,7 +126,8 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
   const tipPlain = "Tip: type /help for commands · ? opens help";
   const taglinePlain = "Explore the uncharted!";
 
-  const canPixel = style.enabled && style.truecolor && width >= 54 && rows >= 18;
+  const canPixel =
+    style.enabled && style.truecolor && themeHasBackground(style.theme) && width >= 54 && rows >= 12;
   if (!canPixel) {
     const first = truncateToWidth(`KERN ${version} · ${modelPlain}`, Math.max(1, inner - 2));
     return [
@@ -138,7 +139,7 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
     ];
   }
 
-  const full = width >= 69 && rows >= 21;
+  const full = width >= 69 && rows >= 14;
   const whale = renderWhale(style);
   const kern = renderWord("KERN", style, false);
   const harness = full ? renderWord("HARNESS", style, true) : [];

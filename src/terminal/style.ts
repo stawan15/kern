@@ -188,6 +188,10 @@ export function themeColors(theme: ThemeName): { brand: Rgb; accent: Rgb; info: 
   return { brand: palette.brand, accent: palette.accent, info: palette.info };
 }
 
+export function themeHasBackground(theme: ThemeName): boolean {
+  return THEMES[theme].background !== undefined;
+}
+
 function rgbCode(rgb: Rgb, background = false): string {
   return `${background ? 48 : 38};2;${rgb[0]};${rgb[1]};${rgb[2]}`;
 }
