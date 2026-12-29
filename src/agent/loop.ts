@@ -88,11 +88,44 @@ export type AgentEvent =
     }
   | { type: "error"; message: string };
 
+function isDiffLine(value: unknown): boolean {
+  if (value === undefined) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const line = value as Record<string, unknown>;
+  return (
+    typeof line.no === "number" &&
+    Number.isInteger(line.no) &&
+    line.no >= 0 &&
+    typeof line.text === "string" &&
+    (line.kind === "context" || line.kind === "add" || line.kind === "del")
+  );
+}
+
 function toolDiffFromResult(result: ToolResult): ToolDiff | undefined {
   const candidate = result.meta?.diff;
   if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
-  const diff = candidate as Partial<ToolDiff>;
-  if (!Array.isArray(diff.rows) || typeof diff.path !== "string") return undefined;
+  const diff = candidate as Record<string, unknown>;
+  if (
+    typeof diff.path !== "string" ||
+    typeof diff.added !== "number" ||
+    !Number.isFinite(diff.added) ||
+    diff.added < 0 ||
+    typeof diff.removed !== "number" ||
+    !Number.isFinite(diff.removed) ||
+    diff.removed < 0 ||
+    typeof diff.truncated !== "boolean" ||
+    !Array.isArray(diff.rows) ||
+    diff.rows.length > 500
+  ) {
+    return undefined;
+  }
+  for (const row of diff.rows) {
+    if (!row || typeof row !== "object" || Array.isArray(row)) return undefined;
+    const entry = row as Record<string, unknown>;
+    if (entry.gap !== undefined && typeof entry.gap !== "boolean") return undefined;
+    if (entry.gap === true) continue;
+    if (!isDiffLine(entry.left) || !isDiffLine(entry.right)) return undefined;
+  }
   return candidate as ToolDiff;
 }
 

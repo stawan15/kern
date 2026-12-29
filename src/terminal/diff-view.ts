@@ -1,6 +1,11 @@
 import type { ToolDiff, SideBySideRow } from "../tools/diff.ts";
+import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
+
+function cleanDiffText(text: string): string {
+  return sanitizeTerminalText(text).replace(/\t/g, "    ");
+}
 
 function digitsFor(diff: ToolDiff): number {
   let max = 1;
@@ -8,7 +13,7 @@ function digitsFor(diff: ToolDiff): number {
     if (row.left) max = Math.max(max, String(row.left.no).length);
     if (row.right) max = Math.max(max, String(row.right.no).length);
   }
-  return Math.min(5, Math.max(2, max));
+  return Math.max(2, max);
 }
 
 function cellText(
@@ -21,7 +26,7 @@ function cellText(
   const sign = line.kind === "del" ? "-" : line.kind === "add" ? "+" : " ";
   const gutter = `${String(line.no).padStart(digits, " ")} ${sign} `;
   const textWidth = Math.max(0, width - displayWidth(gutter));
-  const text = truncateToWidth(line.text, textWidth);
+  const text = truncateToWidth(cleanDiffText(line.text), textWidth);
   return `${gutter}${text}${" ".repeat(Math.max(0, textWidth - displayWidth(text)))}`;
 }
 
@@ -62,6 +67,8 @@ export function renderSideBySideDiff(diff: ToolDiff, width: number, style: Style
   }
   const gutterWidth = digits + 3;
   const lines: string[] = [];
+  const padCell = (plain: string): string =>
+    plain + " ".repeat(Math.max(0, width - displayWidth(plain)));
   for (const row of rows) {
     if (row.gap) {
       lines.push(style.muted("..."));
@@ -69,26 +76,25 @@ export function renderSideBySideDiff(diff: ToolDiff, width: number, style: Style
     }
     if (row.left?.kind === "context" && row.right?.kind === "context") {
       const sign = " ";
-      const text = truncateToWidth(row.left.text, Math.max(1, width - gutterWidth));
-      lines.push(
-        style.muted(`${String(row.left.no).padStart(digits, " ")} ${sign} ${text}`),
-      );
+      const text = truncateToWidth(cleanDiffText(row.left.text), Math.max(1, width - gutterWidth));
+      const plain = `${String(row.left.no).padStart(digits, " ")} ${sign} ${text}`;
+      lines.push(style.muted(truncateToWidth(plain, width)));
       continue;
     }
     if (row.left) {
       const sign = row.left.kind === "del" ? "-" : " ";
-      const text = truncateToWidth(row.left.text, Math.max(1, width - gutterWidth));
-      const plain = `${String(row.left.no).padStart(digits, " ")} ${sign} ${text}`.padEnd(width, " ");
-      const cell = truncateToWidth(plain, width);
+      const text = truncateToWidth(cleanDiffText(row.left.text), Math.max(1, width - gutterWidth));
+      const plain = `${String(row.left.no).padStart(digits, " ")} ${sign} ${text}`;
+      const cell = padCell(truncateToWidth(plain, width));
       lines.push(
         row.left.kind === "del" ? style.diffRemoved(cell) : style.muted(cell),
       );
     }
     if (row.right) {
       const sign = row.right.kind === "add" ? "+" : " ";
-      const text = truncateToWidth(row.right.text, Math.max(1, width - gutterWidth));
-      const plain = `${String(row.right.no).padStart(digits, " ")} ${sign} ${text}`.padEnd(width, " ");
-      const cell = truncateToWidth(plain, width);
+      const text = truncateToWidth(cleanDiffText(row.right.text), Math.max(1, width - gutterWidth));
+      const plain = `${String(row.right.no).padStart(digits, " ")} ${sign} ${text}`;
+      const cell = padCell(truncateToWidth(plain, width));
       lines.push(row.right.kind === "add" ? style.diffAdded(cell) : style.muted(cell));
     }
   }

@@ -2433,6 +2433,20 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
   };
   await runTuiCommand("/theme sky-day", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("could not save theme: disk full");
+
+  const noHook = makeCommandContext();
+  noHook.ctx.style = createStyle(false, false, "minimal");
+  await runTuiCommand("/theme", noHook.ctx);
+  expect(noHook.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    footer: "not persisted (no config hook)",
+  });
+  await runTuiCommand("/theme sky-day", noHook.ctx);
+  expect(noHook.ctx.style.theme).toBe("sky-day");
+  expect(noHook.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    footer: "this run only (not persisted)",
+  });
 });
 
 test("runTuiCommand /update runs the updater and toggles auto-update", async () => {

@@ -1,5 +1,5 @@
 import { formatDuration, sanitizeTerminalText } from "../util/format.ts";
-import { displayWidth, graphemes, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
+import { displayWidth, graphemes, truncateAnsiToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
 import { renderSideBySideDiff } from "./diff-view.ts";
 import { renderHeroLines } from "./hero.ts";
 import { themeLabel } from "./style.ts";
@@ -13,7 +13,9 @@ import {
   renderInline,
 } from "./transcript.ts";
 import type { ToolDisplay } from "./transcript.ts";
-import { TUI_COMMANDS, type TuiFrame, type TuiFrameOptions, type TuiItem, type TuiRenderCache } from "./tui.ts";
+import { TUI_COMMANDS } from "./commands.ts";
+import { menuWindowStart, sakuraChrome } from "./layout.ts";
+import type { TuiFrame, TuiFrameOptions, TuiItem, TuiRenderCache } from "./tui.ts";
 
 const MARGIN = 2;
 const SPINNER = ["-", "\\", "|", "/"];
@@ -197,7 +199,7 @@ function renderToolSakura(
     diff?.removed,
     style,
   );
-  out.push(`${margin}${truncateToWidth(header, contentWidth)}`);
+  out.push(`${margin}${truncateAnsiToWidth(header, contentWidth)}`);
   if (diff && diff.rows.length > 0 && item.display.ok) {
     const diffWidth = Math.max(1, contentWidth - 2);
     for (const line of renderSideBySideDiff(diff, diffWidth, style)) {
@@ -233,8 +235,10 @@ function renderItemSakura(
       return renderAssistantSakura(item.text, cols, style, initialInCode);
     case "tool":
       return renderToolSakura(item, cols, style);
-    case "receipt":
-      return [`${margin}  ${formatReceipt(item.receipt, style)}`];
+    case "receipt": {
+      const receiptLines = wrapAnsiLine(formatReceipt(item.receipt, style), contentWidth);
+      return receiptLines.map((line) => `${margin}  ${line}`);
+    }
     case "error": {
       const out: string[] = [];
       pushWrapped(out, formatError(item.message, style), contentWidth, `${margin}`, `${margin}  `);
@@ -262,28 +266,37 @@ function buildTranscript(
     }
   } else {
     let prevKind: string | undefined;
+    let openFence = false;
     for (const item of opts.items) {
+      if (item.kind === "user") openFence = false;
       if (lines.length > 0) {
         const grouped = (item.kind === "tool" || item.kind === "receipt") && (prevKind === "tool" || prevKind === "receipt");
         if (!grouped && lines[lines.length - 1] !== "") lines.push("");
       }
-      const key = `${cols}|${style.theme}|${item.kind}|${item.kind === "assistant" ? item.text.length : ""}`;
+      const key = `${cols}|${style.theme}|${item.kind}|${item.kind === "assistant" ? item.text.length : 0}|${openFence ? 1 : 0}`;
       const cached = cache?.itemLines.get(item);
       let rendered: string[];
       if (cached && cached.key === key) {
         rendered = cached.lines;
       } else {
-        rendered = renderItemSakura(item, cols, style);
+        rendered = renderItemSakura(item, cols, style, openFence);
         cache?.itemLines.set(item, { key, lines: rendered });
       }
       if (rendered.length > 0) {
         lines.push(...rendered);
         prevKind = item.kind;
       }
+      if (item.kind === "assistant") {
+        for (const raw of item.text.split("\n")) {
+          const line = sanitizeTerminalText(raw).replace(/\t/g, "    ");
+          if (isFenceLine(line)) openFence = !openFence;
+        }
+      }
     }
   }
   if (opts.busy && !opts.menu && !opts.question) {
     if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+    const maxContent = Math.max(1, cols - MARGIN * 2);
     const elapsed =
       opts.busyElapsedMs !== undefined && Number.isFinite(opts.busyElapsedMs) && opts.busyElapsedMs > 0
         ? ` · ${formatDuration(opts.busyElapsedMs)}`
@@ -291,9 +304,8 @@ function buildTranscript(
     const active = opts.activeTool
       ? ` · ${clean(opts.activeTool.name)} ${clean(opts.activeTool.target)}`
       : "";
-    lines.push(
-      `${" ".repeat(MARGIN)}${style.info("✦")} ${style.accent("Thinking")}${style.muted(`${elapsed}${active} · ctrl+c interrupt`)}`,
-    );
+    const rest = truncateToWidth(`Thinking${elapsed}${active} · ctrl+c interrupt`, Math.max(1, maxContent - 2));
+    lines.push(`${" ".repeat(MARGIN)}${style.info("✦")} ${style.accent(rest)}`);
   }
   return lines;
 }
@@ -383,13 +395,11 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
       : inputLines.length;
   const maxInputRows = Math.max(1, Math.min(4, rows - 4));
   const inputRows = Math.max(1, Math.min(desiredInputRows, maxInputRows));
-  const bottomRows = inputRows + 4;
-  const ruleTopRow = Math.max(0, rows - bottomRows);
+  const chrome = sakuraChrome(rows, Boolean(opts.info.usage), inputRows);
+  const { ruleTopRow, headerRows, transcriptHeight } = chrome;
 
   const topBar = renderTopBar(opts, cols, style);
-  const headerRows = Math.min(topBar.length, Math.max(0, ruleTopRow - 1));
   for (let i = 0; i < headerRows; i++) lines[i] = topBar[i] ?? "";
-  const transcriptHeight = Math.max(0, ruleTopRow - headerRows);
 
   const paletteInput = opts.inputText;
   const commandPaletteMatches =
@@ -404,19 +414,18 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
   let offset = 0;
   let slice: string[];
   if (opts.question) {
-    const questionLines = opts.question.lines;
-    const focus = Math.min(Math.max(0, opts.question.focus ?? 0), Math.max(0, questionLines.length - 1));
-    let start = 0;
-    if (transcriptHeight > 0 && questionLines.length > transcriptHeight) {
-      start = Math.max(0, Math.min(focus - Math.floor(transcriptHeight / 2), questionLines.length - transcriptHeight));
-    }
-    slice = questionLines.slice(start, start + transcriptHeight);
+    // QuestionPromptModel already windows its own panel to the shared viewport height.
+    slice = opts.question.lines.slice(0, transcriptHeight);
   } else if (opts.menu) {
     const menuLines = opts.menu.lines;
     const focus = Math.min(Math.max(0, opts.menu.focus ?? 0), Math.max(0, menuLines.length - 1));
     let start = 0;
     if (transcriptHeight > 0 && menuLines.length > transcriptHeight) {
-      start = Math.max(0, Math.min(focus - Math.floor(transcriptHeight / 2), menuLines.length - transcriptHeight));
+      const errorLine =
+        opts.menu.errorLine !== undefined
+          ? Math.min(Math.max(0, opts.menu.errorLine), menuLines.length - 1)
+          : undefined;
+      start = menuWindowStart(menuLines.length, transcriptHeight, focus, errorLine);
     }
     slice = menuLines.slice(start, start + transcriptHeight);
   } else {
@@ -486,12 +495,20 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
     lines[ruleTopRow + 1] = boxInputLine(style.muted(progress));
   } else if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
-    let working = `${style.accent(frame)} ${style.muted("thinking...")}`;
-    if (opts.activeTool) {
-      const nameText = truncateToWidth(clean(opts.activeTool.name) || "tool", contentWidth);
-      const remaining = Math.max(0, contentWidth - displayWidth(nameText) - 1);
-      const targetText = remaining > 0 ? truncateToWidth(clean(opts.activeTool.target), remaining) : "";
+    let working: string;
+    if (opts.activeTool && contentWidth >= 3) {
+      const available = contentWidth - 2; // spinner + space
+      const nameFull = clean(opts.activeTool.name) || "tool";
+      const nameBudget = Math.max(1, Math.min(available - 1, displayWidth(nameFull)));
+      const nameText = truncateToWidth(nameFull, nameBudget);
+      const remaining = Math.max(0, available - displayWidth(nameText) - 1);
+      const targetText =
+        remaining > 0 ? truncateToWidth(clean(opts.activeTool.target), remaining) : "";
       working = `${style.accent(frame)} ${style.bold(nameText)}${targetText ? ` ${style.muted(targetText)}` : ""}`;
+    } else if (contentWidth >= 3) {
+      working = `${style.accent(frame)} ${style.muted(truncateToWidth("thinking...", contentWidth - 2))}`;
+    } else {
+      working = style.accent(truncateToWidth(frame, contentWidth));
     }
     lines[ruleTopRow + 1] = boxInputLine(working);
   } else if (opts.menu) {
@@ -547,10 +564,11 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
   } else if (opts.info.context) {
     progressRight = clean(opts.info.context);
   }
-  const progressRightWidth = displayWidth(progressRight);
   const progressAvailable = Math.max(0, cols - MARGIN * 2);
+  progressRight = truncateToWidth(progressRight, progressAvailable);
+  const progressRightWidth = displayWidth(progressRight);
   let progressLine = "";
-  if (progressAvailable >= 12) {
+  if (progressAvailable >= 12 && progressRightWidth < progressAvailable) {
     const gap = progressRight ? 2 : 0;
     const barWidth = Math.max(0, progressAvailable - progressRightWidth - gap);
     const pct = percent ?? 0;
@@ -569,7 +587,7 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
           : style.muted(progressRight);
     progressLine = `${margin}${bar}${" ".repeat(gap)}${rightStyled}`;
   } else if (progressRight) {
-    progressLine = `${margin}${style.muted(truncateToWidth(progressRight, progressAvailable))}`;
+    progressLine = `${margin}${style.muted(progressRight)}`;
   }
   lines[progressRow] = progressLine;
 

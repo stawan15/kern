@@ -1,5 +1,5 @@
 import { sanitizeTerminalText } from "../util/format.ts";
-import { displayWidth, truncateToWidth } from "./ansi.ts";
+import { displayWidth, truncateAnsiToWidth, truncateToWidth } from "./ansi.ts";
 import type { Style } from "./style.ts";
 
 export interface HeroInfo {
@@ -102,7 +102,7 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
   const kRows = pixelWord("KERN");
   const hRows = pixelWord("HARNESS");
   const colors = [style.brand, style.brand, style.brand, style.accent, style.accent];
-  const full = width >= 62 && rows >= 28;
+  const full = width >= 62 && rows >= 24;
   const metaBase: HeroRow[] = [
     plainRow(modelPlain, (value) => style.accent(value)),
     plainRow(cwd, (value) => style.muted(value)),
@@ -147,5 +147,5 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
 
 /** Truncates an already styled fixed-width label only when it exceeds the cell budget. */
 function truncateToWidthPlain(styled: string, width: number): string {
-  return displayWidth(styled) <= width ? styled : truncateToWidth(styled, width);
+  return displayWidth(styled) <= width ? styled : truncateAnsiToWidth(styled, width);
 }

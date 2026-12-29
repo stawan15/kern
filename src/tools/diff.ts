@@ -1,3 +1,5 @@
+import { clipTextLength } from "../util/format.ts";
+
 export type DiffLineKind = "context" | "add" | "del";
 
 export interface DiffLine {
@@ -32,9 +34,11 @@ const CONTEXT_LINES = 3;
 const MAX_ROWS = 80;
 const MAX_LINE_CHARS = 240;
 const MAX_LCS_CELLS = 500_000;
+const MAX_MIDDLE_LINES = 1200;
 
 function clipLine(text: string): string {
-  return text.length > MAX_LINE_CHARS ? `${text.slice(0, MAX_LINE_CHARS)}…` : text;
+  const clipped = clipTextLength(text, MAX_LINE_CHARS);
+  return clipped.length < text.length ? `${clipped}…` : text;
 }
 
 function splitLines(text: string): string[] {
@@ -45,24 +49,12 @@ function splitLines(text: string): string[] {
   return lines;
 }
 
-function buildOps(before: readonly string[], after: readonly string[]): DiffOp[] {
-  let prefix = 0;
-  const minLength = Math.min(before.length, after.length);
-  while (prefix < minLength && before[prefix] === after[prefix]) prefix++;
-  let suffix = 0;
-  while (
-    suffix < minLength - prefix &&
-    before[before.length - 1 - suffix] === after[after.length - 1 - suffix]
-  ) {
-    suffix++;
-  }
-  const oldMid = before.slice(prefix, before.length - suffix);
-  const newMid = after.slice(prefix, after.length - suffix);
+function middleOps(
+  oldMid: readonly string[],
+  newMid: readonly string[],
+  prefix: number,
+): { ops: DiffOp[]; added: number; removed: number; coarse: boolean } {
   const ops: DiffOp[] = [];
-  for (let index = 0; index < prefix; index++) {
-    ops.push({ kind: "equal", oldNo: index + 1, newNo: index + 1, text: clipLine(before[index] ?? "") });
-  }
-
   const useLcs =
     oldMid.length > 0 &&
     newMid.length > 0 &&
@@ -82,6 +74,8 @@ function buildOps(before: readonly string[], after: readonly string[]): DiffOp[]
     }
     let i = 0;
     let j = 0;
+    let added = 0;
+    let removed = 0;
     while (i < rows && j < cols) {
       if (oldMid[i] === newMid[j]) {
         ops.push({
@@ -94,59 +88,46 @@ function buildOps(before: readonly string[], after: readonly string[]): DiffOp[]
         j++;
       } else if (dp[i + 1]![j]! >= dp[i]![j + 1]!) {
         ops.push({ kind: "del", oldNo: prefix + i + 1, text: clipLine(oldMid[i] ?? "") });
+        removed++;
         i++;
       } else {
         ops.push({ kind: "add", newNo: prefix + j + 1, text: clipLine(newMid[j] ?? "") });
+        added++;
         j++;
       }
     }
     while (i < rows) {
       ops.push({ kind: "del", oldNo: prefix + i + 1, text: clipLine(oldMid[i] ?? "") });
+      removed++;
       i++;
     }
     while (j < cols) {
       ops.push({ kind: "add", newNo: prefix + j + 1, text: clipLine(newMid[j] ?? "") });
+      added++;
       j++;
     }
-  } else {
-    for (let index = 0; index < oldMid.length; index++) {
-      ops.push({ kind: "del", oldNo: prefix + index + 1, text: clipLine(oldMid[index] ?? "") });
-    }
-    for (let index = 0; index < newMid.length; index++) {
-      ops.push({ kind: "add", newNo: prefix + index + 1, text: clipLine(newMid[index] ?? "") });
-    }
+    return { ops, added, removed, coarse: false };
   }
-
-  for (let index = 0; index < suffix; index++) {
-    const oldIndex = before.length - suffix + index;
-    const newIndex = after.length - suffix + index;
-    ops.push({
-      kind: "equal",
-      oldNo: oldIndex + 1,
-      newNo: newIndex + 1,
-      text: clipLine(before[oldIndex] ?? ""),
-    });
+  for (let index = 0; index < oldMid.length; index++) {
+    ops.push({ kind: "del", oldNo: prefix + index + 1, text: clipLine(oldMid[index] ?? "") });
   }
-  return ops;
+  for (let index = 0; index < newMid.length; index++) {
+    ops.push({ kind: "add", newNo: prefix + index + 1, text: clipLine(newMid[index] ?? "") });
+  }
+  return {
+    ops,
+    added: newMid.length,
+    removed: oldMid.length,
+    coarse: oldMid.length > 0 && newMid.length > 0,
+  };
 }
 
-/** Builds compact side-by-side diff rows from before/after file contents. */
-export function buildSideBySideDiff(path: string, before: string, after: string): ToolDiff {
-  const beforeLines = splitLines(before);
-  const afterLines = splitLines(after);
-  const ops = buildOps(beforeLines, afterLines);
-  let added = 0;
-  let removed = 0;
-  for (const op of ops) {
-    if (op.kind === "add") added++;
-    else if (op.kind === "del") removed++;
-  }
-
-  const fullRows: Array<{ row: SideBySideRow; changed: boolean }> = [];
+function rowsFromOps(ops: readonly DiffOp[]): Array<{ row: SideBySideRow; changed: boolean }> {
+  const rows: Array<{ row: SideBySideRow; changed: boolean }> = [];
   for (let index = 0; index < ops.length; ) {
     const op = ops[index]!;
     if (op.kind === "equal") {
-      fullRows.push({
+      rows.push({
         row: {
           left: { no: op.oldNo!, text: op.text, kind: "context" },
           right: { no: op.newNo!, text: op.text, kind: "context" },
@@ -170,7 +151,7 @@ export function buildSideBySideDiff(path: string, before: string, after: string)
     for (let k = 0; k < count; k++) {
       const del = dels[k];
       const add = adds[k];
-      fullRows.push({
+      rows.push({
         row: {
           ...(del ? { left: { no: del.oldNo!, text: del.text, kind: "del" as const } } : {}),
           ...(add ? { right: { no: add.newNo!, text: add.text, kind: "add" as const } } : {}),
@@ -179,31 +160,136 @@ export function buildSideBySideDiff(path: string, before: string, after: string)
       });
     }
   }
+  return rows;
+}
 
-  const keep = new Uint8Array(fullRows.length);
-  for (let index = 0; index < fullRows.length; index++) {
-    if (!fullRows[index]!.changed) continue;
-    const start = Math.max(0, index - CONTEXT_LINES);
-    const end = Math.min(fullRows.length - 1, index + CONTEXT_LINES);
-    for (let mark = start; mark <= end; mark++) keep[mark] = 1;
+/** Builds compact side-by-side diff rows from before/after file contents. */
+export function buildSideBySideDiff(path: string, before: string, after: string): ToolDiff {
+  const beforeLines = splitLines(before);
+  const afterLines = splitLines(after);
+  let prefix = 0;
+  const minLength = Math.min(beforeLines.length, afterLines.length);
+  while (prefix < minLength && beforeLines[prefix] === afterLines[prefix]) prefix++;
+  let suffix = 0;
+  while (
+    suffix < minLength - prefix &&
+    beforeLines[beforeLines.length - 1 - suffix] === afterLines[afterLines.length - 1 - suffix]
+  ) {
+    suffix++;
+  }
+  const oldMid = beforeLines.slice(prefix, beforeLines.length - suffix);
+  const newMid = afterLines.slice(prefix, afterLines.length - suffix);
+  if (oldMid.length === 0 && newMid.length === 0) {
+    return { path, rows: [], added: 0, removed: 0, truncated: false };
+  }
+
+  const tooLarge = oldMid.length + newMid.length > MAX_MIDDLE_LINES;
+  const middle = tooLarge
+    ? {
+        ops: [] as DiffOp[],
+        added: newMid.length,
+        removed: oldMid.length,
+        coarse: true,
+      }
+    : middleOps(oldMid, newMid, prefix);
+
+  const ops: DiffOp[] = [];
+  const prefixStart = Math.max(0, prefix - CONTEXT_LINES);
+  for (let index = prefixStart; index < prefix; index++) {
+    ops.push({
+      kind: "equal",
+      oldNo: index + 1,
+      newNo: index + 1,
+      text: clipLine(beforeLines[index] ?? ""),
+    });
+  }
+  ops.push(...middle.ops);
+  const suffixStart = afterLines.length - suffix;
+  const suffixEnd = Math.min(afterLines.length, suffixStart + CONTEXT_LINES);
+  for (let index = suffixStart; index < suffixEnd; index++) {
+    const beforeIndex = beforeLines.length - suffix + (index - suffixStart);
+    ops.push({
+      kind: "equal",
+      oldNo: beforeIndex + 1,
+      newNo: index + 1,
+      text: clipLine(afterLines[index] ?? ""),
+    });
+  }
+
+  const selected: SideBySideRow[] = [];
+  if (tooLarge) {
+    const beforeContextCount = Math.min(CONTEXT_LINES, prefix);
+    for (let index = prefix - beforeContextCount; index < prefix; index++) {
+      selected.push({
+        left: { no: index + 1, text: clipLine(beforeLines[index] ?? ""), kind: "context" },
+        right: { no: index + 1, text: clipLine(beforeLines[index] ?? ""), kind: "context" },
+      });
+    }
+    const maxChanged = Math.max(1, MAX_ROWS - CONTEXT_LINES * 2 - 2);
+    const changedCount = Math.min(Math.max(oldMid.length, newMid.length), maxChanged);
+    for (let index = 0; index < changedCount; index++) {
+      const del = index < oldMid.length ? oldMid[index] : undefined;
+      const add = index < newMid.length ? newMid[index] : undefined;
+      selected.push({
+        ...(del !== undefined
+          ? { left: { no: prefix + index + 1, text: clipLine(del), kind: "del" as const } }
+          : {}),
+        ...(add !== undefined
+          ? { right: { no: prefix + index + 1, text: clipLine(add), kind: "add" as const } }
+          : {}),
+      });
+    }
+    if (Math.max(oldMid.length, newMid.length) > changedCount) selected.push({ gap: true });
+    const afterStart = afterLines.length - suffix;
+    const afterCount = Math.min(CONTEXT_LINES, suffix);
+    for (let index = 0; index < afterCount; index++) {
+      const beforeIndex = beforeLines.length - suffix + index;
+      const afterIndex = afterStart + index;
+      selected.push({
+        left: { no: beforeIndex + 1, text: clipLine(beforeLines[beforeIndex] ?? ""), kind: "context" },
+        right: { no: afterIndex + 1, text: clipLine(afterLines[afterIndex] ?? ""), kind: "context" },
+      });
+    }
+  } else {
+    const fullRows = rowsFromOps(ops);
+    const keep = new Uint8Array(fullRows.length);
+    for (let index = 0; index < fullRows.length; index++) {
+      if (!fullRows[index]!.changed) continue;
+      const start = Math.max(0, index - CONTEXT_LINES);
+      const end = Math.min(fullRows.length - 1, index + CONTEXT_LINES);
+      for (let mark = start; mark <= end; mark++) keep[mark] = 1;
+    }
+    let skipped = false;
+    for (let index = 0; index < fullRows.length; index++) {
+      if (!keep[index]) {
+        if (selected.length > 0) skipped = true;
+        continue;
+      }
+      if (skipped && selected.at(-1)?.gap !== true) selected.push({ gap: true });
+      skipped = false;
+      selected.push(fullRows[index]!.row);
+    }
   }
 
   const rows: SideBySideRow[] = [];
-  let omitted = false;
-  for (let index = 0; index < fullRows.length; index++) {
-    if (keep[index]) {
-      if (omitted && rows.length > 0) rows.push({ gap: true });
-      omitted = false;
-      rows.push(fullRows[index]!.row);
-    } else {
-      omitted = true;
-    }
+  if (prefix > CONTEXT_LINES) rows.push({ gap: true });
+  for (const row of selected) {
+    if (row.gap && rows.at(-1)?.gap === true) continue;
+    rows.push(row);
   }
-  let truncated = false;
+  if (suffix > CONTEXT_LINES && rows.at(-1)?.gap !== true) rows.push({ gap: true });
+
+  let truncated = tooLarge || middle.coarse;
   if (rows.length > MAX_ROWS) {
     rows.length = MAX_ROWS;
     rows.push({ gap: true });
     truncated = true;
   }
-  return { path, rows, added, removed, truncated };
+  return {
+    path,
+    rows,
+    added: middle.added,
+    removed: middle.removed,
+    truncated,
+  };
 }

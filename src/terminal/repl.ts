@@ -189,10 +189,15 @@ export async function handleReplCommand(
         return "handled";
       }
       try {
+        const persists = typeof runtime.setThemePreference === "function";
         runtime.setThemePreference?.(parsed);
         style.setTheme(parsed);
         ctx.errorStyle?.setTheme(parsed);
-        out(style.muted(`theme set to ${parsed} (${themeLabel(parsed)})`) + "\n");
+        out(
+          style.muted(
+            `theme set to ${parsed} (${themeLabel(parsed)})${persists ? " · saved in config.json" : " · this run only"}`,
+          ) + "\n",
+        );
       } catch (error) {
         reportError(`could not save theme: ${errorMessage(error)}`);
       }

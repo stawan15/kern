@@ -11,6 +11,7 @@ import {
 } from "../src/terminal/style.ts";
 import {
   applyTurnEvent,
+  questionViewportHeight,
   renderTuiFrame,
   TuiModel,
   type TuiFrameOptions,
@@ -118,7 +119,7 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(fullText).toContain("Tip: type /help");
   expect(full.filter((line) => line.includes("█")).length).toBeGreaterThan(10);
 
-  const medium = renderHeroLines(heroInfo, 80, style, 24);
+  const medium = renderHeroLines(heroInfo, 80, style, 20);
   expect(medium.join("\n")).toContain("KERN 0.3.0");
   expect(medium.join("\n")).toContain("Explore the uncharted!");
   expect(medium.filter((line) => line.includes("█")).length).toBeLessThan(
@@ -199,6 +200,14 @@ test("diff builder handles new files, distant changes, gaps and output caps", ()
   expect(huge.truncated).toBe(true);
   expect(huge.rows.length).toBeLessThanOrEqual(81);
   expect(huge.rows.at(-1)?.gap).toBe(true);
+
+  const massiveBefore = Array.from({ length: 900 }, (_, index) => `old-massive-${index}`).join("\n");
+  const massiveAfter = Array.from({ length: 900 }, (_, index) => `new-massive-${index}`).join("\n");
+  const massive = buildSideBySideDiff("massive.ts", massiveBefore, massiveAfter);
+  expect(massive).toMatchObject({ added: 900, removed: 900, truncated: true });
+  expect(massive.rows.some((row) => row.left?.kind === "del" && row.left.text === "old-massive-0")).toBe(true);
+  expect(massive.rows.some((row) => row.right?.kind === "add" && row.right.text === "new-massive-0")).toBe(true);
+  expect(massive.rows.length).toBeLessThanOrEqual(81);
 });
 
 test("sakura frame paints pink-night hero, rounded input, progress bar and footer", () => {
@@ -249,6 +258,7 @@ test("sakura sky-day uses its own palette and minimal remains switchable", () =>
 
 test("sakura frame renders busy thinking status, retries, scrolling and compact input", () => {
   const model = new TuiModel();
+  model.pushItem({ kind: "user", text: "run the tests" });
   model.setInput("hello");
   model.busy = true;
   model.activeTool = { name: "bash", target: "bun test" };
@@ -313,4 +323,152 @@ test("sakura tool cards render side-by-side edit diffs and carry TL event diffs"
   );
   expect(colored.lines.join("\n")).toContain("48;2;64;31;44m");
   expect(colored.lines.join("\n")).toContain("48;2;27;58;43m");
+});
+
+test("diff rendering sanitizes terminal escapes and expands tabs without overflow", () => {
+  const diff = buildSideBySideDiff(
+    "evil.txt",
+    "safe\tline\n\x1b[31mred\x1b[0m\x1b]52;c;ZXZpbA==\x07bad\n",
+    "safe\tline\n\x1b[32mgreen\x1b[0m\x1b]0;title\x07good\n",
+  );
+  const plain = createStyle(false, false, "pink-night");
+  for (const width of [76, 36, 20]) {
+    const lines = renderSideBySideDiff(diff, width, plain);
+    const joined = lines.join("\n");
+    expect(joined).not.toContain("\x1b");
+    expect(joined).not.toContain("\x07");
+    expect(joined).toContain("safe    line");
+    expect(joined).toContain("red");
+    expect(joined).toContain("green");
+    for (const line of lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+  }
+  const colored = renderSideBySideDiff(diff, 76, createStyle(true, true, "pink-night"));
+  expect(colored.join("\n")).not.toContain("\x1b[31m");
+  expect(colored.join("\n")).not.toContain("\x1b]52");
+});
+
+test("sakura frames stay in bounds with long busy targets, receipts, tool headers and context", () => {
+  const style = createStyle(true, true, "pink-night");
+  const model = new TuiModel();
+  model.pushItem({ kind: "user", text: "run the long command" });
+  model.busy = true;
+  model.activeTool = { name: "bash", target: "very-long-command-".repeat(20) };
+  model.activeToolCount = 3;
+  for (const width of [40, 80]) {
+    const frame = renderTuiFrame(
+      sakuraOptions(model, style, {
+        width,
+        height: 16,
+        busy: true,
+        busyElapsedMs: 12_300,
+      }),
+    );
+    for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(frame.lines.join("\n")).toContain("Thinking");
+  }
+
+  const longModel = new TuiModel();
+  longModel.items = [
+    {
+      kind: "receipt",
+      receipt: {
+        durationMs: 123_000,
+        tools: 1234,
+        usage: { inputTokens: 123_456_789, outputTokens: 9_876_543 },
+      },
+    },
+    {
+      kind: "tool",
+      display: {
+        name: "edit",
+        target: "src/" + "very-long-directory/".repeat(15) + "file.ts",
+        detail: "+12345 -67890",
+        ok: true,
+        durationMs: 98_765,
+      },
+      diff: buildSideBySideDiff("src/a.ts", "old line\n", "new line\n"),
+    },
+  ];
+  for (const width of [40, 80]) {
+    const frame = renderTuiFrame(
+      sakuraOptions(longModel, style, {
+        width,
+        height: 30,
+        info: {
+          ...sakuraInfo,
+          context: "ctx 123456789012345678901234567890% extra",
+          contextUsed: 123_456_789,
+          contextLimit: 987_654_321,
+        },
+      }),
+    );
+    for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+  }
+  // Styled tool header truncation must keep valid ANSI sequences at narrow widths.
+  const narrowHeader = renderTuiFrame(
+    sakuraOptions(longModel, style, { width: 40, height: 20, items: longModel.items.slice(1) }),
+  );
+  const headerLine = narrowHeader.lines.find((line) => line.includes("src/")) ?? "";
+  expect(displayWidth(headerLine)).toBeLessThanOrEqual(40);
+  expect((headerLine.match(/\x1b\[/g) ?? []).length).toBeGreaterThan(0);
+  expect(headerLine.endsWith("\x1b[0m") || headerLine.includes("\x1b[0m")).toBe(true);
+});
+
+test("sakura menu keeps validation error rows visible at short heights", () => {
+  const style = createStyle(false, false, "pink-night");
+  const model = new TuiModel();
+  const frame = renderTuiFrame(
+    sakuraOptions(model, style, {
+      width: 50,
+      height: 7,
+      menu: {
+        lines: ["header", "row-1", "error: invalid base URL"],
+        focus: 0,
+        errorLine: 2,
+        hint: "enter save · esc close",
+      },
+    }),
+  );
+  expect(frame.lines.join("\n")).toContain("error: invalid base URL");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(50);
+});
+
+test("sakura question viewport matches frame height and does not re-window panel lines", () => {
+  const style = createStyle(false, false, "pink-night");
+  const model = new TuiModel();
+  for (const height of [5, 6, 7, 8, 9, 10, 24]) {
+    for (const hasUsage of [false, true]) {
+      const frame = renderTuiFrame(
+        sakuraOptions(model, style, {
+          width: 60,
+          height,
+          ...(hasUsage ? { info: { ...sakuraInfo, usage: "Go 5h 2%" } } : {}),
+        }),
+      );
+      expect(frame.transcriptHeight).toBe(questionViewportHeight(height, hasUsage, "pink-night"));
+    }
+  }
+  const height = 24;
+  const question = {
+    lines: ["top question", "bottom option"],
+    focus: 1,
+    hint: "up/down move",
+  };
+  const frame = renderTuiFrame(sakuraOptions(model, style, { width: 80, height, question }));
+  expect(frame.lines.join("\n")).toContain("top question");
+  expect(frame.lines.join("\n")).toContain("bottom option");
+});
+
+test("sakura keeps assistant code fence state across separate items", () => {
+  const style = createStyle(false, false, "pink-night");
+  const model = new TuiModel();
+  model.items = [
+    { kind: "assistant", text: "```diff\n-old value\n" },
+    { kind: "tool", display: { name: "read", target: "a.ts", detail: "1 line", ok: true, durationMs: 1 } },
+    { kind: "assistant", text: "+new value\n```\nDone" },
+  ];
+  const frame = renderTuiFrame(sakuraOptions(model, style, { width: 80, height: 40 }));
+  const text = frame.lines.join("\n");
+  expect(text).toContain("+new value");
+  expect(text).not.toContain("```");
 });

@@ -49,6 +49,8 @@ import {
 import type { Receipt, ToolDisplay } from "./transcript.ts";
 import type { ToolDiff } from "../tools/diff.ts";
 import { renderSakuraFrame } from "./sakura.ts";
+import { completeCommand, TUI_COMMANDS } from "./commands.ts";
+import { menuWindowStart, sakuraChrome } from "./layout.ts";
 
 export interface TuiHeaderInfo {
   version: string;
@@ -93,57 +95,8 @@ export type TuiAction =
   | { action: "complete" }
   | null;
 
-export interface TuiCommand {
-  name: string;
-  description: string;
-}
-
-export const TUI_COMMANDS: readonly TuiCommand[] = [
-  { name: "/help", description: "show commands" },
-  { name: "/clear", description: "clear conversation and start a new session" },
-  { name: "/provider", description: "open provider menu or switch provider/model" },
-  { name: "/model", description: "pick or set model id" },
-  { name: "/mode", description: "show or set mode: auto or plan" },
-  { name: "/effort", description: "show or set effort: low, medium, high or off" },
-  { name: "/theme", description: "switch theme: pink-night, sky-day or minimal" },
-  { name: "/status", description: "show mode, session and usage summary" },
-  { name: "/usage", description: "show OpenCode Go quota windows" },
-  { name: "/update", description: "update kern or toggle auto-update" },
-  { name: "/compact", description: "summarize older messages to free context" },
-  { name: "/brain", description: "search Second Brain or show status" },
-  { name: "/diff", description: "show files changed in this session" },
-  { name: "/undo", description: "restore files from session checkpoints" },
-  { name: "/sessions", description: "resume, rename or delete saved sessions" },
-  { name: "/copy", description: "copy the last answer (OSC 52)" },
-  { name: "/export", description: "export the transcript as markdown" },
-  { name: "/allow-sensitive", description: "allow credential-like paths this session" },
-  { name: "/sandbox", description: "toggle bash filesystem sandbox" },
-  { name: "/exit", description: "quit (also /quit)" },
-];
-
-export function commandCompletions(input: string): string[] {
-  if (!input.startsWith("/")) return [];
-  if (/\s/.test(input)) return [];
-  const prefix = input.trim();
-  if (!prefix) return [];
-  return TUI_COMMANDS.map((command) => command.name).filter((name) => name.startsWith(prefix));
-}
-
-/** Completes a slash command on Tab; returns null when nothing changes. */
-export function completeCommand(input: string): string | null {
-  const matches = commandCompletions(input);
-  if (matches.length === 0) return null;
-  const trimmedInput = input.trim();
-  if (matches.includes(trimmedInput)) return `${trimmedInput} `;
-  if (matches.length === 1) return `${matches[0]} `;
-  let prefix = matches[0] ?? "";
-  for (const match of matches.slice(1)) {
-    while (prefix.length > 0 && !match.startsWith(prefix)) prefix = prefix.slice(0, -1);
-  }
-  const trimmed = input.trim();
-  if (prefix.length > trimmed.length) return prefix;
-  return `${matches[0]} `;
-}
+export { TUI_COMMANDS, commandCompletions, completeCommand } from "./commands.ts";
+export type { TuiCommand } from "./commands.ts";
 
 export function osc52Copy(text: string): string {
   return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
@@ -1034,31 +987,11 @@ export function questionViewportHeight(
 ): number {
   const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
   if (theme !== "minimal") {
-    const headerRows = rows >= 10 ? (hasUsage ? 2 : 1) : 0;
-    return Math.max(0, rows - headerRows - 5);
+    return sakuraChrome(rows, hasUsage, 1).transcriptHeight;
   }
   const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
   const headerRows = Math.min(hasUsage ? 4 : 3, Math.max(0, ruleTopRow - 1));
   return Math.max(0, ruleTopRow - headerRows);
-}
-
-/** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
-function menuWindowStart(
-  total: number,
-  height: number,
-  focus: number,
-  errorLine?: number,
-): number {
-  const maxStart = Math.max(0, total - height);
-  const clampStart = (value: number) => Math.max(0, Math.min(value, maxStart));
-  if (errorLine === undefined) return clampStart(focus - Math.floor(height / 2));
-  if (height <= 1) return clampStart(errorLine);
-  const low = Math.max(0, Math.max(focus, errorLine) - height + 1);
-  const high = Math.min(Math.min(focus, errorLine), maxStart);
-  if (low <= high) {
-    return clampStart(Math.max(low, Math.min(high, focus - Math.floor(height / 2))));
-  }
-  return clampStart(errorLine - Math.floor(height / 2));
 }
 
 function splitInputLines(chars: string[]): string[][] {
@@ -1925,6 +1858,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
     }
     case "/theme": {
       const current = ctx.style?.theme ?? info.theme ?? "pink-night";
+      const persists = typeof ctx.setThemePreference === "function";
       if (!arg) {
         model.addNotice({
           title: "Theme",
@@ -1933,7 +1867,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
             `available: ${THEME_NAMES.join(", ")}`,
             "use /theme pink-night, /theme sky-day or /theme minimal",
           ],
-          footer: "saved in config.json",
+          footer: persists ? "saved in config.json" : "not persisted (no config hook)",
           tone: "brand",
         });
         return;
@@ -1954,7 +1888,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         model.addNotice({
           title: "Theme",
           lines: [`theme set to ${parsed} (${themeLabel(parsed)})`],
-          footer: "saved in config.json",
+          footer: persists ? "saved in config.json" : "this run only (not persisted)",
           tone: "brand",
         });
       } catch (error) {
