@@ -280,7 +280,7 @@ avoid repeated failed calls, and the next turn tries the primary again. If the
 primary has already emitted text or tool calls, the failure is reported instead
 of retrying on the fallback (no duplicated output or tool calls). A successful
 request never touches the fallback. Fallback use is shown as a `Fallback`
-notice in the TUI, a warning line in the REPL/headless stderr, and `/status`
+notice in the TUI, a warning line in the REPL stdout or headless stderr, and `/status`
 shows the configured fallback. Additional provider keys used by a fallback are
 added to session/bash redaction. If both fail, the error includes both reasons.
 Fallback is not a hidden network call: it uses only the explicitly configured

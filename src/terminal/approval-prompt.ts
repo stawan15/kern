@@ -55,7 +55,7 @@ export class ApprovalPromptModel {
         }
       }
     }
-    const available = Math.max(1, cols - 4);
+    const available = Math.max(1, cols - 5);
     const wide = "y/enter approve · a approve all this turn · n/esc deny · ctrl+c interrupt";
     const medium = "y/enter approve · a all this turn · n/esc deny · ctrl+c interrupt";
     const narrow = "y approve · a all · n deny · ctrl+c";

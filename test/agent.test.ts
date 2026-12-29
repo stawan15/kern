@@ -1918,3 +1918,21 @@ test("ask mode approval does not bypass sensitive-path protection", async () => 
   await expect(fs.stat(path.join(workspace, ".env"))).rejects.toThrow();
   expect(agent.getUndoCount()).toBe(0);
 });
+
+test("both-fail fallback errors collapse multiline provider messages", async () => {
+  const primary = new ScriptedProvider([{ events: [], error: "primary down\nline 2 \x1b[31mred" }]);
+  const fallback = new ScriptedProvider([{ events: [], error: "backup down\nline 2" }]);
+  const agent = new Agent({
+    provider: primary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: fallback },
+  });
+  const events = await collect(agent, "go");
+  expect(events.at(-1)).toEqual({
+    type: "error",
+    message:
+      "fallback backup/b failed: backup down line 2; primary failed: primary down line 2 red",
+  });
+});

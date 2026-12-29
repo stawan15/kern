@@ -1,7 +1,7 @@
 import fsSync from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { errorMessage } from "../util/format.ts";
+import { errorMessage, sanitizeTerminalText } from "../util/format.ts";
 import { estimateContextTokens as estimateContextTokensFor, hasCompactableHistory } from "../context.ts";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { isSensitivePath } from "../util/sensitive.ts";
@@ -784,8 +784,14 @@ export class Agent {
             continue;
           }
           const primaryReason = primaryFailure ?? fallbackCause;
+          const cleanMessage = attempt.fallback
+            ? sanitizeTerminalText(message).replace(/\s+/g, " ").trim() || "provider request failed"
+            : message;
+          const cleanPrimary = primaryReason
+            ? sanitizeTerminalText(primaryReason).replace(/\s+/g, " ").trim()
+            : undefined;
           const finalMessage = attempt.fallback
-            ? `fallback ${attempt.fallback.name}/${attempt.fallback.model} failed: ${message}${primaryReason ? `; primary failed: ${primaryReason}` : ""}`
+            ? `fallback ${attempt.fallback.name}/${attempt.fallback.model} failed: ${cleanMessage}${cleanPrimary ? `; primary failed: ${cleanPrimary}` : ""}`
             : message;
           yield { type: "error", message: finalMessage };
           return;
