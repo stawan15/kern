@@ -4,7 +4,9 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.0] - 2026-12-29
+
+Kern 0.5.0 returns to a single minimal-editor TUI and removes themes.
 
 ### Removed
 
@@ -16,6 +18,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   (compact `>_` header, thin hairline rules, sage/slate palette). Side-by-side
   edit/write diff cards remain available in the minimal layout with unified
   narrow fallback.
+
+### Validation notes
+
+- Automated tests cover minimal TUI layout/keys, side-by-side and unified diff
+  rendering, legacy `config.json` theme-key compatibility, unknown option/command
+  rejection, and CLI/REPL flows (485 tests / 6376 expects).
+- Manual PTY smoke checks cover the minimal compact header, sage/slate palette,
+  absence of theme/hero chrome, and legacy config startup.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.5.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.5.0 with SHA-256 verification.
 
 ## [0.4.0] - 2026-12-29
 
