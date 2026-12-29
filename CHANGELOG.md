@@ -11,22 +11,22 @@ Kern 0.3.1 fixes the sakura TUI hero pixel art and context bar edge cases.
 ### Fixed
 
 - Redrew the sakura TUI hero with square-pixel half-block art: crisp 5x7
-  `KERN`/`HARNESS` block lettering and a proper blue pixel whale with white
-  belly and eye, themed gradient lettering, and corrected stacked layout so
+  `KERN`/`HARNESS` block lettering and a blue pixel whale with a white belly
+  and dark eye, themed gradient lettering, and corrected stacked layout so
   the full wordmark only renders when width (>=69 cols) and transcript rows
   (>=14) fit; pixel art degrades to a clean compact text header in 16-color,
   plain, minimal, narrow or short terminals.
 - Context row no longer renders a misleading empty gray bar when the model
   context limit is unknown, shows `Context: ... · estimated` instead of
-  duplicating the footer label, uses the dark border tone for unfilled bar
+  duplicating the footer label, uses the theme border tone for unfilled bar
   cells, and guards non-finite/zero limits against `NaN`/`Infinity` output.
 - Added hero boundary/fallback/paintLine and unknown/non-finite context tests.
 
 ### Validation notes
 
 - Automated tests cover pixel-art breakpoints and fallbacks, `paintLine`
-  background continuity, unknown/non-finite context labels, and PTY-tested
-  (manually) sakura theme rendering/persistence.
+  background continuity, and unknown/non-finite context labels; manual PTY
+  smoke checks cover sakura theme rendering/persistence (`docs/release.md` §4).
 - Release checklist (`docs/release.md` §5): after publishing, verify the
   compiled v0.3.1 binary reports up to date via `kern --update` and that a
   prior compiled binary installs v0.3.1 with SHA-256 verification.
