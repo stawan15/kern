@@ -422,6 +422,7 @@ Full-screen TUI keys:
 
 - `Shift+Tab` toggles between only two modes: `auto` and `plan`; `/mode
   [auto|plan]` shows or sets the mode directly
+- `?` opens the grouped commands help from an empty prompt
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
 - question panel: `Up`/`Down` move, `Enter` choose/confirm, `Space` toggle

@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- TUI ease-of-use polish: a single subtle empty-state hint with example prompts,
+  a grouped `/help` command list (Setup / Chat / Session / Keys), and `?` opens
+  help from an empty prompt.
 - CI runs push/PR checks on Ubuntu and Windows; macOS checks live in a manual
   `macOS (manual)` workflow, and release darwin arm64/x64 artifacts are
   cross-compiled on Ubuntu so pipelines do not hang on unavailable GitHub-hosted

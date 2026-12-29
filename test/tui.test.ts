@@ -32,6 +32,7 @@ import {
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
+  tuiShortcutCommand,
   TUI_COMMANDS,
   TuiInputParser,
   TuiModel,
@@ -317,8 +318,9 @@ test("renderTuiFrame lays out clean header, empty transcript, input and footer",
   expect(frame.lines[1]).toContain("auto");
   expect(frame.lines[1]).toContain("/Users/you/kern");
   expect(frame.lines[2]).toBe("");
-  // No welcome card, box borders or bars crowd the starting transcript.
-  expect(frame.lines.slice(3, 20).every((line) => line === "")).toBe(true);
+  // A single muted example hint replaces any welcome card; no borders or bars.
+  expect(frame.lines[3]).toContain("Try: explain this repo");
+  expect(frame.lines.slice(4, 20).every((line) => line === "")).toBe(true);
   expect(text).not.toContain("╭");
   expect(text).not.toContain("│");
   expect(text).not.toContain("Getting started");
@@ -2251,6 +2253,18 @@ test("TUI commands are unique and /help lists /compact once", async () => {
   expect(lines.filter((line) => line.startsWith("/update"))).toHaveLength(1);
   expect(lines.filter((line) => line.startsWith("/brain"))).toHaveLength(1);
   expect(lines.filter((line) => line.startsWith("/compact"))).toHaveLength(1);
+  expect(lines).toContain("SETUP");
+  expect(lines).toContain("CHAT");
+  expect(lines).toContain("SESSION");
+  expect(lines).toContain("KEYS");
+  expect(lines.some((line) => line.startsWith("?") && line.includes("open this help"))).toBe(true);
+});
+
+test("tuiShortcutCommand maps ? to /help only on an empty prompt", () => {
+  expect(tuiShortcutCommand({ name: "text", text: "?" }, "")).toBe("/help");
+  expect(tuiShortcutCommand({ name: "text", text: "?" }, "hello")).toBeNull();
+  expect(tuiShortcutCommand({ name: "text", text: "x" }, "")).toBeNull();
+  expect(tuiShortcutCommand({ name: "enter" }, "")).toBeNull();
 });
 
 test("runTuiCommand /brain handles disabled, status, search, recent and errors", async () => {
