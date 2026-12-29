@@ -9,11 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Removed
 
 - Removed the theme system entirely: no `auto`/`pink-night`/`sky-day` themes,
-  no `/theme` or `--theme` option, no `theme` preference in `config.json`, no
-  system appearance probing (`KERN_SYSTEM_THEME`), and no pixel-cat hero/theme
-  layout. Kern returns to the single minimal-editor TUI (compact `>_` header,
-  thin hairline rules, sage/slate palette). Side-by-side edit/write diff cards
-  remain available in the minimal layout with unified narrow fallback.
+  no `/theme` or `--theme` option, no theme selection, no system appearance
+  probing (`KERN_SYSTEM_THEME`), and no pixel-cat hero/theme layout. Existing
+  `config.json` files with a legacy top-level `theme` key are accepted, ignored
+  and dropped on the next save. Kern returns to the single minimal-editor TUI
+  (compact `>_` header, thin hairline rules, sage/slate palette). Side-by-side
+  edit/write diff cards remain available in the minimal layout with unified
+  narrow fallback.
 
 ## [0.4.0] - 2026-12-29
 

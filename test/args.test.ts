@@ -20,6 +20,7 @@ test("parseArgs defaults and flags", () => {
   expect(parseArgs(["-c"]).continueSession).toBe(true);
   expect(() => parseArgs(["-c", "--no-session"])).toThrow(ArgsError);
   expect(() => parseArgs(["--unknown"])).toThrow(ArgsError);
+  expect(() => parseArgs(["--theme", "auto"])).toThrow("unknown option: --theme");
   expect(() => parseArgs(["--mode", "fast"])).toThrow(ArgsError);
   expect(() => parseArgs(["--continue", "--session", "x"])).toThrow(ArgsError);
   expect(() => parseArgs(["-p"])).toThrow(ArgsError);

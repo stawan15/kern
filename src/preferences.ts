@@ -51,8 +51,10 @@ export function loadPreferences(configDir: string): Preferences {
     throw new ConfigError(`${file} must contain a JSON object`);
   }
   const value = parsed as Record<string, unknown>;
+  // Legacy releases stored a non-secret `theme` key; ignore it on load and
+  // drop it on the next write so upgrades from v0.3/v0.4 stay clean.
   const unknown = Object.keys(value).filter(
-    (key) => key !== "modelOverrides" && key !== "autoUpdate",
+    (key) => key !== "modelOverrides" && key !== "autoUpdate" && key !== "theme",
   );
   if (unknown.length > 0) {
     throw new ConfigError(`${file}: unknown field(s): ${unknown.join(", ")}`);

@@ -1496,6 +1496,8 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
   expect(h.calls.finish).toEqual([0, 0]);
   await runTuiCommand("/nope", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("unknown command: /nope (try /help)");
+  await runTuiCommand("/theme pink-night", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("unknown command: /theme (try /help)");
 });
 
 test("renderTuiFrame displays effort and compact provider usage in the header", () => {

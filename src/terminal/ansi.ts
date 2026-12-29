@@ -97,27 +97,6 @@ function atomLine(atoms: Atom[]): string {
   return out;
 }
 
-/** ANSI-aware truncation: preserves SGR styling and never cuts an escape sequence. */
-export function truncateAnsiToWidth(text: string, width: number): string {
-  const limit = Math.max(0, Math.floor(width));
-  if (limit === 0) return "";
-  if (displayWidth(text) <= limit) return text;
-  const ellipsis = limit >= 3 ? "..." : ".".repeat(limit);
-  const available = Math.max(0, limit - displayWidth(ellipsis));
-  const kept: Atom[] = [];
-  if (available > 0) {
-    const { atoms } = atomize(text, available);
-    let used = 0;
-    for (const atom of atoms) {
-      if (used + atom.width > available) break;
-      kept.push(atom);
-      used += atom.width;
-    }
-  }
-  for (const ch of ellipsis) kept.push({ ch, sgr: "", width: 1 });
-  return atomLine(kept);
-}
-
 const isSpaceAtom = (atom: Atom): boolean => atom.ch === " ";
 
 /** Groups atoms into word units, splitting long path-like tokens after `/`. */

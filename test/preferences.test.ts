@@ -120,3 +120,23 @@ test("saved model overrides resolve after KERN_MODEL and before preset defaults"
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("legacy theme config key is accepted, ignored and dropped on next save", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-prefs-legacy-theme-"));
+  try {
+    const file = preferencesPath(dir);
+    await fs.writeFile(file, JSON.stringify({ modelOverrides: { openai: "gpt" }, theme: "minimal" }));
+    expect(loadPreferences(dir)).toEqual({ modelOverrides: { openai: "gpt" } });
+    saveAutoUpdate(dir, true);
+    expect(loadPreferences(dir)).toEqual({
+      modelOverrides: { openai: "gpt" },
+      autoUpdate: true,
+    });
+    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({
+      modelOverrides: { openai: "gpt" },
+      autoUpdate: true,
+    });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

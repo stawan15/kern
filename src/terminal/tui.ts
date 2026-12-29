@@ -31,10 +31,10 @@ import { ProviderMenu } from "./provider-menu.ts";
 import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
-import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
-import { updateResultLines, type UpdateActionOptions } from "../update.ts";
+import { displayWidth, graphemes, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
+import { updateResultLines } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
-import type { AskUser, QuestionSpec } from "../tools/question.ts";
+import type { QuestionSpec } from "../tools/question.ts";
 import type { Style } from "./style.ts";
 import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
