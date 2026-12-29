@@ -74,6 +74,7 @@ src/tools/
   read.ts                  workspace-confined file read / directory listing (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
+  diff.ts                  compact side-by-side line diff metadata for edit/write
   bash.ts                  shell command with timeout/output cap, workdir, optional sandbox
   grep.ts                  regex or literal content search with caps/filters
   glob.ts                  sorted workspace file matching with caps
@@ -94,7 +95,12 @@ scripts/
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
-  style.ts                 ANSI/truecolor styling, NO_COLOR aware
+  style.ts                 theme palettes (pink-night, sky-day, minimal), NO_COLOR aware
+  commands.ts              TUI slash-command registry and completion
+  layout.ts                shared Sakura chrome/menu viewport calculations
+  hero.ts                  responsive pixel-whale/KERN HARNESS startup hero
+  sakura.ts                Sakura (pink-night/sky-day) frame renderer
+  diff-view.ts             side-by-side/unified tool diff renderer
   transcript.ts            line-based clean markdown/answer renderer
   question-prompt.ts       TUI question panel state machine (single/multi/custom)
   repl.ts                  readline scrollback REPL (non-TTY / --no-tui)
@@ -252,14 +258,17 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen minimal-editor TUI
+- Interactive TTY: full-screen alt-screen TUI; default `pink-night`/`sky-day`
+  sakura themes (pixel hero, rounded input, context bar, `/theme`) with the
+  original `minimal` editor theme still available
   (`src/terminal/tui.ts`):
-  - header: compact brand line `>_ kern <version>` (soft sage brand) with a
-    quiet `model · mode · cwd` metadata line (model includes effort when set);
-    optional compact OpenCode Go quota line below (`Go 5h 2% · 7d 38% ·
-    30d 55%`, remaining percentages), polling while the active provider is
-    opencode-go (~60s refresh) with `/usage` for reset details and stale/error
-    marking
+  - sakura themes (`pink-night` default, `sky-day` light): one-line top bar
+    (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel whale +
+    `KERN HARNESS` hero with model/effort, cwd, tip and tagline, compact
+    fallback on narrow/short terminals; `minimal` keeps the compact header,
+    thin hairline rules and sage/slate palette. Optional compact OpenCode Go
+    quota line (`Go 5h 2% · 7d 38% · 30d 55%`) with polling while active
+    provider is opencode-go (~60s refresh) and `/usage` details
   - minimal notice blocks (bold title, wrapped content and muted footer, no
     boxes or bars), including commands/status notices or resumed-session
     notices;
@@ -267,12 +276,14 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
     stacked label/value cards when the terminal is too narrow
-  - full-width input area with thin hairline rules, accent `>` prompt,
-    placeholder `Type a task, or / for commands...`, and a footer with key
-    hints on the left and `mode · model · ctx` on the right; grows up to four
-    rows for multiline drafts; typing `/` overlays a quiet palette of matching
-    commands with descriptions above the input, with slash-command hints in the
-    footer
+  - sakura layout adds a rounded input box, context progress bar (used/limit
+    tokens + percent when known) and footer with model, effort, cache rate,
+    mode and `ctx`; minimal keeps hairline rules and `mode · model · ctx`;
+    grows up to four rows for multiline drafts; typing `/` overlays a quiet
+    palette of matching commands with descriptions above the input, with
+    slash-command hints in the footer; edit/write tool results render
+    side-by-side diff cards (colored removed/added rows, line numbers, context,
+    truncated gaps; unified fallback below 56 inner columns)
   - raw input editing (arrows/Home/End per line/Delete/Backspace, Ctrl-U/K/W,
     history Up/Down, bracketed paste preserving newlines); Shift+Tab toggles
     auto/plan; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
@@ -289,7 +300,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `/compact` (summarize older turns via the
     current model, compact snapshot persisted; auto-compacts at 85% of a known
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
-    `/status` (mode/session/context estimate/usage summary), `/usage`
+    `/theme [pink-night|sky-day|minimal]`, `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
     active session protected), `/copy` (OSC 52), `/export [path]` (markdown
@@ -331,15 +342,15 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
-  - palette: restrained truecolor palette (soft sage brand, slate accent,
-    muted metadata, amber/red/green status tones) with 16-color fallback and
-    `NO_COLOR` support
+  - palettes: `pink-night` (pink/plum dark), `sky-day` (blue/paper light) and
+    `minimal` (sage/slate) truecolor themes with 16-color fallback, full-line
+    theme backgrounds in truecolor, and `NO_COLOR` support
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
-    `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [name]`,
+    `/status`, `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
     (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
     waits visible
   - assistant text streamed through a line renderer: sentence-case bold
@@ -427,7 +438,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 
 ## Non-goals for v0.1 baseline
 No MCP, extensions, skills, images, subagents inside the harness, multiple
-session tabs, configurable themes, permission prompt UI, general mouse
+session tabs, a theme plugin system, permission prompt UI, general mouse
 interaction beyond wheel scrolling, streaming markdown AST, web UI, or
 package manager installers. Tagged standalone binary releases and their
 verification workflow are prepared from `CHANGELOG.md`, `scripts/`, and

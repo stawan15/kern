@@ -167,6 +167,24 @@ describe("handleReplCommand", () => {
     expect(h.errors()).toContain("usage: /mode [auto|plan]");
   });
 
+  test("handles /theme validation, switching and persistence", async () => {
+    const h = makeCommandContext();
+    const saved: string[] = [];
+    h.ctx.runtime.setThemePreference = (theme) => saved.push(theme);
+    expect(h.style.theme).toBe("minimal");
+    expect(await handleReplCommand("/theme", h.ctx)).toBe("handled");
+    expect(h.text()).toContain("theme: minimal (SAGE · MINIMAL)");
+    expect(h.text()).toContain("available: pink-night, sky-day, minimal");
+    expect(await handleReplCommand("/theme sky", h.ctx)).toBe("handled");
+    expect(h.style.theme).toBe("sky-day");
+    expect(saved).toEqual(["sky-day"]);
+    expect(h.text()).toContain("theme set to sky-day (SAKURA · DAY)");
+    await handleReplCommand("/theme neon", h.ctx);
+    expect(h.errors()).toContain("unknown theme: neon");
+    await handleReplCommand("/theme sky day", h.ctx);
+    expect(h.errors()).toContain("usage: /theme [pink-night|sky-day|minimal]");
+  });
+
   test("handles /status and /diff output", async () => {
     const h = makeCommandContext({
       messages: 3,

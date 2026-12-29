@@ -10,7 +10,7 @@ import {
   createProviderModelFetcher,
   ModelCatalog,
 } from "./models.ts";
-import { loadPreferences, saveAutoUpdate, saveDefaultModel } from "./preferences.ts";
+import { loadPreferences, saveAutoUpdate, saveDefaultModel, saveTheme } from "./preferences.ts";
 import { SystemKeychain, withKeychainEnv } from "./keychain.ts";
 import {
   addCustomProvider,
@@ -192,6 +192,10 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(actionOptions?.signal ? { signal: actionOptions.signal } : {}),
         ...(actionOptions?.onProgress ? { onProgress: actionOptions.onProgress } : {}),
       });
+    },
+    setThemePreference: (theme) => {
+      saveTheme(cfg.configDir, theme);
+      cfg.theme = theme;
     },
     getAutoUpdate: () => loadPreferences(cfg.configDir).autoUpdate === true,
     autoUpdateEnvOverride: () => autoUpdateEnvOverride(runtimeEnv),
@@ -384,8 +388,8 @@ export async function main(argv: string[]): Promise<number> {
     });
 
     const truecolor = truecolorEnabled(process.env);
-    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor);
-    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor);
+    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor, cfg.theme);
+    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor, cfg.theme);
 
     if (cfg.print !== undefined) {
       return await runHeadless({
@@ -438,6 +442,7 @@ export async function main(argv: string[]): Promise<number> {
           model: cfg.needsProviderSetup ? "not connected" : modelLabel(cfg.provider),
           mode: cfg.mode,
           cwd: cfg.cwd,
+          theme: cfg.theme,
           ...(cfg.effort ? { effort: cfg.effort } : {}),
         },
         runtime,

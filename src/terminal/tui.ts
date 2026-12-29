@@ -35,7 +35,7 @@ import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } f
 import { updateResultLines, type UpdateActionOptions } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { AskUser, QuestionSpec } from "../tools/question.ts";
-import type { Style } from "./style.ts";
+import { parseThemeName, THEME_NAMES, themeLabel, type Style, type ThemeName } from "./style.ts";
 import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
   createLineState,
@@ -47,17 +47,27 @@ import {
   renderInline,
 } from "./transcript.ts";
 import type { Receipt, ToolDisplay } from "./transcript.ts";
+import type { ToolDiff } from "../tools/diff.ts";
+import { renderSakuraFrame } from "./sakura.ts";
+import { completeCommand, TUI_COMMANDS } from "./commands.ts";
+import { menuWindowStart, sakuraChrome } from "./layout.ts";
 
 export interface TuiHeaderInfo {
   version: string;
   model: string;
   mode: string;
   cwd: string;
+  theme?: ThemeName;
   effort?: Effort;
   /** Preformatted compact provider usage line, e.g. "Go 5h 98% · 7d 62% · 30d 45%". */
   usage?: string;
   /** Preformatted compact context usage label, e.g. "ctx 12%". */
   context?: string;
+  /** Estimated context tokens used and the model limit when known. */
+  contextUsed?: number;
+  contextLimit?: number;
+  /** Optional cache usage label, e.g. "cache 84%". */
+  cache?: string;
   /** Optional warning tone for the context label near the limit. */
   contextTone?: ContextUsageTone;
 }
@@ -67,7 +77,7 @@ export type TuiNoticeTone = "brand" | "warn" | "err";
 export type TuiItem =
   | { kind: "user"; text: string }
   | { kind: "assistant"; text: string }
-  | { kind: "tool"; display: ToolDisplay }
+  | { kind: "tool"; display: ToolDisplay; diff?: ToolDiff }
   | { kind: "receipt"; receipt: Receipt }
   | { kind: "error"; message: string }
   | { kind: "notice"; title: string; lines: string[]; footer?: string; tone?: TuiNoticeTone };
@@ -85,56 +95,8 @@ export type TuiAction =
   | { action: "complete" }
   | null;
 
-export interface TuiCommand {
-  name: string;
-  description: string;
-}
-
-export const TUI_COMMANDS: readonly TuiCommand[] = [
-  { name: "/help", description: "show commands" },
-  { name: "/clear", description: "clear conversation and start a new session" },
-  { name: "/provider", description: "open provider menu or switch provider/model" },
-  { name: "/model", description: "pick or set model id" },
-  { name: "/mode", description: "show or set mode: auto or plan" },
-  { name: "/effort", description: "show or set effort: low, medium, high or off" },
-  { name: "/status", description: "show mode, session and usage summary" },
-  { name: "/usage", description: "show OpenCode Go quota windows" },
-  { name: "/update", description: "update kern or toggle auto-update" },
-  { name: "/compact", description: "summarize older messages to free context" },
-  { name: "/brain", description: "search Second Brain or show status" },
-  { name: "/diff", description: "show files changed in this session" },
-  { name: "/undo", description: "restore files from session checkpoints" },
-  { name: "/sessions", description: "resume, rename or delete saved sessions" },
-  { name: "/copy", description: "copy the last answer (OSC 52)" },
-  { name: "/export", description: "export the transcript as markdown" },
-  { name: "/allow-sensitive", description: "allow credential-like paths this session" },
-  { name: "/sandbox", description: "toggle bash filesystem sandbox" },
-  { name: "/exit", description: "quit (also /quit)" },
-];
-
-export function commandCompletions(input: string): string[] {
-  if (!input.startsWith("/")) return [];
-  if (/\s/.test(input)) return [];
-  const prefix = input.trim();
-  if (!prefix) return [];
-  return TUI_COMMANDS.map((command) => command.name).filter((name) => name.startsWith(prefix));
-}
-
-/** Completes a slash command on Tab; returns null when nothing changes. */
-export function completeCommand(input: string): string | null {
-  const matches = commandCompletions(input);
-  if (matches.length === 0) return null;
-  const trimmedInput = input.trim();
-  if (matches.includes(trimmedInput)) return `${trimmedInput} `;
-  if (matches.length === 1) return `${matches[0]} `;
-  let prefix = matches[0] ?? "";
-  for (const match of matches.slice(1)) {
-    while (prefix.length > 0 && !match.startsWith(prefix)) prefix = prefix.slice(0, -1);
-  }
-  const trimmed = input.trim();
-  if (prefix.length > trimmed.length) return prefix;
-  return `${matches[0]} `;
-}
+export { TUI_COMMANDS, commandCompletions, completeCommand } from "./commands.ts";
+export type { TuiCommand } from "./commands.ts";
 
 export function osc52Copy(text: string): string {
   return `\x1b]52;c;${Buffer.from(text, "utf8").toString("base64")}\x07`;
@@ -748,7 +710,11 @@ export function applyTurnEvent(
       state.assistant = undefined;
       model.activeToolCount = Math.max(0, model.activeToolCount - 1);
       if (model.activeToolCount === 0) model.activeTool = undefined;
-      model.pushItem({ kind: "tool", display: event.display });
+      model.pushItem({
+        kind: "tool",
+        display: event.display,
+        ...(event.diff ? { diff: event.diff } : {}),
+      });
       return "render";
     case "turn_end":
       state.assistant = undefined;
@@ -1014,30 +980,18 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 const MAX_INPUT_ROWS = 4;
 
 /** Visible transcript rows available to the question panel for a terminal height. */
-export function questionViewportHeight(totalRows: number, hasUsage = false): number {
+export function questionViewportHeight(
+  totalRows: number,
+  hasUsage = false,
+  theme: ThemeName = "minimal",
+): number {
   const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
+  if (theme !== "minimal") {
+    return sakuraChrome(rows, hasUsage, 1).transcriptHeight;
+  }
   const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
   const headerRows = Math.min(hasUsage ? 4 : 3, Math.max(0, ruleTopRow - 1));
   return Math.max(0, ruleTopRow - headerRows);
-}
-
-/** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
-function menuWindowStart(
-  total: number,
-  height: number,
-  focus: number,
-  errorLine?: number,
-): number {
-  const maxStart = Math.max(0, total - height);
-  const clampStart = (value: number) => Math.max(0, Math.min(value, maxStart));
-  if (errorLine === undefined) return clampStart(focus - Math.floor(height / 2));
-  if (height <= 1) return clampStart(errorLine);
-  const low = Math.max(0, Math.max(focus, errorLine) - height + 1);
-  const high = Math.min(Math.min(focus, errorLine), maxStart);
-  if (low <= high) {
-    return clampStart(Math.max(low, Math.min(high, focus - Math.floor(height / 2))));
-  }
-  return clampStart(errorLine - Math.floor(height / 2));
 }
 
 function splitInputLines(chars: string[]): string[][] {
@@ -1079,6 +1033,7 @@ function fitInputWindow(
 }
 
 export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): TuiFrame {
+  if (opts.style.theme !== "minimal") return renderSakuraFrame(opts, cache);
   const cols = Math.max(10, Math.min(Math.floor(opts.width), 10000));
   const rows = Math.max(5, Math.min(Math.floor(opts.height), 5000));
   const style = opts.style;
@@ -1448,7 +1403,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
     title: "Commands",
     lines: [
       "SETUP /provider [name] [model]",
-      "/model [id] · /effort [level]",
+      "/model [id] · /effort · /theme",
       "/usage · /brain [q|recent|status]",
       "/update [auto on|off]",
       "CHAT /mode [auto|plan] · /status",
@@ -1500,6 +1455,8 @@ export interface TuiCommandContext {
   info: TuiHeaderInfo;
   runtime: ReplRuntime;
   model: TuiModel;
+  style?: Style;
+  setThemePreference?: (theme: ThemeName) => void;
   write: (data: string) => void;
   finish: (code: number) => void;
   clearConversation: () => Promise<void> | void;
@@ -1897,6 +1854,46 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           : "esc to dismiss",
         tone: "brand",
       });
+      return;
+    }
+    case "/theme": {
+      const current = ctx.style?.theme ?? info.theme ?? "pink-night";
+      const persists = typeof ctx.setThemePreference === "function";
+      if (!arg) {
+        model.addNotice({
+          title: "Theme",
+          lines: [
+            `current: ${current} (${themeLabel(current)})`,
+            `available: ${THEME_NAMES.join(", ")}`,
+            "use /theme pink-night, /theme sky-day or /theme minimal",
+          ],
+          footer: persists ? "saved in config.json" : "not persisted (no config hook)",
+          tone: "brand",
+        });
+        return;
+      }
+      if (/\s/.test(arg)) {
+        model.addError("usage: /theme [pink-night|sky-day|minimal]");
+        return;
+      }
+      const parsed = parseThemeName(arg);
+      if (!parsed) {
+        model.addError(`unknown theme: ${sanitizeTerminalText(arg)} (use pink-night, sky-day or minimal)`);
+        return;
+      }
+      try {
+        ctx.setThemePreference?.(parsed);
+        ctx.style?.setTheme(parsed);
+        info.theme = parsed;
+        model.addNotice({
+          title: "Theme",
+          lines: [`theme set to ${parsed} (${themeLabel(parsed)})`],
+          footer: persists ? "saved in config.json" : "this run only (not persisted)",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`could not save theme: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/update": {
@@ -2454,7 +2451,16 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     const used = opts.agent.estimateContextTokens();
     const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
     opts.info.context = formatContextCompact(used, limit);
+    opts.info.contextUsed = used;
+    if (limit !== undefined) opts.info.contextLimit = limit;
+    else delete opts.info.contextLimit;
     opts.info.contextTone = contextUsageTone(used, limit);
+    if (model.stats.inputTokens > 0 && model.stats.cacheReadTokens > 0) {
+      const cachePercent = Math.min(100, Math.round((model.stats.cacheReadTokens / model.stats.inputTokens) * 100));
+      opts.info.cache = `cache ${cachePercent}%`;
+    } else {
+      delete opts.info.cache;
+    }
   }
 
   if (setupRequired) {
@@ -2519,7 +2525,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const panel = questionHost.prompt!.renderPanel(
             cols,
             opts.style,
-            questionViewportHeight(rows, Boolean(opts.info.usage)),
+            questionViewportHeight(rows, Boolean(opts.info.usage), opts.style.theme),
           );
           const input = questionHost.prompt!.customInput();
           return input ? { ...panel, input } : panel;
@@ -2580,7 +2586,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     );
     lastFrame = frame;
     model.scrollOffset = frame.scrollOffset;
-    let output = `\x1b[?2026h\x1b[H${frame.lines.map((line) => `${line}\x1b[K`).join("\r\n")}\x1b[?2026l`;
+    const reset = opts.style.enabled ? "\x1b[0m" : "";
+    let output = `\x1b[?2026h\x1b[H${frame.lines.map((line) => `${opts.style.paintLine(line)}\x1b[K${reset}`).join("\r\n")}\x1b[?2026l`;
     if (frame.cursorVisible) {
       output += `\x1b[${frame.cursorRow + 1};${frame.cursorCol + 1}H\x1b[?25h`;
     } else {
@@ -2972,6 +2979,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       info: opts.info,
       runtime: opts.runtime,
       model,
+      style: opts.style,
+      ...(opts.runtime.setThemePreference
+        ? { setThemePreference: (theme: ThemeName) => opts.runtime.setThemePreference?.(theme) }
+        : {}),
       write: (data: string) => stdout.write(data),
       finish: (code: number) => finish(code),
       clearConversation,

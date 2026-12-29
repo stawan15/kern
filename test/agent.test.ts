@@ -222,6 +222,9 @@ describe("agent loop", () => {
     const toolEvents = events.filter((e) => e.type === "tool");
     expect(toolEvents).toHaveLength(3);
     expect(toolEvents.map((e) => (e.type === "tool" ? e.display.name : ""))).toEqual(["read", "edit", "bash"]);
+    const editEvent = toolEvents[1];
+    expect(editEvent?.type === "tool" ? editEvent.diff?.path : undefined).toBe("a.txt");
+    expect(editEvent?.type === "tool" ? editEvent.diff?.rows.some((row) => row.right?.kind === "add" && row.right.text === "new") : false).toBe(true);
     const end = events.at(-1);
     expect(end?.type === "turn_end" ? end.tools : 0).toBe(3);
     expect(events.some((e) => e.type === "text" && e.text === "done")).toBe(true);
@@ -1292,4 +1295,30 @@ describe("prompt", () => {
     expect(interactivePlan).toContain("plus question to clarify requirements");
     expect(interactivePlan).toContain("Do not make changes");
   });
+});
+
+test("agent ignores malformed diff metadata from custom tool runners", async () => {
+  const badDiffs: unknown[] = [
+    { path: "a", added: 1, removed: 0, truncated: false, rows: [{ left: { no: 1, text: "x", kind: "wat" } }] },
+    { path: "a", added: 1, removed: 0, rows: [] },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: "nope" },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: [{}] },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: Array.from({ length: 501 }, () => ({ gap: true })) },
+  ];
+  for (const badDiff of badDiffs) {
+    const provider = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c1", name: "custom", arguments: "{}" } }] },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({
+      provider,
+      model: "m",
+      cwd: workspace,
+      mode: "auto",
+      toolRunner: async () => ({ content: "ok", meta: { diff: badDiff } }),
+    });
+    const events = await collect(agent, "run");
+    const tool = events.find((event) => event.type === "tool");
+    expect(tool?.type === "tool" ? tool.diff : "missing").toBeUndefined();
+  }
 });

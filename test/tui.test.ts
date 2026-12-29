@@ -2407,6 +2407,48 @@ test("runTuiCommand keeps the quota header when re-selecting opencode-go", async
   expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
 });
 
+test("runTuiCommand handles /theme listing, switching and validation", async () => {
+  const h = makeCommandContext();
+  const saved: string[] = [];
+  h.ctx.style = createStyle(false, false, "minimal");
+  h.ctx.setThemePreference = (theme) => saved.push(theme);
+  await runTuiCommand("/theme", h.ctx);
+  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Theme" });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("current: minimal (SAGE · MINIMAL)");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("pink-night, sky-day, minimal");
+
+  await runTuiCommand("/theme pink-night", h.ctx);
+  expect(h.ctx.style.theme).toBe("pink-night");
+  expect((h.info as { theme?: string }).theme).toBe("pink-night");
+  expect(saved).toEqual(["pink-night"]);
+  expect(lastNoticeLines(h.model).join("\n")).toContain("theme set to pink-night (SAKURA · NIGHT)");
+
+  await runTuiCommand("/theme neon", h.ctx);
+  expect(lastErrorMessage(h.model)).toContain("unknown theme: neon");
+  await runTuiCommand("/theme sky day", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /theme [pink-night|sky-day|minimal]");
+
+  h.ctx.setThemePreference = () => {
+    throw new Error("disk full");
+  };
+  await runTuiCommand("/theme sky-day", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("could not save theme: disk full");
+
+  const noHook = makeCommandContext();
+  noHook.ctx.style = createStyle(false, false, "minimal");
+  await runTuiCommand("/theme", noHook.ctx);
+  expect(noHook.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    footer: "not persisted (no config hook)",
+  });
+  await runTuiCommand("/theme sky-day", noHook.ctx);
+  expect(noHook.ctx.style.theme).toBe("sky-day");
+  expect(noHook.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    footer: "this run only (not persisted)",
+  });
+});
+
 test("runTuiCommand /update runs the updater and toggles auto-update", async () => {
   let auto = false;
   const setCalls: boolean[] = [];

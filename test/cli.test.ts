@@ -221,6 +221,8 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--no-auto-update");
     expect(help.stdout).toContain("KERN_AUTO_COMPACT=0");
     expect(help.stdout).toContain("KERN_AUTO_UPDATE=1/0");
+    expect(help.stdout).toContain("--theme <name>");
+    expect(help.stdout).toContain("/theme");
     expect(help.stdout).toContain("--json");
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).toContain("TUI commands: /help, /provider");
@@ -262,6 +264,7 @@ describe("CLI", () => {
       "/mode",
       "/quit",
       "/status",
+      "/theme",
       "/undo",
       "/update",
     ]);
@@ -773,6 +776,25 @@ describe("CLI", () => {
     expect(result.stderr).toContain("undo failed: undo is not available in plan mode");
     expect(result.stderr).toContain("compact failed: not enough conversation to compact");
     expect(requests).toHaveLength(0);
+  });
+
+  test("plain REPL /theme switches and persists the theme", async () => {
+    const workspace = path.join(tmpRoot, "ws-repl-theme");
+    const configDir = path.join(tmpRoot, "config-repl-theme");
+    await fs.mkdir(workspace, { recursive: true });
+    const result = await runCli(baseArgs(), {
+      cwd: workspace,
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1", KERN_CONFIG_DIR: configDir },
+      stdin: "/theme\n/theme sky-day\n/theme neon\n/exit\n",
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("theme: pink-night (SAKURA · NIGHT)");
+    expect(result.stdout).toContain("theme set to sky-day (SAKURA · DAY)");
+    expect(result.stderr).toContain("unknown theme: neon");
+    expect(JSON.parse(await fs.readFile(path.join(configDir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      theme: "sky-day",
+    });
   });
 
   test("interactive REPL handles /help, a prompt, /clear and /exit", async () => {
