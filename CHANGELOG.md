@@ -4,6 +4,19 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Removed
+
+- Removed the theme system entirely: no `auto`/`pink-night`/`sky-day` themes,
+  no `/theme` or `--theme` option, no theme selection, no system appearance
+  probing (`KERN_SYSTEM_THEME`), and no pixel-cat hero/theme layout. Existing
+  `config.json` files with a legacy top-level `theme` key are accepted, ignored
+  and dropped on the next save. Kern returns to the single minimal-editor TUI
+  (compact `>_` header, thin hairline rules, sage/slate palette). Side-by-side
+  edit/write diff cards remain available in the minimal layout with unified
+  narrow fallback.
+
 ## [0.4.0] - 2026-12-29
 
 Kern 0.4.0 adds a system-following default theme and hardens local appearance probing.

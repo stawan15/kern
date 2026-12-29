@@ -95,11 +95,8 @@ scripts/
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
-  style.ts                 theme palettes (pink-night, sky-day, minimal), NO_COLOR aware
+  style.ts                 ANSI/truecolor minimal styling, NO_COLOR aware
   commands.ts              TUI slash-command registry and completion
-  layout.ts                shared Sakura chrome/menu viewport calculations
-  hero.ts                  responsive pixel-cat/KERN HARNESS startup hero
-  sakura.ts                Sakura (pink-night/sky-day) frame renderer
   diff-view.ts             side-by-side/unified tool diff renderer
   transcript.ts            line-based clean markdown/answer renderer
   question-prompt.ts       TUI question panel state machine (single/multi/custom)
@@ -258,19 +255,13 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen TUI; default theme selection `auto`
-  follows system dark/light to `pink-night`/`sky-day` sakura themes (pixel cat
-  hero, rounded input, context bar, `/theme`) with the original `minimal`
-  editor theme still available
+- Interactive TTY: full-screen alt-screen minimal-editor TUI
   (`src/terminal/tui.ts`):
-  - sakura themes (`auto` default: dark -> `pink-night`, light -> `sky-day`): one-line top bar
-    (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel cat +
-    `KERN HARNESS` hero with model/effort, cwd, tip and tagline (full at width
-    >=79/rows >=16, medium cat+KERN at width >=55/rows >=13), compact fallback
-    below; `minimal` keeps the compact header,
-    thin hairline rules and sage/slate palette. Optional compact OpenCode Go
-    quota line (`Go 5h 2% · 7d 38% · 30d 55%`) with polling while active
-    provider is opencode-go (~60s refresh) and `/usage` details
+  - header: compact brand line `>_ kern <version>` (soft sage brand), quiet
+    `model · mode · cwd` metadata line (model includes effort when set), and
+    optional compact OpenCode Go quota line (`Go 5h 2% · 7d 38% · 30d 55%`)
+    with polling while active provider is opencode-go (~60s refresh) and
+    `/usage` details
   - minimal notice blocks (bold title, wrapped content and muted footer, no
     boxes or bars), including commands/status notices or resumed-session
     notices;
@@ -278,10 +269,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `>` lines, tool lines and receipts; PgUp/PgDn or mouse wheel scroll;
     GFM tables render as aligned box-drawing tables with wrapped cells, or
     stacked label/value cards when the terminal is too narrow
-  - sakura layout adds a rounded input box, context progress bar (used/limit
-    tokens + percent when known) and footer with model, effort, cache rate,
-    mode and `ctx`; minimal keeps hairline rules and `mode · model · ctx`;
-    grows up to four rows for multiline drafts; typing `/` overlays a quiet
+  - full-width input area with thin hairline rules, accent `>` prompt,
+    placeholder `Type a task, or / for commands...`, and footer with key
+    hints on the left and `mode · model · ctx` on the right; grows up to four
+    rows for multiline drafts; typing `/` overlays a quiet
     palette of matching commands with descriptions above the input, with
     slash-command hints in the footer; edit/write tool results render
     side-by-side diff cards (colored removed/added rows, line numbers, context,
@@ -302,7 +293,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `/compact` (summarize older turns via the
     current model, compact snapshot persisted; auto-compacts at 85% of a known
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
-    `/theme [auto|pink-night|sky-day|minimal]`, `/status` (mode/session/context estimate/usage summary), `/usage`
+    `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
     active session protected), `/copy` (OSC 52), `/export [path]` (markdown
@@ -344,19 +335,15 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
-  - palettes/theme selection: default `auto` follows system dark/light
-    appearance (local probes: macOS defaults, Windows registry, GNOME gsettings,
-    COLORFGBG fallback; `KERN_SYSTEM_THEME=dark|light` override) -> `pink-night`
-    (pink/plum dark) or `sky-day` (blue/paper light); explicit `pink-night`,
-    `sky-day` and `minimal` (sage/slate) also selectable. Truecolor with
-    16-color fallback, full-line theme backgrounds in truecolor, `NO_COLOR`
-    support; `/theme auto|...` saves choice, `--theme` overrides one run.
+  - palette: restrained truecolor palette (soft sage brand, slate accent,
+    muted metadata, amber/red/green status tones) with 16-color fallback and
+    `NO_COLOR` support
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [auto|pink-night|sky-day|minimal]`,
-    `/status`, `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
+    `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
     (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
     waits visible
   - assistant text streamed through a line renderer: sentence-case bold
@@ -444,7 +431,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 
 ## Non-goals for v0.1 baseline
 No MCP, extensions, skills, images, subagents inside the harness, multiple
-session tabs, a theme plugin system, permission prompt UI, general mouse
+session tabs, configurable themes, permission prompt UI, general mouse
 interaction beyond wheel scrolling, streaming markdown AST, web UI, or
 package manager installers. Tagged standalone binary releases and their
 verification workflow are prepared from `CHANGELOG.md`, `scripts/`, and

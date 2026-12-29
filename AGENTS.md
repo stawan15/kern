@@ -15,15 +15,13 @@ honest. This repository follows the workflow:
 - **Checks:** `bun run typecheck`, `bun test`, `bun run build` must pass.
   `gofmt`-style formatting is handled by the project's existing conventions;
   keep TypeScript formatted consistently with the surrounding code.
-- **Design:** interactive TTYs use a full-screen alt-screen TUI
-  (`src/terminal/tui.ts`). The default `pink-night` and `sky-day` sakura themes
-  render a responsive pixel-cat/KERN HARNESS hero, rounded input box, context
-  progress bar, and side-by-side edit/write diffs; default theme selection `auto`
-  follows system dark/light (`pink-night` or `sky-day`), while `minimal` keeps the compact
-  `>_` mark, thin hairline rules and sage/slate palette. Include a functional
-  ASCII spinner while busy, truecolor palette with 16-color fallback, and
-  redraw/reflow on resize/tiling. No decorative emoji, glow or third-party
-  dashboard chrome. Headless `-p`, piped/non-TTY runs and `--no-tui`, plus
+- **Design:** interactive TTYs use a full-screen alt-screen minimal-editor TUI
+  (`src/terminal/tui.ts`): compact `>_` mark, thin hairline rules, a functional
+  ASCII spinner while busy, and a restrained sage/slate truecolor palette with
+  16-color fallback. Successful edit/write tools show side-by-side diff cards
+  (unified fallback on narrow terminals). It must redraw/reflow on
+  resize/tiling. No themes, decorative emoji, glow or third-party dashboard
+  chrome. Headless `-p`, piped/non-TTY runs and `--no-tui`, plus
   `TERM=dumb`/legacy consoles, keep the plain ASCII scrollback UI (`> `, `ok`,
   `failed`, `-`, `*`).
 - **Privacy:** no telemetry or hidden network calls. Outbound requests are the

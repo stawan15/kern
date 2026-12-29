@@ -8,8 +8,6 @@ import type { SessionStore, SessionSummary, SessionWriter } from "../src/session
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
-  applyAutoTheme,
-  createAutoThemeScheduler,
   applySessionResume,
   applyTurnEvent,
   commandCompletions,
@@ -46,6 +44,7 @@ import {
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
 import type { Effort, Mode } from "../src/types.ts";
+import { buildSideBySideDiff } from "../src/tools/diff.ts";
 import type { UsageSnapshot } from "../src/usage.ts";
 
 const plain = createStyle(false);
@@ -1001,6 +1000,32 @@ test("renderTuiFrame grows the input box for multiline drafts and keeps the curs
   for (const line of short.lines) expect(displayWidth(line)).toBeLessThanOrEqual(10);
 });
 
+test("renderTuiFrame shows side-by-side edit/write diff cards in minimal layout", () => {
+  const model = new TuiModel();
+  const diff = buildSideBySideDiff("src/a.ts", "one\ntwo\nthree\n", "one\nTWO\nthree\n");
+  model.items = [
+    {
+      kind: "tool",
+      display: { name: "edit", target: "src/a.ts", detail: "+1 -1", ok: true, durationMs: 10 },
+      diff,
+    },
+  ];
+  const frame = renderTuiFrame(frameOptions(model, { width: 90, height: 24 }));
+  const text = frame.lines.join("\n");
+  expect(text).toContain("src/a.ts");
+  expect(text).toContain("│");
+  expect(text).toContain("2 - two");
+  expect(text).toContain("2 + TWO");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(90);
+
+  const narrow = renderTuiFrame(frameOptions(model, { width: 44, height: 24 }));
+  const narrowText = narrow.lines.join("\n");
+  expect(narrowText).toContain("2 - two");
+  expect(narrowText).toContain("2 + TWO");
+  expect(narrow.lines.find((line) => line.includes("2 - two")) ?? "").not.toContain("│");
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(44);
+});
+
 test("renderTuiFrame shows active tool and retry wait status while busy", () => {
   const model = new TuiModel();
   model.busy = true;
@@ -1471,6 +1496,8 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
   expect(h.calls.finish).toEqual([0, 0]);
   await runTuiCommand("/nope", h.ctx);
   expect(lastErrorMessage(h.model)).toBe("unknown command: /nope (try /help)");
+  await runTuiCommand("/theme pink-night", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("unknown command: /theme (try /help)");
 });
 
 test("renderTuiFrame displays effort and compact provider usage in the header", () => {
@@ -2408,134 +2435,6 @@ test("runTuiCommand keeps the quota header when re-selecting opencode-go", async
   expect(h.runtime.provider).toBe("opencode-go");
   expect(h.runtime.model).toBe("deepseek-next");
   expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
-});
-
-test("applyAutoTheme reconciles auto choice from appearance", () => {
-  const style = createStyle(false, false, "pink-night");
-  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
-  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(true);
-  expect(style.theme).toBe("sky-day");
-  expect(infoCopy.theme).toBe("sky-day");
-  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(false);
-  expect(applyAutoTheme({ style, info: infoCopy, choice: "minimal", appearance: "dark" })).toBe(false);
-  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "dark" })).toBe(true);
-  expect(style.theme).toBe("pink-night");
-  expect(infoCopy.theme).toBe("pink-night");
-});
-
-test("auto theme scheduler debounces, re-reads latest choice and cancels", () => {
-  const style = createStyle(false, false, "pink-night");
-  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
-  let choice: "auto" | "minimal" | "pink-night" | "sky-day" | undefined = "auto";
-  let appearance: "dark" | "light" = "light";
-  let pending: (() => void) | undefined;
-  let cleared = 0;
-  let changes = 0;
-  const scheduler = createAutoThemeScheduler({
-    getChoice: () => choice,
-    getAppearance: () => appearance,
-    style,
-    info: infoCopy,
-    onChanged: () => changes++,
-    delayMs: 5,
-    setTimeoutFn: (fn) => {
-      pending = fn;
-      return "handle";
-    },
-    clearTimeoutFn: () => {
-      cleared++;
-    },
-  });
-
-  scheduler.schedule();
-  scheduler.schedule();
-  expect(cleared).toBe(1);
-  pending?.();
-  expect(style.theme).toBe("sky-day");
-  expect(infoCopy.theme).toBe("sky-day");
-  expect(changes).toBe(1);
-
-  // Choice changed to explicit before the debounce fires: never override it.
-  choice = "auto";
-  scheduler.schedule();
-  choice = "minimal";
-  pending?.();
-  expect(style.theme).toBe("sky-day");
-  expect(changes).toBe(1);
-
-  // Explicit choice skips scheduling callbacks entirely when already applied.
-  choice = "pink-night";
-  appearance = "dark";
-  scheduler.schedule();
-  pending?.();
-  expect(style.theme).toBe("sky-day");
-
-  choice = "auto";
-  scheduler.schedule();
-  const clearedBeforeCancel = cleared;
-  scheduler.cancel();
-  expect(cleared).toBe(clearedBeforeCancel + 1);
-});
-
-test("runTuiCommand handles /theme listing, switching and validation", async () => {
-  const h = makeCommandContext();
-  const saved: string[] = [];
-  h.ctx.style = createStyle(false, false, "minimal");
-  h.ctx.setThemePreference = (theme) => saved.push(theme);
-  await runTuiCommand("/theme", h.ctx);
-  expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Theme" });
-  expect(lastNoticeLines(h.model).join("\n")).toContain("current: minimal (SAGE · MINIMAL)");
-  expect(lastNoticeLines(h.model).join("\n")).toContain("auto, pink-night, sky-day, minimal");
-
-  await runTuiCommand("/theme pink-night", h.ctx);
-  expect(h.ctx.style.theme).toBe("pink-night");
-  expect((h.info as { theme?: string }).theme).toBe("pink-night");
-  expect(saved).toEqual(["pink-night"]);
-  expect(lastNoticeLines(h.model).join("\n")).toContain("theme set to pink-night (SAKURA · NIGHT)");
-
-  await runTuiCommand("/theme neon", h.ctx);
-  expect(lastErrorMessage(h.model)).toContain("unknown theme: neon");
-  await runTuiCommand("/theme sky day", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("usage: /theme [auto|pink-night|sky-day|minimal]");
-
-  h.ctx.setThemePreference = () => {
-    throw new Error("disk full");
-  };
-  await runTuiCommand("/theme sky-day", h.ctx);
-  expect(h.ctx.style.theme).toBe("sky-day");
-  expect(h.model.items.at(-1)).toMatchObject({
-    kind: "notice",
-    title: "Theme",
-    footer: "not saved: disk full",
-    tone: "warn",
-  });
-  expect(lastNoticeLines(h.model).join("\n")).toContain("theme set to sky-day (SAKURA · DAY)");
-
-  const noHook = makeCommandContext();
-  noHook.ctx.style = createStyle(false, false, "minimal");
-  await runTuiCommand("/theme", noHook.ctx);
-  expect(noHook.model.items.at(-1)).toMatchObject({
-    kind: "notice",
-    footer: "not persisted (no config hook)",
-  });
-  await runTuiCommand("/theme sky-day", noHook.ctx);
-  expect(noHook.ctx.style.theme).toBe("sky-day");
-  expect(noHook.model.items.at(-1)).toMatchObject({
-    kind: "notice",
-    footer: "this run only (not persisted)",
-  });
-
-  const auto = makeCommandContext();
-  auto.ctx.style = createStyle(false, false, "pink-night");
-  auto.ctx.getThemeChoice = () => "auto";
-  auto.ctx.systemAppearance = () => "light";
-  const autoSaved: string[] = [];
-  auto.ctx.setThemePreference = (theme) => autoSaved.push(theme);
-  await runTuiCommand("/theme auto", auto.ctx);
-  expect(auto.ctx.style.theme).toBe("sky-day");
-  expect(autoSaved).toEqual(["auto"]);
-  expect(lastNoticeLines(auto.model).join("\n")).toContain("theme set to auto → sky-day (SAKURA · DAY)");
-  expect((auto.info as { themeChoice?: string }).themeChoice).toBe("auto");
 });
 
 test("runTuiCommand /update runs the updater and toggles auto-update", async () => {

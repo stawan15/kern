@@ -13,15 +13,7 @@ import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type 
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort, Mode } from "../types.ts";
 import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
-import {
-  parseThemeChoice,
-  resolveThemeChoice,
-  THEME_CHOICES,
-  themeLabel,
-  type Style,
-  type SystemAppearance,
-  type ThemeChoice,
-} from "./style.ts";
+import type { Style } from "./style.ts";
 import {
   formatError,
   formatPrompt,
@@ -69,12 +61,6 @@ export interface ReplRuntime {
   setAutoUpdate?: (enabled: boolean) => void;
   /** Opt-in Second Brain client (enabled with --brain / KERN_BRAIN=1). */
   brain?: BrainClient;
-  /** Current saved/selected theme choice (auto or an explicit theme). */
-  getThemeChoice?: () => ThemeChoice;
-  /** Detects current OS appearance for the auto theme. */
-  systemAppearance?: () => SystemAppearance;
-  /** Persist a TUI/REPL theme choice to config.json. */
-  setThemePreference?: (theme: ThemeChoice) => void;
 }
 
 export interface ReplOptions {
@@ -183,50 +169,6 @@ export async function handleReplCommand(
             : "mode set to auto (read, write, edit, bash, grep and glob)",
         ) + "\n",
       );
-      return "handled";
-    }
-    case "/theme": {
-      const choice = runtime.getThemeChoice?.() ?? style.theme;
-      if (!arg) {
-        const current =
-          choice === "auto"
-            ? `auto → ${style.theme} (${themeLabel(style.theme)})`
-            : `${choice} (${themeLabel(style.theme)})`;
-        out(style.muted(`theme: ${current} · available: ${THEME_CHOICES.join(", ")} · use /theme <name>`) + "\n");
-        return "handled";
-      }
-      if (/\s/.test(arg)) {
-        reportError("usage: /theme [auto|pink-night|sky-day|minimal]");
-        return "handled";
-      }
-      const parsed = parseThemeChoice(arg);
-      if (!parsed) {
-        reportError(`unknown theme: ${clean(arg)} (use auto, pink-night, sky-day or minimal)`);
-        return "handled";
-      }
-      const persists = typeof runtime.setThemePreference === "function";
-      const resolved =
-        parsed === "auto"
-          ? resolveThemeChoice("auto", runtime.systemAppearance?.() ?? "dark")
-          : parsed;
-      let saveError: string | undefined;
-      try {
-        runtime.setThemePreference?.(parsed);
-      } catch (error) {
-        saveError = errorMessage(error);
-      }
-      style.setTheme(resolved);
-      ctx.errorStyle?.setTheme(resolved);
-      const label =
-        parsed === "auto"
-          ? `auto → ${resolved} (${themeLabel(resolved)})`
-          : `${parsed} (${themeLabel(parsed)})`;
-      out(
-        style.muted(
-          `theme set to ${label}${saveError ? " · not saved" : persists ? " · saved in config.json" : " · this run only"}`,
-        ) + "\n",
-      );
-      if (saveError) reportError(`could not save theme: ${saveError}`);
       return "handled";
     }
     case "/status": {

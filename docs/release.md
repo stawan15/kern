@@ -92,13 +92,10 @@ Record results in the release notes when signing off:
       persists `autoUpdate` in `config.json` (use an isolated config dir).
 - [ ] Interactive TUI starts against a local mock or configured provider,
       `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.
-- [ ] In a truecolor PTY, auto theme follows system appearance (`KERN_SYSTEM_THEME=dark`
-      -> `pink-night`, `KERN_SYSTEM_THEME=light` -> `sky-day`) and renders the
-      pixel cat hero, rounded input and progress bar with the theme background;
-      `/theme sky-day` and `/theme auto` switch and persist `theme` in an
-      isolated `config.json`; `--theme` overrides for one run without
-      overwriting the saved choice; edit/write tool diffs show left/right
-      columns (unified fallback on narrow terminals).
+- [ ] In a truecolor PTY, the minimal-editor TUI renders the compact header,
+      thin-ruled input and side-by-side edit/write diff cards (left/right
+      columns; unified fallback on narrow terminals) with the sage/slate
+      palette and no theme/hero chrome.
 - [ ] Plain REPL (`--no-tui`) commands and Ctrl-C abort work.
 - [ ] Optionally, on a disposable OS user/VM, verify live keychain opt-in
       (`--keychain`, `--doctor --keychain`) on macOS, Linux, and Windows.
