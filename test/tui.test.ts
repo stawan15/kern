@@ -8,6 +8,7 @@ import type { SessionStore, SessionSummary, SessionWriter } from "../src/session
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
+  applyAutoTheme,
   applySessionResume,
   applyTurnEvent,
   commandCompletions,
@@ -39,6 +40,7 @@ import {
   type TuiCommandAgent,
   type TuiCommandContext,
   type TuiFrameOptions,
+  type TuiHeaderInfo,
   type TuiItem,
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
@@ -2407,6 +2409,19 @@ test("runTuiCommand keeps the quota header when re-selecting opencode-go", async
   expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
 });
 
+test("applyAutoTheme reconciles auto choice from appearance", () => {
+  const style = createStyle(false, false, "pink-night");
+  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(true);
+  expect(style.theme).toBe("sky-day");
+  expect(infoCopy.theme).toBe("sky-day");
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(false);
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "minimal", appearance: "dark" })).toBe(false);
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "dark" })).toBe(true);
+  expect(style.theme).toBe("pink-night");
+  expect(infoCopy.theme).toBe("pink-night");
+});
+
 test("runTuiCommand handles /theme listing, switching and validation", async () => {
   const h = makeCommandContext();
   const saved: string[] = [];
@@ -2432,7 +2447,14 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
     throw new Error("disk full");
   };
   await runTuiCommand("/theme sky-day", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("could not save theme: disk full");
+  expect(h.ctx.style.theme).toBe("sky-day");
+  expect(h.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    title: "Theme",
+    footer: "not saved: disk full",
+    tone: "warn",
+  });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("theme set to sky-day (SAKURA · DAY)");
 
   const noHook = makeCommandContext();
   noHook.ctx.style = createStyle(false, false, "minimal");

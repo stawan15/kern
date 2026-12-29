@@ -191,6 +191,15 @@ describe("handleReplCommand", () => {
     expect(h.style.theme).toBe("sky-day");
     expect(saved.at(-1)).toBe("auto");
     expect(h.text()).toContain("theme set to auto → sky-day (SAKURA · DAY)");
+
+    h.ctx.runtime.setThemePreference = () => {
+      throw new Error("disk full");
+    };
+    h.ctx.runtime.systemAppearance = () => "dark";
+    expect(await handleReplCommand("/theme auto", h.ctx)).toBe("handled");
+    expect(h.style.theme).toBe("pink-night");
+    expect(h.text()).toContain("theme set to auto → pink-night (SAKURA · NIGHT) · not saved");
+    expect(h.errors()).toContain("could not save theme: disk full");
   });
 
   test("handles /status and /diff output", async () => {

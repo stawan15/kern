@@ -551,3 +551,46 @@ test("createCliRuntime applies pendingModel when the requested provider connects
     await fs.rm(dir, { recursive: true, force: true });
   }
 });
+
+test("createCliRuntime exposes theme choice, appearance and persistence hooks", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-theme-"));
+  try {
+    const cfg = buildRuntimeConfig(
+      parseArgs([]),
+      { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k" },
+      dir,
+    );
+    expect(cfg.theme).toBe("auto");
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent: fakeAgent().agent,
+      store: new SessionStore(dir),
+      secrets: [],
+      sessionBox: {},
+      env: { KERN_SYSTEM_THEME: "light" },
+    });
+    expect(runtime.getThemeChoice?.()).toBe("auto");
+    expect(runtime.systemAppearance?.()).toBe("light");
+    runtime.setThemePreference!("auto");
+    expect(runtime.getThemeChoice?.()).toBe("auto");
+    expect(JSON.parse(await fs.readFile(path.join(dir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      theme: "auto",
+    });
+    runtime.setThemePreference!("sky-day");
+    expect(runtime.getThemeChoice?.()).toBe("sky-day");
+    expect(cfg.theme).toBe("sky-day");
+    expect(JSON.parse(await fs.readFile(path.join(dir, "config.json"), "utf8"))).toEqual({
+      modelOverrides: {},
+      theme: "sky-day",
+    });
+    const reloaded = buildRuntimeConfig(
+      parseArgs([]),
+      { KERN_CONFIG_DIR: dir, OPENAI_API_KEY: "k" },
+      dir,
+    );
+    expect(reloaded.theme).toBe("sky-day");
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});

@@ -258,11 +258,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen TUI; default `pink-night`/`sky-day`
-  sakura themes (pixel hero, rounded input, context bar, `/theme`) with the
-  original `minimal` editor theme still available
+- Interactive TTY: full-screen alt-screen TUI; default theme selection `auto`
+  follows system dark/light to `pink-night`/`sky-day` sakura themes (pixel cat
+  hero, rounded input, context bar, `/theme`) with the original `minimal`
+  editor theme still available
   (`src/terminal/tui.ts`):
-  - sakura themes (`pink-night` default, `sky-day` light): one-line top bar
+  - sakura themes (`auto` default: dark -> `pink-night`, light -> `sky-day`): one-line top bar
     (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel cat +
     `KERN HARNESS` hero with model/effort, cwd, tip and tagline (full at width
     >=79/rows >=16, medium cat+KERN at width >=55/rows >=13), compact fallback

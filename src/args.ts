@@ -278,7 +278,7 @@ Examples:
 Options:
   --provider <name>    provider preset or custom provider name
   --model <id>         model id (default: provider default; env KERN_MODEL)
-  --theme <name>       TUI theme: auto (default, follow system), pink-night, sky-day or minimal
+  --theme <name>       TUI/REPL theme: auto (default, follow system), pink-night, sky-day or minimal
   --effort <level>     low, medium, high or off (default: off; env KERN_EFFORT)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)
@@ -340,7 +340,7 @@ TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
   /theme [auto|pink-night|sky-day|minimal], /status, /compact, /brain [query|recent|status],
   /diff, /export [path], /undo [n], /sessions, /copy, /usage, /update [auto on|off],
   /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
-Scrollback commands: /help, /mode [auto|plan], /theme [name], /status, /diff,
+Scrollback commands: /help, /mode [auto|plan], /theme [auto|pink-night|sky-day|minimal], /status, /diff,
   /export [path], /brain [query|recent|status], /undo [n], /compact, /update [auto on|off],
   /clear, /exit (also /quit)
 End a line with \\ to continue on the next line.

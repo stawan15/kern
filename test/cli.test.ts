@@ -802,6 +802,31 @@ describe("CLI", () => {
     });
   });
 
+  test("plain REPL --theme overrides system/saved choice for one run without persisting", async () => {
+    const workspace = path.join(tmpRoot, "ws-repl-theme-override");
+    const configDir = path.join(tmpRoot, "config-repl-theme-override");
+    await fs.mkdir(workspace, { recursive: true });
+    await fs.mkdir(configDir, { recursive: true });
+    const configFile = path.join(configDir, "config.json");
+    await fs.writeFile(configFile, JSON.stringify({ modelOverrides: {}, theme: "minimal" }));
+    const result = await runCli([...baseArgs(), "--theme", "sky-day"], {
+      cwd: workspace,
+      env: {
+        KERN_API_KEY: "kern-secret-key",
+        KERN_SYSTEM_THEME: "dark",
+        NO_COLOR: "1",
+        KERN_CONFIG_DIR: configDir,
+      },
+      stdin: "/theme\n/exit\n",
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toContain("theme: sky-day (SAKURA · DAY)");
+    expect(JSON.parse(await fs.readFile(configFile, "utf8"))).toEqual({
+      modelOverrides: {},
+      theme: "minimal",
+    });
+  });
+
   test("plain REPL auto theme follows system appearance", async () => {
     const workspace = path.join(tmpRoot, "ws-repl-theme-light");
     const configDir = path.join(tmpRoot, "config-repl-theme-light");

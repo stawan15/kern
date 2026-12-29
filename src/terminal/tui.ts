@@ -991,6 +991,21 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 
 const MAX_INPUT_ROWS = 4;
 
+/** Reconciles an auto theme with the current appearance; returns true when changed. */
+export function applyAutoTheme(input: {
+  style: Style;
+  info: TuiHeaderInfo;
+  choice?: ThemeChoice;
+  appearance?: SystemAppearance;
+}): boolean {
+  if (input.choice !== "auto") return false;
+  const resolved = resolveThemeChoice("auto", input.appearance ?? "dark");
+  if (input.style.theme === resolved) return false;
+  input.style.setTheme(resolved);
+  input.info.theme = resolved;
+  return true;
+}
+
 /** Visible transcript rows available to the question panel for a terminal height. */
 export function questionViewportHeight(
   totalRows: number,
@@ -1902,28 +1917,33 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         );
         return;
       }
+      const resolved =
+        parsed === "auto"
+          ? resolveThemeChoice("auto", ctx.systemAppearance?.() ?? "dark")
+          : parsed;
+      let saveError: string | undefined;
       try {
-        const resolved =
-          parsed === "auto"
-            ? resolveThemeChoice("auto", ctx.systemAppearance?.() ?? "dark")
-            : parsed;
         ctx.setThemePreference?.(parsed);
-        ctx.style?.setTheme(resolved);
-        info.theme = resolved;
-        info.themeChoice = parsed;
-        const label =
-          parsed === "auto"
-            ? `auto → ${resolved} (${themeLabel(resolved)})`
-            : `${parsed} (${themeLabel(parsed)})`;
-        model.addNotice({
-          title: "Theme",
-          lines: [`theme set to ${label}`],
-          footer: persists ? "saved in config.json" : "this run only (not persisted)",
-          tone: "brand",
-        });
       } catch (error) {
-        model.addError(`could not save theme: ${errorMessage(error)}`);
+        saveError = errorMessage(error);
       }
+      ctx.style?.setTheme(resolved);
+      info.theme = resolved;
+      info.themeChoice = parsed;
+      const label =
+        parsed === "auto"
+          ? `auto → ${resolved} (${themeLabel(resolved)})`
+          : `${parsed} (${themeLabel(parsed)})`;
+      model.addNotice({
+        title: "Theme",
+        lines: [`theme set to ${label}`],
+        footer: saveError
+          ? `not saved: ${saveError}`
+          : persists
+            ? "saved in config.json"
+            : "this run only (not persisted)",
+        tone: saveError ? "warn" : "brand",
+      });
       return;
     }
     case "/update": {
@@ -2450,6 +2470,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let appearanceTimer: ReturnType<typeof setTimeout> | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
   let sessionMenu: SessionMenu | undefined;
@@ -2519,6 +2540,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = undefined;
+    }
+    if (appearanceTimer) {
+      clearTimeout(appearanceTimer);
+      appearanceTimer = undefined;
     }
     model.retryInfo = undefined;
   }
@@ -3470,22 +3495,30 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     finish(0);
   }
 
-  function applyAutoThemeIfNeeded(): void {
+  function scheduleAutoThemeCheck(delayMs = 200): void {
+    if (finished) return;
     const choice = opts.runtime.getThemeChoice?.() ?? opts.info.themeChoice;
     if (choice !== "auto") return;
-    const resolved = resolveThemeChoice("auto", opts.runtime.systemAppearance?.() ?? "dark");
-    if (resolved !== opts.style.theme) {
-      opts.style.setTheme(resolved);
-      opts.info.theme = resolved;
-    }
+    if (appearanceTimer) clearTimeout(appearanceTimer);
+    appearanceTimer = setTimeout(() => {
+      appearanceTimer = undefined;
+      if (finished) return;
+      const changed = applyAutoTheme({
+        style: opts.style,
+        info: opts.info,
+        choice,
+        appearance: opts.runtime.systemAppearance?.() ?? "dark",
+      });
+      if (changed) safeRender();
+    }, delayMs);
   }
 
   function onResize(): void {
     try {
       cols = stdout.columns ?? cols;
       rows = stdout.rows ?? rows;
-      applyAutoThemeIfNeeded();
       safeRender();
+      scheduleAutoThemeCheck();
     } catch {
       finish(1);
     }

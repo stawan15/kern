@@ -204,27 +204,29 @@ export async function handleReplCommand(
         reportError(`unknown theme: ${clean(arg)} (use auto, pink-night, sky-day or minimal)`);
         return "handled";
       }
+      const persists = typeof runtime.setThemePreference === "function";
+      const resolved =
+        parsed === "auto"
+          ? resolveThemeChoice("auto", runtime.systemAppearance?.() ?? "dark")
+          : parsed;
+      let saveError: string | undefined;
       try {
-        const persists = typeof runtime.setThemePreference === "function";
-        const resolved =
-          parsed === "auto"
-            ? resolveThemeChoice("auto", runtime.systemAppearance?.() ?? "dark")
-            : parsed;
         runtime.setThemePreference?.(parsed);
-        style.setTheme(resolved);
-        ctx.errorStyle?.setTheme(resolved);
-        const label =
-          parsed === "auto"
-            ? `auto → ${resolved} (${themeLabel(resolved)})`
-            : `${parsed} (${themeLabel(parsed)})`;
-        out(
-          style.muted(
-            `theme set to ${label}${persists ? " · saved in config.json" : " · this run only"}`,
-          ) + "\n",
-        );
       } catch (error) {
-        reportError(`could not save theme: ${errorMessage(error)}`);
+        saveError = errorMessage(error);
       }
+      style.setTheme(resolved);
+      ctx.errorStyle?.setTheme(resolved);
+      const label =
+        parsed === "auto"
+          ? `auto → ${resolved} (${themeLabel(resolved)})`
+          : `${parsed} (${themeLabel(parsed)})`;
+      out(
+        style.muted(
+          `theme set to ${label}${saveError ? " · not saved" : persists ? " · saved in config.json" : " · this run only"}`,
+        ) + "\n",
+      );
+      if (saveError) reportError(`could not save theme: ${saveError}`);
       return "handled";
     }
     case "/status": {

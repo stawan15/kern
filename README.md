@@ -236,6 +236,7 @@ Overrides:
   `--bash-sandbox`)
 - `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
 - `KERN_AUTO_UPDATE=1|0` — override the saved startup auto-update setting for this run
+- `KERN_SYSTEM_THEME=dark|light` — override OS appearance detection for theme `auto`
 - `KERN_BRAIN=1` — enable opt-in Second Brain recall (same as `--brain`); `KERN_BRAIN_URL` (default `http://127.0.0.1:4777`), `KERN_BRAIN_PIN`, `KERN_BRAIN_PIN_FILE`, `KERN_BRAIN_ALLOW_REMOTE=1` configure the client
 
 Provider requests use a header timeout and bounded retries for transient
@@ -351,7 +352,7 @@ kern -p "prompt" [options]
 | `--provider <name>` | provider preset or custom provider name |
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
 | `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
-| `--theme <name>` | TUI theme: `auto` (default; follows system dark/light), `pink-night`, `sky-day` or `minimal` |
+| `--theme <name>` | TUI/REPL theme: `auto` (default; follows system dark/light), `pink-night`, `sky-day` or `minimal` |
 | `--base-url <url>` | override provider API base URL |
 | `--mode <mode>` | `auto` (default) or `plan` (read-only) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |

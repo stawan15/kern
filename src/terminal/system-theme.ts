@@ -1,14 +1,69 @@
 import { spawnSync } from "node:child_process";
+import path from "node:path";
+import type { SystemAppearance } from "./style.ts";
 
-export type SystemAppearance = "dark" | "light";
-export type SystemThemeRunner = (command: string, args: string[]) => string | null;
+export type SystemThemeRunner = (
+  command: string,
+  args: string[],
+  env: Record<string, string>,
+) => string | null;
+
+const PROBE_ENV_KEYS = new Set([
+  "PATH",
+  "HOME",
+  "USER",
+  "LOGNAME",
+  "LANG",
+  "LC_ALL",
+  "LC_MESSAGES",
+  "TERM",
+  "SystemRoot",
+  "USERPROFILE",
+  "APPDATA",
+  "LOCALAPPDATA",
+  "DBUS_SESSION_BUS_ADDRESS",
+  "XDG_RUNTIME_DIR",
+  "XDG_CURRENT_DESKTOP",
+  "DESKTOP_SESSION",
+  "WAYLAND_DISPLAY",
+  "DISPLAY",
+  "GSETTINGS_BACKEND",
+]);
+
+/** Minimal environment passed to local appearance probes (never provider keys). */
+export function buildProbeEnv(
+  source: Record<string, string | undefined>,
+  _platform: string = process.platform,
+): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [key, value] of Object.entries(source)) {
+    if (typeof value === "string" && PROBE_ENV_KEYS.has(key)) env[key] = value;
+  }
+  if (!env.PATH) env.PATH = "/usr/bin:/bin";
+  return env;
+}
+
+function systemCommand(name: "defaults" | "gsettings"): string {
+  return `/usr/bin/${name}`;
+}
+
+function windowsRegCommand(env: Record<string, string | undefined>): string {
+  const root = env.SystemRoot ?? env.SYSTEMROOT ?? "C:\\Windows";
+  return path.win32.join(root, "System32", "reg.exe");
+}
 
 /** Runs a short local appearance probe; any failure returns null. */
-export function runSystemProbe(command: string, args: string[]): string | null {
+export function runSystemProbe(
+  command: string,
+  args: string[],
+  env: Record<string, string> = buildProbeEnv(process.env),
+): string | null {
   try {
     const result = spawnSync(command, args, {
       encoding: "utf8",
       timeout: 500,
+      env,
+      windowsHide: true,
       stdio: ["ignore", "pipe", "ignore"],
     });
     if (result.error || result.status !== 0 || typeof result.stdout !== "string") return null;
@@ -30,15 +85,31 @@ export function parseWindowsTheme(output: string | null): SystemAppearance {
   return value === 0 ? "dark" : "light";
 }
 
+export function parseGtkColorScheme(output: string | null): SystemAppearance | null {
+  if (!output) return null;
+  const value = output.trim().toLowerCase();
+  if (!value || value === "''" || value === '""') return null;
+  if (value.includes("prefer-dark") || value.includes("dark")) return "dark";
+  if (value.includes("prefer-light") || value.includes("light")) return "light";
+  return null;
+}
+
 export function parseGtkTheme(output: string | null): SystemAppearance | null {
   if (!output) return null;
-  const value = output.toLowerCase();
-  if (value.includes("prefer-dark")) return "dark";
-  if (value.includes("prefer-light")) return "light";
-  if (value.includes("default")) return null;
+  const value = output.trim().toLowerCase();
+  if (!value || value === "''" || value === '""') return null;
   if (value.includes("dark")) return "dark";
   if (value.includes("light")) return "light";
-  return null;
+  // Existing theme names without a dark suffix (Adwaita, Yaru, ...) are light.
+  return "light";
+}
+
+export function appearanceOverride(
+  env: Record<string, string | undefined>,
+): SystemAppearance | undefined {
+  const override = env.KERN_SYSTEM_THEME?.trim().toLowerCase();
+  if (override === "dark" || override === "light") return override;
+  return undefined;
 }
 
 /**
@@ -50,27 +121,39 @@ export function detectSystemAppearance(
   platform: string = process.platform,
   run: SystemThemeRunner = runSystemProbe,
 ): SystemAppearance {
-  const override = (env.KERN_SYSTEM_THEME ?? env.KERN_APPEARANCE ?? "").trim().toLowerCase();
-  if (override === "dark" || override === "light") return override;
+  const override = appearanceOverride(env);
+  if (override) return override;
 
+  const probeEnv = buildProbeEnv(env, platform);
   try {
     if (platform === "darwin") {
-      return parseAppleInterfaceStyle(run("defaults", ["read", "-g", "AppleInterfaceStyle"]));
+      return parseAppleInterfaceStyle(
+        run(systemCommand("defaults"), ["read", "-g", "AppleInterfaceStyle"], probeEnv),
+      );
     }
     if (platform === "win32") {
       return parseWindowsTheme(
-        run("reg", [
-          "query",
-          "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-          "/v",
-          "AppsUseLightTheme",
-        ]),
+        run(
+          windowsRegCommand(env),
+          [
+            "query",
+            "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
+            "/v",
+            "AppsUseLightTheme",
+          ],
+          probeEnv,
+        ),
       );
     }
     if (platform === "linux") {
-      const scheme = parseGtkTheme(run("gsettings", ["get", "org.gnome.desktop.interface", "color-scheme"]));
+      const gsettings = systemCommand("gsettings");
+      const scheme = parseGtkColorScheme(
+        run(gsettings, ["get", "org.gnome.desktop.interface", "color-scheme"], probeEnv),
+      );
       if (scheme) return scheme;
-      const theme = parseGtkTheme(run("gsettings", ["get", "org.gnome.desktop.interface", "gtk-theme"]));
+      const theme = parseGtkTheme(
+        run(gsettings, ["get", "org.gnome.desktop.interface", "gtk-theme"], probeEnv),
+      );
       if (theme) return theme;
     }
   } catch {
@@ -80,8 +163,7 @@ export function detectSystemAppearance(
   const background = env.COLORFGBG?.split(";").pop()?.trim();
   if (background && /^\d+$/.test(background)) {
     const value = Number(background);
-    if (value >= 7 || value === 15) return "light";
-    if (value >= 0 && value <= 6) return "dark";
+    if (value >= 0 && value <= 15) return value === 7 || value === 15 ? "light" : "dark";
   }
   return "dark";
 }
