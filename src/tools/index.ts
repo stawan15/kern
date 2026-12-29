@@ -100,7 +100,7 @@ export function describeTool(
       : "answered";
   }
 
-  return { name, target, ...(detail ? { detail } : {}), ok, durationMs };
+  return { name: sanitizeTerminalText(name), target, ...(detail ? { detail } : {}), ok, durationMs };
 }
 
 export async function executeTool(

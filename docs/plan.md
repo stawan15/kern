@@ -74,6 +74,7 @@ src/tools/
   read.ts                  workspace-confined file read / directory listing (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
+  diff.ts                  compact side-by-side line diff metadata for edit/write
   bash.ts                  shell command with timeout/output cap, workdir, optional sandbox
   grep.ts                  regex or literal content search with caps/filters
   glob.ts                  sorted workspace file matching with caps

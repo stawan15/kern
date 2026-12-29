@@ -124,6 +124,7 @@ function toolDiffFromResult(result: ToolResult): ToolDiff | undefined {
     const entry = row as Record<string, unknown>;
     if (entry.gap !== undefined && typeof entry.gap !== "boolean") return undefined;
     if (entry.gap === true) continue;
+    if (entry.left === undefined && entry.right === undefined) return undefined;
     if (!isDiffLine(entry.left) || !isDiffLine(entry.right)) return undefined;
   }
   return candidate as ToolDiff;

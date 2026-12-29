@@ -1296,3 +1296,29 @@ describe("prompt", () => {
     expect(interactivePlan).toContain("Do not make changes");
   });
 });
+
+test("agent ignores malformed diff metadata from custom tool runners", async () => {
+  const badDiffs: unknown[] = [
+    { path: "a", added: 1, removed: 0, truncated: false, rows: [{ left: { no: 1, text: "x", kind: "wat" } }] },
+    { path: "a", added: 1, removed: 0, rows: [] },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: "nope" },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: [{}] },
+    { path: "a", added: 1, removed: 0, truncated: false, rows: Array.from({ length: 501 }, () => ({ gap: true })) },
+  ];
+  for (const badDiff of badDiffs) {
+    const provider = new ScriptedProvider([
+      { events: [{ type: "tool_call", call: { id: "c1", name: "custom", arguments: "{}" } }] },
+      { events: [{ type: "text", text: "done" }] },
+    ]);
+    const agent = new Agent({
+      provider,
+      model: "m",
+      cwd: workspace,
+      mode: "auto",
+      toolRunner: async () => ({ content: "ok", meta: { diff: badDiff } }),
+    });
+    const events = await collect(agent, "run");
+    const tool = events.find((event) => event.type === "tool");
+    expect(tool?.type === "tool" ? tool.diff : "missing").toBeUndefined();
+  }
+});

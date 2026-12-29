@@ -472,3 +472,27 @@ test("sakura keeps assistant code fence state across separate items", () => {
   expect(text).toContain("+new value");
   expect(text).not.toContain("```");
 });
+
+test("sakura tool headers sanitize malicious tool names and details", () => {
+  const style = createStyle(false, false, "pink-night");
+  const model = new TuiModel();
+  model.items = [
+    {
+      kind: "tool",
+      display: {
+        name: "evil\x1b]52;c;ZXZpbA==\x07\x1b[31mname",
+        target: "a.txt",
+        detail: "bad\x1b]0;title\x07detail",
+        ok: true,
+        durationMs: 1,
+      },
+    },
+  ];
+  const frame = renderTuiFrame(sakuraOptions(model, style, { width: 80, height: 20 }));
+  const joined = frame.lines.join("\n");
+  expect(joined).not.toContain("\x1b");
+  expect(joined).not.toContain("\x07");
+  expect(joined).toContain("evilname(a.txt)");
+  expect(joined).toContain("baddetail");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+});

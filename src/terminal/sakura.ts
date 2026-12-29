@@ -32,10 +32,6 @@ function compactTokens(n: number): string {
   return String(Math.max(0, Math.round(n)));
 }
 
-function padStyled(plain: string, width: number): string {
-  return plain + " ".repeat(Math.max(0, width - displayWidth(plain)));
-}
-
 function pushWrapped(
   out: string[],
   text: string,
@@ -164,13 +160,14 @@ function toolHeader(
 ): string {
   const target = sanitizeTerminalText(display.target);
   const duration = style.muted(formatDuration(display.durationMs));
-  const name = display.name;
+  const name = sanitizeTerminalText(display.name).replace(/\s+/g, " ").trim() || "tool";
+  const detailText = display.detail ? sanitizeTerminalText(display.detail).replace(/\s+/g, " ").trim() : "";
   const status = display.ok ? "" : ` ${style.err("failed")}`;
   if (name === "edit" || name === "write") {
     const stats =
       diffAdded !== undefined || diffRemoved !== undefined
         ? `(+${diffAdded ?? 0} -${diffRemoved ?? 0})`
-        : display.detail ?? "";
+        : detailText;
     const extra = stats ? ` ${style.muted(stats)}` : "";
     return `${style.brand("●")} ${style.bold(style.accent(target))} ${style.muted("·")} ${duration}${extra}${status}`;
   }
@@ -180,7 +177,7 @@ function toolHeader(
       : name === "question"
         ? `Question(${target})`
         : `${name}(${target})`;
-  const detail = display.detail ? ` ${style.muted(`· ${display.detail}`)}` : "";
+  const detail = detailText ? ` ${style.muted(`· ${detailText}`)}` : "";
   return `${style.brand("●")} ${style.bold(style.accent(label))} ${style.muted("·")} ${duration}${detail}${status}`;
 }
 
