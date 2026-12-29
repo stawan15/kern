@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { renderSideBySideDiff } from "../src/terminal/diff-view.ts";
-import { renderHeroLines } from "../src/terminal/hero.ts";
+import { HERO_CAT, PIXEL_FONT, renderHeroLines } from "../src/terminal/hero.ts";
 import {
   createStyle,
   DEFAULT_THEME,
@@ -158,8 +158,8 @@ test("hero renders responsive pixel cat and readable KERN HARNESS blocks without
   expect(plainCompact.join("\n")).toContain(`KERN ${VERSION}`);
   expect(plainCompact.join("\n")).not.toContain("\x1b");
 
-  for (const width of [20, 40, 52, 58, 62, 80, 120]) {
-    for (const height of [5, 12, 16, 24, 32]) {
+  for (const width of [20, 40, 54, 55, 58, 62, 78, 79, 80, 120]) {
+    for (const height of [5, 12, 13, 15, 16, 24, 32]) {
       for (const style of [pixelStyle, plainStyle, createStyle(true, false, "pink-night")]) {
         for (const line of renderHeroLines(heroInfo, width, style, height)) {
           expect(displayWidth(line)).toBeLessThanOrEqual(width);
@@ -172,6 +172,23 @@ test("hero renders responsive pixel cat and readable KERN HARNESS blocks without
     .join("\n");
   expect(day).toContain("38;2;45;94;197");
 
+  // Art integrity: every glyph is 7x9, and the cat is a symmetric 20x16 sprite.
+  expect(Object.keys(PIXEL_FONT).sort()).toEqual(["A", "E", "H", "K", "N", "R", "S"]);
+  for (const glyph of Object.values(PIXEL_FONT)) {
+    expect(glyph).toHaveLength(9);
+    for (const row of glyph) {
+      expect(row).toHaveLength(7);
+      expect(row).toMatch(/^[#.]+$/);
+    }
+  }
+  expect(HERO_CAT).toHaveLength(16);
+  for (const row of HERO_CAT) {
+    expect(row).toHaveLength(20);
+    expect(row).toBe([...row].reverse().join(""));
+  }
+  // N keeps a continuous right stem (no transparent notch at row 5).
+  expect(PIXEL_FONT.N?.[5]).toBe("##..###");
+
   // Exact breakpoints: medium at width 55/rows 13, full at width 79/rows 16.
   expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 40).join("\n"))).toContain(
     `KERN ${VERSION}`,
@@ -181,6 +198,8 @@ test("hero renders responsive pixel cat and readable KERN HARNESS blocks without
   );
   const mediumWidth = renderHeroLines(heroInfo, 78, pixelStyle, 40);
   const fullAtBreakpoint = renderHeroLines(heroInfo, 79, pixelStyle, 16);
+  expect(mediumWidth).toHaveLength(13);
+  expect(fullAtBreakpoint).toHaveLength(16);
   expect(fullAtBreakpoint.length).toBeGreaterThan(mediumWidth.length);
   for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(79);
   const mediumRows = renderHeroLines(heroInfo, 100, pixelStyle, 15);

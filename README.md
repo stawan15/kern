@@ -633,9 +633,10 @@ With the `minimal` theme the compact editor layout looks like this:
 
 In the sakura themes (`pink-night`, `sky-day`) the TUI opens with a one-line
 top bar (`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive hero
-with a pixel cat, block `KERN HARNESS` lettering, model/effort, cwd, help tip
-and tagline, then the transcript. On narrower or shorter terminals the hero
-collapses to a compact text header. The bottom has a rounded input box, a
+with a pixel cat, bold block `KERN HARNESS` lettering, model/effort, cwd, help
+tip and tagline, then the transcript. The full wordmark shows at width >=79
+cols and transcript rows >=16; medium terminals show the cat + `KERN` at width
+>=55 and rows >=13; narrower/shorter terminals use the compact text header. The bottom has a rounded input box, a
 context progress bar (used/limit tokens and percent when known) and a footer
 with model, effort, cache rate, mode and `ctx` percentage. Successful `edit` and
 `write` tool calls show a side-by-side diff card (old lines left, new lines

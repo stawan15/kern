@@ -13,36 +13,36 @@ export interface HeroInfo {
 const MARGIN = " ".repeat(2);
 
 // 7x9 bold square-pixel uppercase glyphs (rendered as half-block cells).
-const PIXEL_FONT: Record<string, readonly string[]> = {
+export const PIXEL_FONT: Record<string, readonly string[]> = {
   A: ["..###..", ".#####.", "##...##", "##...##", "#######", "##...##", "##...##", "##...##", "##...##"],
   E: ["#######", "#######", "##.....", "##.....", "######.", "######.", "##.....", "##.....", "#######"],
   H: ["##...##", "##...##", "##...##", "##...##", "#######", "#######", "##...##", "##...##", "##...##"],
   K: ["##...##", "##..##.", "##.##..", "####...", "###....", "####...", "##.##..", "##..##.", "##...##"],
-  N: ["##...##", "###..##", "###..##", "##.#.##", "##.#.##", "##.##.#", "##..###", "##..###", "##...##"],
+  N: ["##...##", "###..##", "###..##", "##.#.##", "##.#.##", "##..###", "##..###", "##...##", "##...##"],
   R: ["######.", "##...##", "##...##", "##...##", "######.", "#####..", "##.##..", "##..##.", "##...##"],
   S: [".#####.", "##...##", "##.....", "##.....", ".#####.", ".....##", ".....##", "##...##", ".#####."],
 };
 
 // 20x16 pixel cat: # fur, o cream belly/muzzle, e eye, p pink nose, . transparent.
-const CAT: readonly string[] = [
-  ".###........###.....",
-  "#####......#####....",
-  "#######....#######..",
+export const HERO_CAT: readonly string[] = [
+  ".###............###.",
+  "#####..........#####",
+  "#######......#######",
   ".##################.",
   ".##################.",
-  ".##e########e######.",
+  ".####e########e####.",
   ".#####oooooooo#####.",
   ".######ooppoo######.",
   "..####oooooooo####..",
   ".##################.",
   ".##################.",
-  ".####oooooooo####...",
-  ".####oooooooo####...",
-  ".####oooooooo####...",
-  ".#####oooooo#####...",
-  "..############......",
+  "..####oooooooo####..",
+  "..####oooooooo####..",
+  "..####oooooooo####..",
+  "..#####oooooo#####..",
+  "....############....",
 ];
-const CAT_WIDTH = Math.max(...CAT.map((row) => row.length));
+const CAT_WIDTH = Math.max(...HERO_CAT.map((row) => row.length));
 const CAT_FUR: Rgb = [255, 166, 102];
 const CAT_FUR_LIGHT: Rgb = [255, 196, 140];
 const CAT_CREAM: Rgb = [255, 244, 224];
@@ -96,7 +96,7 @@ function renderPixelGrid(
 }
 
 function renderCat(style: Style): string[] {
-  return renderPixelGrid(CAT, CAT_WIDTH, style, (char, y) => {
+  return renderPixelGrid(HERO_CAT, CAT_WIDTH, style, (char, y) => {
     if (char === "#") return y <= 2 ? CAT_FUR_LIGHT : CAT_FUR;
     if (char === "o") return CAT_CREAM;
     if (char === "e") return CAT_EYE;
