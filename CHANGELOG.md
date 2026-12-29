@@ -4,6 +4,15 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Provider menu rows now show provider names only (with the `*` current
+  provider marker); the default model column is removed for a cleaner,
+  narrower list. Default models remain visible on the Connect provider and
+  Add provider screens and in the `/model` picker.
+
 ## [0.5.1] - 2026-12-30
 
 Kern 0.5.1 simplifies first-run provider setup and cleans up the minimal provider list.

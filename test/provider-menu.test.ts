@@ -54,10 +54,12 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(text).toContain("+ Add provider");
   expect(text).toContain("openai");
   expect(text).toContain("anthropic");
-  expect(text).toContain("claude");
   expect(text).toContain("acme");
   expect(text).toContain("old-current *");
-  expect(text).toContain("old-model");
+  expect(text).not.toContain("gpt");
+  expect(text).not.toContain("claude");
+  expect(text).not.toContain("acme-1");
+  expect(text).not.toContain("old-model");
   expect(text).not.toContain("(enter API key)");
   expect(text).not.toContain("┌");
   expect(text).not.toContain("│");
@@ -127,6 +129,26 @@ test("createSetupProviderMenu honors preferred provider and falls back to a key-
   expect(obscurePanel.lines[obscurePanel.focus]).toContain("> keyed");
 });
 
+test("provider list mutes unconfigured rows and keeps selection styling", () => {
+  const colored = createStyle(true);
+  const menu = new ProviderMenu();
+  menu.selectProvider("anthropic", choices, "old-current");
+  const panel = menu.renderPanel(60, colored, choices, "old-current");
+  const openai = panel.lines.find((line) => line.includes("openai")) ?? "";
+  const anthropic = panel.lines.find((line) => line.includes("anthropic")) ?? "";
+  expect(openai).not.toContain("\x1b[");
+  expect(openai).toContain("openai");
+  expect(anthropic).toContain("\x1b[1m");
+  expect(anthropic).toContain("\x1b[94m");
+  expect(anthropic).toContain("> anthropic");
+
+  const unconfigured = new ProviderMenu()
+    .renderPanel(60, colored, choices, "old-current")
+    .lines.find((line) => line.includes("anthropic")) ?? "";
+  expect(unconfigured).toContain("\x1b[2m");
+  expect(unconfigured).toContain("anthropic");
+});
+
 test("provider list truncates long names while keeping the current marker", () => {
   const longChoices: ProviderChoice[] = [
     {
@@ -141,6 +163,7 @@ test("provider list truncates long names while keeping the current marker", () =
     const panel = new ProviderMenu().renderPanel(width, plain, longChoices, longChoices[0]!.name);
     for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
     expect(panel.lines.join("\n")).toContain("*");
+    expect(panel.lines.join("\n")).not.toContain("some-model");
   }
 });
 

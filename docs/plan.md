@@ -302,8 +302,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     checkpoints), `/clear`, `/allow-sensitive`, `/sandbox [on|off]`,
     `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
-    providers (`custom` appears only when a base URL is configured), with
-    default models/status; quick Connect provider screen with masked
+    providers (`custom` appears only when a base URL is configured), showing
+    provider names with availability/current marker (default models are shown
+    on the Connect/Add screens and model picker); quick Connect provider screen with masked
     session-only API key and editable Model field (Tab/Up/Down toggles;
     supports custom providers without a default model, including already-keyed
     ones); connect itself makes

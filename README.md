@@ -193,8 +193,10 @@ picks the first configured provider key in this order:
 `gemini`, `opencode-go`, `moonshot`, `zai`, `minimax`, `together`,
 `fireworks`, `cerebras`, `perplexity`, `dashscope`. If `KERN_BASE_URL` is set
 without a provider, `custom` is used. The TUI `/provider` menu lists every
-provider preset (with its default model and whether a key is configured), so
-you can select one and enter its API key without creating a custom provider.
+provider preset and whether a key is configured; default models appear on the
+**Connect provider** and **Add provider** screens and in the `/model` picker,
+so you can select a provider and enter its API key without creating a custom
+provider.
 
 | provider | protocol | default base URL | API key env |
 | --- | --- | --- | --- |
@@ -461,7 +463,10 @@ answers are typed in the input box. Esc dismisses the question and Ctrl-C
 interrupts the turn. `/provider` opens a
 keyboard provider menu overlay listing built-in provider presets and custom
 providers (`custom` appears only when `--base-url`/`KERN_BASE_URL` is set;
-otherwise use `+ Add provider`): configured providers switch with Enter;
+otherwise use `+ Add provider`). The list shows provider names only (plus `*`
+for the current provider); default models appear on the **Connect provider**
+and **Add provider** screens and in the `/model` picker. Configured providers
+switch with Enter;
 unconfigured ones appear muted and open a **Connect provider** screen where
 typing or pasting the key (masked, placeholder `(enter API key)`) and pressing
 Enter stores it in memory for this session and switches immediately. Tab/Up/Down toggles
