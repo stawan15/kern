@@ -12,9 +12,10 @@ Kern 0.3.2 replaces the hero mascot with a pixel cat and makes the KERN/HARNESS 
 
 - Replaced the hero whale with a symmetric orange pixel cat (cream belly, pink
   nose, dark eyes) and switched the wordmark to a bold 7x9 pixel font for
-  readable `KERN` / `HARNESS` lettering. Full wordmark shows at width >=79 cols
-  and transcript rows >=16; medium cat + `KERN` shows at width >=55 and rows
-  >=13; otherwise the clean compact header is used.
+  readable `KERN` / `HARNESS` lettering. In truecolor sakura themes the full
+  wordmark shows at width >=79 cols and transcript rows >=16; medium cat +
+  `KERN` shows at width >=55 and rows >=13; narrower/shorter terminals,
+  16-color/plain output and `minimal` use the clean compact header.
 
 ### Validation notes
 

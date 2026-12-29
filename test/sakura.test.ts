@@ -147,6 +147,17 @@ test("hero renders responsive pixel cat and readable KERN HARNESS blocks without
   expect(stripAnsi(medium.join("\n"))).toContain("Explore the uncharted!");
   expect(stripAnsi(medium.join("\n"))).toMatch(/[▀▄█]/);
 
+  // Right wordmark column starts at margin(2)+cat(20)+gap(2)=24 on every pixel row.
+  for (const lines of [medium.slice(0, 8), full.slice(0, 11)]) {
+    for (const line of lines) {
+      const plain = stripAnsi(line);
+      if (plain.length <= 24) continue;
+      expect(plain.slice(0, 2)).toBe("  ");
+      expect(plain.slice(22, 24)).toBe("  ");
+      expect(plain[24]).not.toBe(" ");
+    }
+  }
+
   const compact = renderHeroLines(heroInfo, 40, pixelStyle, 11);
   const compactPlain = stripAnsi(compact.join("\n"));
   expect(compactPlain).toContain(`KERN ${VERSION}`);
