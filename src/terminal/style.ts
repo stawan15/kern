@@ -1,7 +1,21 @@
 export type ThemeName = "minimal" | "pink-night" | "sky-day";
+export type ThemeChoice = "auto" | ThemeName;
+export type SystemAppearance = "dark" | "light";
 
 export const THEME_NAMES: readonly ThemeName[] = ["pink-night", "sky-day", "minimal"];
+export const THEME_CHOICES: readonly ThemeChoice[] = ["auto", ...THEME_NAMES];
 export const DEFAULT_THEME: ThemeName = "pink-night";
+export const DEFAULT_THEME_CHOICE: ThemeChoice = "auto";
+
+export function isThemeChoice(value: string): value is ThemeChoice {
+  return (THEME_CHOICES as readonly string[]).includes(value);
+}
+
+/** Resolves the auto theme choice from OS appearance (dark -> pink-night, light -> sky-day). */
+export function resolveThemeChoice(choice: ThemeChoice, appearance: SystemAppearance): ThemeName {
+  if (choice !== "auto") return choice;
+  return appearance === "light" ? "sky-day" : "pink-night";
+}
 
 export interface Style {
   enabled: boolean;
@@ -152,7 +166,7 @@ export function isThemeName(value: string): value is ThemeName {
   return (THEME_NAMES as readonly string[]).includes(value);
 }
 
-/** Accepts canonical names and a few convenient aliases. */
+/** Accepts canonical explicit names and a few convenient aliases. */
 export function parseThemeName(value: string): ThemeName | null {
   const normalized = value.trim().toLowerCase();
   if (!normalized) return null;
@@ -176,6 +190,16 @@ export function parseThemeName(value: string): ThemeName | null {
     default:
       return null;
   }
+}
+
+/** Accepts explicit themes plus auto/system for following OS appearance. */
+export function parseThemeChoice(value: string): ThemeChoice | null {
+  const normalized = value.trim().toLowerCase();
+  if (!normalized) return null;
+  if (normalized === "auto" || normalized === "system" || normalized === "auto-detect") {
+    return "auto";
+  }
+  return parseThemeName(value);
 }
 
 export function themeLabel(theme: ThemeName): string {

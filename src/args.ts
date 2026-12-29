@@ -1,13 +1,13 @@
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
-import { parseThemeName, type ThemeName } from "./terminal/style.ts";
+import { parseThemeChoice, type ThemeChoice } from "./terminal/style.ts";
 
 export interface CliOptions {
   help: boolean;
   version: boolean;
   update: boolean;
   autoUpdate?: boolean;
-  theme?: ThemeName;
+  theme?: ThemeChoice;
   provider?: string;
   model?: string;
   baseUrl?: string;
@@ -93,9 +93,9 @@ export function parseArgs(argv: string[]): CliOptions {
         break;
       case "--theme": {
         const { value, next } = takeValue(argv, i, flag, inline);
-        const parsed = parseThemeName(value);
+        const parsed = parseThemeChoice(value);
         if (!parsed) {
-          throw new ArgsError(`--theme must be pink-night, sky-day or minimal (got "${value}")`);
+          throw new ArgsError(`--theme must be auto, pink-night, sky-day or minimal (got "${value}")`);
         }
         opts.theme = parsed;
         i = next;
@@ -278,7 +278,7 @@ Examples:
 Options:
   --provider <name>    provider preset or custom provider name
   --model <id>         model id (default: provider default; env KERN_MODEL)
-  --theme <name>       TUI theme: pink-night (default), sky-day or minimal
+  --theme <name>       TUI theme: auto (default, follow system), pink-night, sky-day or minimal
   --effort <level>     low, medium, high or off (default: off; env KERN_EFFORT)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)
@@ -331,12 +331,13 @@ Runtime overrides:
   KERN_KEYCHAIN=1 uses OS keychain fallback/save for provider keys (opt-in)
   KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_AUTO_UPDATE=1/0 overrides automatic updates for this run
+  KERN_SYSTEM_THEME=dark|light overrides OS appearance detection for theme auto
   KERN_BRAIN=1 enables opt-in Second Brain recall (--brain); KERN_BRAIN_URL,
   KERN_BRAIN_PIN, KERN_BRAIN_PIN_FILE, KERN_BRAIN_ALLOW_REMOTE=1 configure it
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
-  /theme [pink-night|sky-day|minimal], /status, /compact, /brain [query|recent|status],
+  /theme [auto|pink-night|sky-day|minimal], /status, /compact, /brain [query|recent|status],
   /diff, /export [path], /undo [n], /sessions, /copy, /usage, /update [auto on|off],
   /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
 Scrollback commands: /help, /mode [auto|plan], /theme [name], /status, /diff,

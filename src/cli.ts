@@ -26,7 +26,8 @@ import { SessionKeyStore } from "./session-keys.ts";
 import { configDir, ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl, type ReplRuntime } from "./terminal/repl.ts";
-import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
+import { colorEnabled, createStyle, resolveThemeChoice, truecolorEnabled } from "./terminal/style.ts";
+import { detectSystemAppearance } from "./terminal/system-theme.ts";
 import { formatBanner } from "./terminal/transcript.ts";
 import { runTui, shouldUseTui } from "./terminal/tui.ts";
 import type { Message } from "./types.ts";
@@ -193,6 +194,8 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(actionOptions?.onProgress ? { onProgress: actionOptions.onProgress } : {}),
       });
     },
+    getThemeChoice: () => cfg.theme,
+    systemAppearance: () => detectSystemAppearance(runtimeEnv),
     setThemePreference: (theme) => {
       saveTheme(cfg.configDir, theme);
       cfg.theme = theme;
@@ -388,8 +391,12 @@ export async function main(argv: string[]): Promise<number> {
     });
 
     const truecolor = truecolorEnabled(process.env);
-    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor, cfg.theme);
-    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor, cfg.theme);
+    const resolvedTheme = resolveThemeChoice(
+      cfg.theme,
+      cfg.theme === "auto" ? detectSystemAppearance(runtimeEnv) : "dark",
+    );
+    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor, resolvedTheme);
+    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor, resolvedTheme);
 
     if (cfg.print !== undefined) {
       return await runHeadless({
@@ -442,7 +449,8 @@ export async function main(argv: string[]): Promise<number> {
           model: cfg.needsProviderSetup ? "not connected" : modelLabel(cfg.provider),
           mode: cfg.mode,
           cwd: cfg.cwd,
-          theme: cfg.theme,
+          theme: resolvedTheme,
+          themeChoice: cfg.theme,
           ...(cfg.effort ? { effort: cfg.effort } : {}),
         },
         runtime,

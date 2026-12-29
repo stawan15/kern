@@ -34,10 +34,12 @@ test("parseArgs defaults and flags", () => {
   expect(parseArgs(["--effort", "none"]).effort).toBe("off");
   expect(() => parseArgs(["--effort", "max"])).toThrow(ArgsError);
   expect(() => parseArgs(["--effort", " "])).toThrow(ArgsError);
+  expect(parseArgs(["--theme", "auto"]).theme).toBe("auto");
+  expect(parseArgs(["--theme", "system"]).theme).toBe("auto");
   expect(parseArgs(["--theme", "sky-day"]).theme).toBe("sky-day");
   expect(parseArgs(["--theme=pink"]).theme).toBe("pink-night");
   expect(parseArgs(["--theme", "minimal"]).theme).toBe("minimal");
-  expect(() => parseArgs(["--theme", "neon"])).toThrow("--theme must be pink-night, sky-day or minimal");
+  expect(() => parseArgs(["--theme", "neon"])).toThrow("--theme must be auto, pink-night, sky-day or minimal");
   expect(() => parseArgs(["--theme", " "])).toThrow(ArgsError);
   expect(() => parseArgs(["--auto-update", "--theme", "sky-day"])).toThrow("must be used alone");
   expect(parseArgs(["--no-usage"]).noUsage).toBe(true);
@@ -90,8 +92,9 @@ test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrid
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_USAGE: "false" }, "/tmp").usage).toBe(false);
   expect(buildRuntimeConfig(parseArgs(["--no-usage"]), { ...base }, "/tmp").usage).toBe(false);
   expect(buildRuntimeConfig(parseArgs([]), base, "/tmp").autoUpdate).toBe(false);
-  expect(buildRuntimeConfig(parseArgs([]), base, "/tmp").theme).toBe("pink-night");
+  expect(buildRuntimeConfig(parseArgs([]), base, "/tmp").theme).toBe("auto");
   expect(buildRuntimeConfig(parseArgs(["--theme", "minimal"]), base, "/tmp").theme).toBe("minimal");
+  expect(buildRuntimeConfig(parseArgs(["--theme", "auto"]), base, "/tmp").theme).toBe("auto");
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_AUTO_UPDATE: "1" }, "/tmp").autoUpdate).toBe(true);
   expect(buildRuntimeConfig(parseArgs([]), { ...base, KERN_AUTO_UPDATE: "off" }, "/tmp").autoUpdate).toBe(false);
   expect(() =>

@@ -35,7 +35,16 @@ import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } f
 import { updateResultLines, type UpdateActionOptions } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { AskUser, QuestionSpec } from "../tools/question.ts";
-import { parseThemeName, THEME_NAMES, themeLabel, type Style, type ThemeName } from "./style.ts";
+import {
+  parseThemeChoice,
+  resolveThemeChoice,
+  THEME_CHOICES,
+  themeLabel,
+  type Style,
+  type SystemAppearance,
+  type ThemeChoice,
+  type ThemeName,
+} from "./style.ts";
 import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
   createLineState,
@@ -57,7 +66,10 @@ export interface TuiHeaderInfo {
   model: string;
   mode: string;
   cwd: string;
+  /** Resolved visual theme currently applied. */
   theme?: ThemeName;
+  /** Selected theme preference (auto or explicit). */
+  themeChoice?: ThemeChoice;
   effort?: Effort;
   /** Preformatted compact provider usage line, e.g. "Go 5h 98% · 7d 62% · 30d 45%". */
   usage?: string;
@@ -1456,7 +1468,9 @@ export interface TuiCommandContext {
   runtime: ReplRuntime;
   model: TuiModel;
   style?: Style;
-  setThemePreference?: (theme: ThemeName) => void;
+  getThemeChoice?: () => ThemeChoice;
+  systemAppearance?: () => SystemAppearance;
+  setThemePreference?: (theme: ThemeChoice) => void;
   write: (data: string) => void;
   finish: (code: number) => void;
   clearConversation: () => Promise<void> | void;
@@ -1857,15 +1871,20 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       return;
     }
     case "/theme": {
-      const current = ctx.style?.theme ?? info.theme ?? "pink-night";
+      const resolvedCurrent = ctx.style?.theme ?? info.theme ?? "pink-night";
+      const choice = ctx.getThemeChoice?.() ?? info.themeChoice ?? resolvedCurrent;
       const persists = typeof ctx.setThemePreference === "function";
       if (!arg) {
+        const current =
+          choice === "auto"
+            ? `auto → ${resolvedCurrent} (${themeLabel(resolvedCurrent)})`
+            : `${choice} (${themeLabel(resolvedCurrent)})`;
         model.addNotice({
           title: "Theme",
           lines: [
-            `current: ${current} (${themeLabel(current)})`,
-            `available: ${THEME_NAMES.join(", ")}`,
-            "use /theme pink-night, /theme sky-day or /theme minimal",
+            `current: ${current}`,
+            `available: ${THEME_CHOICES.join(", ")}`,
+            "use /theme auto, /theme pink-night, /theme sky-day or /theme minimal",
           ],
           footer: persists ? "saved in config.json" : "not persisted (no config hook)",
           tone: "brand",
@@ -1873,21 +1892,32 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         return;
       }
       if (/\s/.test(arg)) {
-        model.addError("usage: /theme [pink-night|sky-day|minimal]");
+        model.addError("usage: /theme [auto|pink-night|sky-day|minimal]");
         return;
       }
-      const parsed = parseThemeName(arg);
+      const parsed = parseThemeChoice(arg);
       if (!parsed) {
-        model.addError(`unknown theme: ${sanitizeTerminalText(arg)} (use pink-night, sky-day or minimal)`);
+        model.addError(
+          `unknown theme: ${sanitizeTerminalText(arg)} (use auto, pink-night, sky-day or minimal)`,
+        );
         return;
       }
       try {
+        const resolved =
+          parsed === "auto"
+            ? resolveThemeChoice("auto", ctx.systemAppearance?.() ?? "dark")
+            : parsed;
         ctx.setThemePreference?.(parsed);
-        ctx.style?.setTheme(parsed);
-        info.theme = parsed;
+        ctx.style?.setTheme(resolved);
+        info.theme = resolved;
+        info.themeChoice = parsed;
+        const label =
+          parsed === "auto"
+            ? `auto → ${resolved} (${themeLabel(resolved)})`
+            : `${parsed} (${themeLabel(parsed)})`;
         model.addNotice({
           title: "Theme",
-          lines: [`theme set to ${parsed} (${themeLabel(parsed)})`],
+          lines: [`theme set to ${label}`],
           footer: persists ? "saved in config.json" : "this run only (not persisted)",
           tone: "brand",
         });
@@ -2980,8 +3010,14 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       runtime: opts.runtime,
       model,
       style: opts.style,
+      ...(opts.runtime.getThemeChoice
+        ? { getThemeChoice: () => opts.runtime.getThemeChoice!() }
+        : {}),
+      ...(opts.runtime.systemAppearance
+        ? { systemAppearance: () => opts.runtime.systemAppearance!() }
+        : {}),
       ...(opts.runtime.setThemePreference
-        ? { setThemePreference: (theme: ThemeName) => opts.runtime.setThemePreference?.(theme) }
+        ? { setThemePreference: (theme: ThemeChoice) => opts.runtime.setThemePreference?.(theme) }
         : {}),
       write: (data: string) => stdout.write(data),
       finish: (code: number) => finish(code),
@@ -3434,10 +3470,21 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     finish(0);
   }
 
+  function applyAutoThemeIfNeeded(): void {
+    const choice = opts.runtime.getThemeChoice?.() ?? opts.info.themeChoice;
+    if (choice !== "auto") return;
+    const resolved = resolveThemeChoice("auto", opts.runtime.systemAppearance?.() ?? "dark");
+    if (resolved !== opts.style.theme) {
+      opts.style.setTheme(resolved);
+      opts.info.theme = resolved;
+    }
+  }
+
   function onResize(): void {
     try {
       cols = stdout.columns ?? cols;
       rows = stdout.rows ?? rows;
+      applyAutoThemeIfNeeded();
       safeRender();
     } catch {
       finish(1);

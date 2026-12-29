@@ -2415,7 +2415,7 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
   await runTuiCommand("/theme", h.ctx);
   expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Theme" });
   expect(lastNoticeLines(h.model).join("\n")).toContain("current: minimal (SAGE · MINIMAL)");
-  expect(lastNoticeLines(h.model).join("\n")).toContain("pink-night, sky-day, minimal");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("auto, pink-night, sky-day, minimal");
 
   await runTuiCommand("/theme pink-night", h.ctx);
   expect(h.ctx.style.theme).toBe("pink-night");
@@ -2426,7 +2426,7 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
   await runTuiCommand("/theme neon", h.ctx);
   expect(lastErrorMessage(h.model)).toContain("unknown theme: neon");
   await runTuiCommand("/theme sky day", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("usage: /theme [pink-night|sky-day|minimal]");
+  expect(lastErrorMessage(h.model)).toBe("usage: /theme [auto|pink-night|sky-day|minimal]");
 
   h.ctx.setThemePreference = () => {
     throw new Error("disk full");
@@ -2447,6 +2447,18 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
     kind: "notice",
     footer: "this run only (not persisted)",
   });
+
+  const auto = makeCommandContext();
+  auto.ctx.style = createStyle(false, false, "pink-night");
+  auto.ctx.getThemeChoice = () => "auto";
+  auto.ctx.systemAppearance = () => "light";
+  const autoSaved: string[] = [];
+  auto.ctx.setThemePreference = (theme) => autoSaved.push(theme);
+  await runTuiCommand("/theme auto", auto.ctx);
+  expect(auto.ctx.style.theme).toBe("sky-day");
+  expect(autoSaved).toEqual(["auto"]);
+  expect(lastNoticeLines(auto.model).join("\n")).toContain("theme set to auto → sky-day (SAKURA · DAY)");
+  expect((auto.info as { themeChoice?: string }).themeChoice).toBe("auto");
 });
 
 test("runTuiCommand /update runs the updater and toggles auto-update", async () => {
