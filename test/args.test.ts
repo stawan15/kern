@@ -52,6 +52,18 @@ test("parseArgs defaults and flags", () => {
   expect(() => parseArgs(["--auto-update", "--brain"])).toThrow("must be used alone");
   expect(() => parseArgs(["--no-auto-update", "--update"])).toThrow("--update cannot be combined");
   expect(() => parseArgs(["--auto-update", "-p", "hi"])).toThrow("must be used alone");
+  expect(parseArgs(["--mode", "ask"]).mode).toBe("ask");
+  expect(() => parseArgs(["-p", "hi", "--mode", "ask"])).toThrow(
+    "--mode ask requires an interactive TUI or REPL",
+  );
+  expect(parseArgs(["--fallback", "openrouter/openai/gpt-5.4-mini"]).fallback).toBe(
+    "openrouter/openai/gpt-5.4-mini",
+  );
+  expect(() => parseArgs(["--fallback"])).toThrow("--fallback needs a value");
+  expect(() => parseArgs(["--fallback", " "])).toThrow("--fallback needs a value");
+  expect(() => parseArgs(["--auto-update", "--fallback", "openrouter"])).toThrow(
+    "must be used alone",
+  );
 });
 
 test("buildRuntimeConfig honors sensitive, sandbox, effort and usage env overrides", () => {
@@ -240,4 +252,74 @@ test("buildRuntimeConfig validates conflicting session flags", () => {
       "/tmp",
     ),
   ).toThrow();
+});
+
+test("buildRuntimeConfig resolves fallback from flag/env, validates and supports off", () => {
+  const dir = path.join(os.tmpdir(), "kern-args-fallback-missing");
+  const env = {
+    OPENAI_API_KEY: "openai-key",
+    ANTHROPIC_API_KEY: "anthropic-key",
+    KERN_CONFIG_DIR: dir,
+  };
+  const cfg = buildRuntimeConfig(
+    parseArgs([
+      "--provider",
+      "openai",
+      "--model",
+      "gpt-primary",
+      "--fallback",
+      "anthropic/claude-fallback",
+    ]),
+    env,
+    "/tmp",
+  );
+  expect(cfg.provider.name).toBe("openai");
+  expect(cfg.fallback?.name).toBe("anthropic");
+  expect(cfg.fallback?.model).toBe("claude-fallback");
+  expect(cfg.fallback?.resolved.apiKey).toBe("anthropic-key");
+  expect(cfg.fallback?.provider).toBeDefined();
+
+  const fromEnv = buildRuntimeConfig(
+    parseArgs(["--provider", "openai", "--model", "gpt-primary"]),
+    { ...env, KERN_FALLBACK: "deepseek", DEEPSEEK_API_KEY: "ds-key" },
+    "/tmp",
+  );
+  expect(fromEnv.fallback?.name).toBe("deepseek");
+  expect(fromEnv.fallback?.model).toBe("deepseek-chat");
+
+  const disabled = buildRuntimeConfig(
+    parseArgs(["--provider", "openai", "--model", "gpt-primary", "--fallback", "off"]),
+    { ...env, KERN_FALLBACK: "anthropic/claude-fallback" },
+    "/tmp",
+  );
+  expect(disabled.fallback).toBeUndefined();
+
+  expect(() =>
+    buildRuntimeConfig(
+      parseArgs([
+        "--provider",
+        "openai",
+        "--model",
+        "gpt-primary",
+        "--fallback",
+        "openai/gpt-primary",
+      ]),
+      env,
+      "/tmp",
+    ),
+  ).toThrow("fallback matches active provider/model");
+  expect(() =>
+    buildRuntimeConfig(
+      parseArgs(["--provider", "openai", "--model", "gpt-primary", "--fallback", "anthropic"]),
+      { ...env, ANTHROPIC_API_KEY: "" },
+      "/tmp",
+    ),
+  ).toThrow("missing ANTHROPIC_API_KEY");
+  expect(() =>
+    buildRuntimeConfig(
+      parseArgs(["--provider", "openai", "--model", "gpt-primary", "--fallback", "anthropic/"]),
+      env,
+      "/tmp",
+    ),
+  ).toThrow("must not be empty");
 });

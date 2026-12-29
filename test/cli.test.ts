@@ -262,9 +262,11 @@ describe("CLI", () => {
       "/diff",
       "/exit",
       "/export",
+      "/fallback",
       "/help",
       "/mode",
       "/quit",
+      "/redo",
       "/status",
       "/undo",
       "/update",
@@ -617,6 +619,65 @@ describe("CLI", () => {
     expect(String(toolMessage?.content)).toContain("Plan mode is read-only");
   });
 
+  test("headless run fails over to configured fallback provider after primary failure", async () => {
+    requests = [];
+    mode = "text";
+    let primaryHits = 0;
+    const failing = Bun.serve({
+      port: 0,
+      fetch() {
+        primaryHits++;
+        return new Response("primary down", { status: 503 });
+      },
+    });
+    try {
+      const configDir = path.join(tmpRoot, "config-fallback");
+      await fs.mkdir(configDir, { recursive: true });
+      await fs.writeFile(
+        path.join(configDir, "providers.json"),
+        JSON.stringify({
+          backup: {
+            baseUrl,
+            apiKeyEnv: "BACKUP_KEY",
+            defaultModel: "mock-model",
+          },
+        }),
+      );
+      const result = await runCli(
+        [
+          "-p",
+          "hello",
+          "--provider",
+          "custom",
+          "--base-url",
+          `http://127.0.0.1:${failing.port}/v1`,
+          "--model",
+          "mock-model",
+          "--fallback",
+          "backup",
+          "--no-session",
+        ],
+        {
+          env: {
+            KERN_API_KEY: "primary-key",
+            BACKUP_KEY: "backup-key",
+            KERN_MAX_RETRIES: "0",
+            NO_COLOR: "1",
+            KERN_CONFIG_DIR: configDir,
+          },
+        },
+      );
+      expect(result.code).toBe(0);
+      expect(result.stdout).toBe("OK from mock\n");
+      expect(result.stderr).toContain("fallback -> backup/mock-model");
+      expect(primaryHits).toBe(1);
+      expect(requests).toHaveLength(1);
+      expect(requests[0]?.auth).toBe("Bearer backup-key");
+    } finally {
+      failing.stop(true);
+    }
+  });
+
   test("anthropic provider streams via native messages API", async () => {
     requests = [];
     mode = "text";
@@ -768,11 +829,11 @@ describe("CLI", () => {
       stdin: "/status\n/diff\n/mode plan\n/mode\n/undo 0\n/undo\n/compact\n/exit\n",
     });
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("mode: auto (use /mode auto|plan)");
+    expect(result.stdout).toContain("mode: auto (use /mode auto|plan|ask)");
     expect(result.stdout).toContain("model: custom/mock-model");
     expect(result.stdout).toContain("No files changed in this session yet.");
     expect(result.stdout).toContain("mode set to plan (read-only: read, grep and glob)");
-    expect(result.stdout).toContain("mode: plan (use /mode auto|plan)");
+    expect(result.stdout).toContain("mode: plan (use /mode auto|plan|ask)");
     expect(result.stderr).toContain("usage: /undo [count 1..50]");
     expect(result.stderr).toContain("undo failed: undo is not available in plan mode");
     expect(result.stderr).toContain("compact failed: not enough conversation to compact");
@@ -808,6 +869,54 @@ describe("CLI", () => {
     const messages = (requests[0]?.body.messages ?? []) as Array<Record<string, unknown>>;
     const lastUser = messages.filter((message) => message.role === "user").at(-1);
     expect(String(lastUser?.content)).toContain("Review src/a.ts carefully.");
+  });
+
+  test("plain REPL ask mode approves or denies writes and headless ask is rejected", async () => {
+    requests = [];
+    mode = "tool";
+    const approvedWorkspace = path.join(tmpRoot, "ws-repl-ask-approved");
+    await fs.mkdir(approvedWorkspace, { recursive: true });
+    const approved = await runCli([...baseArgs(), "--mode", "ask"], {
+      cwd: approvedWorkspace,
+      env: {
+        KERN_API_KEY: "kern-secret-key",
+        NO_COLOR: "1",
+        KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl-ask-approved"),
+      },
+      stdin: "write a note\ny\n/exit\n",
+    });
+    expect(approved.code).toBe(0);
+    expect(approved.stdout).toContain("allow write: note.txt?");
+    expect(approved.stdout).not.toContain("Permission denied");
+    expect(await fs.readFile(path.join(approvedWorkspace, "note.txt"), "utf8")).toBe(
+      "from model\n",
+    );
+    expect(requests).toHaveLength(2);
+
+    requests = [];
+    mode = "tool";
+    const deniedWorkspace = path.join(tmpRoot, "ws-repl-ask-denied");
+    await fs.mkdir(deniedWorkspace, { recursive: true });
+    const denied = await runCli([...baseArgs(), "--mode", "ask"], {
+      cwd: deniedWorkspace,
+      env: {
+        KERN_API_KEY: "kern-secret-key",
+        NO_COLOR: "1",
+        KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl-ask-denied"),
+      },
+      stdin: "write a note\nn\n/exit\n",
+    });
+    expect(denied.code).toBe(0);
+    expect(denied.stdout).toContain("allow write: note.txt?");
+    expect(denied.stdout).toContain("Permission denied");
+    await expect(fs.stat(path.join(deniedWorkspace, "note.txt"))).rejects.toThrow();
+    expect(requests).toHaveLength(2);
+
+    const headless = await runCli(["-p", "hi", "--mode", "ask", ...baseArgs()], {
+      env: { KERN_API_KEY: "kern-secret-key", NO_COLOR: "1" },
+    });
+    expect(headless.code).toBe(2);
+    expect(headless.stderr).toContain("--mode ask requires an interactive TUI or REPL");
   });
 
   test("interactive REPL handles /help, a prompt, /clear and /exit", async () => {

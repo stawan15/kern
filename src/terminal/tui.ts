@@ -16,7 +16,7 @@ import {
   formatBrainSearchLines,
 } from "../brain.ts";
 import { parseEffort } from "../util/effort.ts";
-import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
+import type { Effort, Message, Mode, RetryInfo, ToolApprovalRequest, Usage } from "../types.ts";
 import {
   contextUsageTone,
   formatContextCompact,
@@ -29,6 +29,7 @@ import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../us
 import type { ModelFetchRequest } from "../models.ts";
 import { createCurrentProviderMenu, createSetupProviderMenu, ProviderMenu } from "./provider-menu.ts";
 import { QuestionHost } from "./question-prompt.ts";
+import { ApprovalHost } from "./approval-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
 import { displayWidth, graphemes, truncateToWidth, wrapAnsiLine } from "./ansi.ts";
@@ -650,16 +651,19 @@ export function setTuiMode(
 ): Mode {
   ctx.agent.setMode(mode);
   ctx.info.mode = mode;
+  const tools = ctx.brainEnabled ? ", brain_search" : "";
   ctx.model.addNotice({
     title: `Mode: ${mode}`,
     lines: [
       mode === "plan"
-        ? `plan is read-only: read, grep, glob${ctx.brainEnabled ? ", brain_search" : ""} and question are available`
-        : "auto mode: read, write, edit, bash, grep, glob and question are available",
-      "shift+tab toggles auto/plan · /mode <auto|plan> sets it directly",
+        ? `plan is read-only: read, grep, glob${tools} and question are available`
+        : mode === "ask"
+          ? `ask mode: read, grep, glob${tools} and question run directly; write, edit and bash ask for approval`
+          : "auto mode: read, write, edit, bash, grep, glob and question are available",
+      "shift+tab cycles auto/plan/ask · /mode <auto|plan|ask> sets it directly",
     ],
     footer: "esc to dismiss",
-    tone: mode === "plan" ? "warn" : "brand",
+    tone: mode === "auto" ? "brand" : "warn",
   });
   return mode;
 }
@@ -670,14 +674,15 @@ export function toggleTuiMode(ctx: {
   model: TuiModel;
   brainEnabled?: boolean;
 }): Mode {
-  return setTuiMode(ctx, ctx.agent.getMode() === "plan" ? "auto" : "plan");
+  const current = ctx.agent.getMode();
+  return setTuiMode(ctx, current === "auto" ? "plan" : current === "plan" ? "ask" : "auto");
 }
 
 /** Validates a /mode argument (empty means show current mode). */
 export function parseTuiModeArg(arg: string): Mode | null | undefined {
   const value = arg.trim().toLowerCase();
   if (!value) return undefined;
-  if (value === "auto" || value === "plan") return value;
+  if (value === "auto" || value === "plan" || value === "ask") return value;
   return null;
 }
 
@@ -695,6 +700,18 @@ export function applyTurnEvent(
       state.assistant.text += event.text;
       return "render";
     }
+    case "fallback":
+      state.assistant = undefined;
+      model.addNotice({
+        title: "Fallback",
+        lines: [
+          `primary failed: ${sanitizeTerminalText(event.reason)}`,
+          `using ${event.name}/${event.model} for the rest of this turn`,
+        ],
+        footer: "configure fallback with --fallback or /fallback",
+        tone: "warn",
+      });
+      return "immediate";
     case "tool_start":
       state.assistant = undefined;
       model.activeTool = { name: event.name, target: event.target };
@@ -1209,6 +1226,8 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     } else {
       lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth("answer question", avail))}`;
     }
+  } else if (opts.menu) {
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(opts.menu.label ?? "provider menu", avail))}`;
   } else if (opts.updating) {
     const progress = truncateToWidth(
       `updating: ${cleaner(opts.updateProgress ?? "checking for updates...")}`,
@@ -1228,8 +1247,6 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
         : style.bold(nameText);
     }
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${workingStyled}`;
-  } else if (opts.menu) {
-    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(opts.menu.label ?? "provider menu", avail))}`;
   } else if (opts.inputText.length === 0) {
     const placeholder = opts.setupRequired
       ? "Run /provider to connect a provider..."
@@ -1321,6 +1338,9 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     const label = "updating... · ctrl+c cancel";
     leftPlain = `${frame} ${label}`;
     leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
+  } else if (opts.menu) {
+    leftPlain = opts.menu.hint;
+    leftStyled = style.muted(opts.menu.hint);
   } else if (opts.busy) {
     const frame = SPINNER[opts.spinner % SPINNER.length] ?? "-";
     const elapsed =
@@ -1346,9 +1366,6 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       leftPlain = `${frame} ${label}`;
       leftStyled = `${style.accent(frame)} ${style.muted(label)}`;
     }
-  } else if (opts.menu) {
-    leftPlain = opts.menu.hint;
-    leftStyled = style.muted(opts.menu.hint);
   } else if (opts.hintArmed) {
     leftPlain = "Press Ctrl-C again to exit";
     leftStyled = style.warn(leftPlain);
@@ -1426,15 +1443,15 @@ function helpNotice(
     "SETUP /provider [name] [model]",
     "/model [id] · /effort [level]",
     "/usage · /brain [q|recent|status]",
-    "/update [auto on|off]",
-    "CHAT /mode [auto|plan] · /status",
+    "/update [auto on|off] · /fallback",
+    "CHAT /mode [auto|plan|ask] · /status",
     "/compact · /diff · /undo [n]",
-    "/export [path]",
+    "/redo [n] · /export [path]",
     "SESSION /sessions · /copy · /help",
     "/clear · /sandbox [on|off]",
     "/allow-sensitive [on|off] · /exit",
     "KEYS ? help · tab complete",
-    "shift+tab auto/plan · enter send",
+    "shift+tab auto/plan/ask · enter send",
     "ctrl+j newline · pgup/pgdn scroll",
     "ctrl+c interrupt · ctrl+d exit",
   ];
@@ -1471,6 +1488,9 @@ export interface TuiCommandAgent {
   setAllowSensitive(allow: boolean): void;
   setBashSandbox(enabled: boolean): void;
   estimateContextTokens(): number;
+  getUndoCount?(): number;
+  getRedoCount?(): number;
+  getFallback?(): { name: string; model: string } | undefined;
 }
 
 export interface TuiUsageContext {
@@ -1494,7 +1514,12 @@ export interface TuiCommandContext {
   openModelMenu?: () => void;
   openSessionMenu?: (query?: string) => void;
   onUpdateProgress?: () => void;
-  undo?: (count?: number) => Promise<{ restored: string[]; remaining: number }>;
+  undo?: (count?: number) => Promise<{
+    restored: string[];
+    remaining: number;
+    redoAvailable?: number;
+  }>;
+  redo?: (count?: number) => Promise<{ restored: string[]; remaining: number }>;
   commands?: readonly TuiCommand[];
   compactConversation?: () => Promise<{
     before: number;
@@ -1823,21 +1848,24 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
     case "/mode": {
       const next = parseTuiModeArg(arg);
       if (next === null) {
-        model.addError("usage: /mode [auto|plan]");
+        model.addError("usage: /mode [auto|plan|ask]");
         return;
       }
       if (next === undefined) {
         const current = agent.getMode();
+        const tools = runtime.brain ? ", brain_search" : "";
         model.addNotice({
           title: `Mode: ${current}`,
           lines: [
             current === "plan"
-              ? `plan is read-only: read, grep, glob${runtime.brain ? ", brain_search" : ""} and question are available`
-              : "auto mode: read, write, edit, bash, grep, glob and question are available",
-            "use /mode auto or /mode plan",
+              ? `plan is read-only: read, grep, glob${tools} and question are available`
+              : current === "ask"
+                ? `ask mode: read, grep, glob${tools} and question run directly; write, edit and bash ask for approval`
+                : "auto mode: read, write, edit, bash, grep, glob and question are available",
+            "use /mode auto, /mode plan or /mode ask",
           ],
           footer: "esc to dismiss",
-          tone: current === "plan" ? "warn" : "brand",
+          tone: current === "auto" ? "brand" : "warn",
         });
         return;
       }
@@ -2128,13 +2156,21 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       const tokens = agent.estimateContextTokens ? agent.estimateContextTokens() : 0;
       const limit = runtime.getContextLimit?.(runtime.provider, runtime.model);
       const lines = [
-        `mode: ${mode} (shift+tab toggles auto/plan)`,
+        `mode: ${mode} (shift+tab cycles auto/plan/ask)`,
         `model: ${info.model}`,
         `cwd: ${runtime.cwd}`,
         `session: ${session}`,
         `messages: ${agent.messages.length}`,
         `context: ${formatContextUsage(tokens, limit)}`,
         `effort: ${runtime.effort ?? "off (provider default)"}`,
+        ...(agent.getUndoCount && agent.getRedoCount
+          ? [
+              `checkpoints: ${agent.getUndoCount()} undo · ${agent.getRedoCount()} redo (write/edit only; bash not tracked)`,
+            ]
+          : []),
+        ...(agent.getFallback?.()
+          ? [`fallback: ${agent.getFallback()!.name}/${agent.getFallback()!.model}`]
+          : []),
         `usage: ${formatUsageSummary(model.stats, ctx.now?.() ?? Date.now())}`,
         `sensitive paths: ${runtime.allowSensitive ? "allowed" : "blocked (use /allow-sensitive)"}`,
         `bash sandbox: ${runtime.bashSandbox ? "on" : "off (use /sandbox on)"}`,
@@ -2204,12 +2240,81 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           lines: [
             `restored ${plural(result.restored.length, "file")}: ${result.restored.join(", ")}`,
             `${result.remaining} undoable change${result.remaining === 1 ? "" : "s"} left in this session`,
+            ...(result.redoAvailable
+              ? [`${result.redoAvailable} redoable change${result.redoAvailable === 1 ? "" : "s"} available with /redo`]
+              : []),
           ],
           footer: "session-only checkpoints before write/edit; bash changes are not tracked",
           tone: "brand",
         });
       } catch (error) {
         model.addError(`undo failed: ${errorMessage(error)}`);
+      }
+      return;
+    }
+    case "/redo": {
+      if (!ctx.redo) {
+        model.addError("redo is not available");
+        return;
+      }
+      let count = 1;
+      if (arg) {
+        if (!/^\d+$/.test(arg) || Number(arg) < 1 || Number(arg) > 50) {
+          model.addError("usage: /redo [count 1..50]");
+          return;
+        }
+        count = Number(arg);
+      }
+      try {
+        const result = await ctx.redo(count);
+        model.addNotice({
+          title: "Redo",
+          lines: [
+            `redid ${plural(result.restored.length, "file")}: ${result.restored.join(", ")}`,
+            `${result.remaining} redoable change${result.remaining === 1 ? "" : "s"} left in this session`,
+          ],
+          footer: "re-applies write/edit checkpoints; new edits clear redo; bash is not tracked",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`redo failed: ${errorMessage(error)}`);
+      }
+      return;
+    }
+    case "/fallback": {
+      if (!arg) {
+        const current = agent.getFallback?.();
+        model.addNotice({
+          title: "Fallback",
+          lines: [
+            current ? `current: ${current.name}/${current.model}` : "off (no fallback configured)",
+            "use /fallback <provider[/model]> or /fallback off",
+          ],
+          footer: "fallback is used only if the primary provider fails before output",
+          tone: "brand",
+        });
+        return;
+      }
+      if (!runtime.setFallback) {
+        model.addError("fallback is not available");
+        return;
+      }
+      try {
+        const result = runtime.setFallback(arg);
+        model.addNotice({
+          title: "Fallback",
+          lines: [
+            result
+              ? `fallback set to ${result.name}/${result.model}`
+              : "fallback disabled for this run",
+          ],
+          footer: result
+            ? "used only if the primary provider fails before output"
+            : "esc to dismiss",
+          tone: "brand",
+        });
+      } catch (error) {
+        model.addError(`fallback failed: ${errorMessage(error)}`);
       }
       return;
     }
@@ -2445,6 +2550,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   const questionHost = new QuestionHost(() => {
     if (!finished) scheduleRender();
   });
+  const approvalHost = new ApprovalHost(() => {
+    if (!finished) scheduleRender();
+  });
   let restored = false;
   let clearing = false;
   let undoing = false;
@@ -2530,25 +2638,32 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           return input ? { ...panel, input } : panel;
         })()
       : undefined;
-    const menuPanel = sessionMenu
-      ? sessionMenu.renderPanel(cols, opts.style)
-      : providerMenu
-        ? providerMenu.renderPanel(
-            cols,
-            opts.style,
-            opts.runtime.listProviders?.() ?? [],
-            opts.runtime.provider,
-          )
-        : undefined;
-    const menuLabel = sessionMenu
-      ? "session menu"
-      : providerMenu
-        ? providerMenu.mode === "picker"
-          ? "model picker"
-          : providerMenu.mode === "form"
-            ? "add provider"
-            : "provider menu"
-        : "menu";
+    const approvalPanel = approvalHost.model
+      ? approvalHost.model.renderPanel(cols, opts.style)
+      : undefined;
+    const menuPanel =
+      approvalPanel ??
+      (sessionMenu
+        ? sessionMenu.renderPanel(cols, opts.style)
+        : providerMenu
+          ? providerMenu.renderPanel(
+              cols,
+              opts.style,
+              opts.runtime.listProviders?.() ?? [],
+              opts.runtime.provider,
+            )
+          : undefined);
+    const menuLabel = approvalPanel
+      ? "approval"
+      : sessionMenu
+        ? "session menu"
+        : providerMenu
+          ? providerMenu.mode === "picker"
+            ? "model picker"
+            : providerMenu.mode === "form"
+              ? "add provider"
+              : "provider menu"
+          : "menu";
     const frame = renderTuiFrame(
       {
         width: cols,
@@ -2618,6 +2733,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     return questionHost.ask(questions, signal);
   }
 
+  function approveTool(request: ToolApprovalRequest, signal?: AbortSignal): Promise<boolean> {
+    model.scrollOffset = 0;
+    return approvalHost.ask(request, signal);
+  }
+
   function stopSpinner(): void {
     if (spinnerTimer) clearInterval(spinnerTimer);
     spinnerTimer = undefined;
@@ -2636,7 +2756,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   function cleanup(): void {
     questionHost.dispose();
+    approvalHost.dispose();
     opts.agent.setAskUser(undefined);
+    opts.agent.setToolApprover(undefined);
     stopSpinner();
     if (escTimer) {
       clearTimeout(escTimer);
@@ -2745,6 +2867,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       return;
     }
     model.pushItem({ kind: "user", text: displayText });
+    approvalHost.resetTurn();
     model.busy = true;
     model.spinner = 0;
     model.scrollOffset = 0;
@@ -2768,6 +2891,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       if (!finished) model.pushItem({ kind: "error", message: errorMessage(error) });
     } finally {
       questionHost.dispose();
+      approvalHost.dispose();
       model.activeTool = undefined;
       model.activeToolCount = 0;
       clearRetry();
@@ -2955,7 +3079,9 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     safeRender();
   }
 
-  async function undoConversation(count?: number): Promise<{ restored: string[]; remaining: number }> {
+  async function undoConversation(
+    count?: number,
+  ): Promise<{ restored: string[]; remaining: number; redoAvailable?: number }> {
     if (undoing) throw new Error("undo already in progress");
     if (clearing || model.busy) throw new Error("cannot undo while a turn or operation is running");
     const signal = undoGuard.begin();
@@ -2965,7 +3091,31 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     startSpinner();
     safeRender();
     try {
-      return await opts.agent.undo(count, signal);
+      const result = await opts.agent.undo(count, signal);
+      return { ...result, redoAvailable: opts.agent.getRedoCount() };
+    } finally {
+      undoGuard.finish(signal);
+      undoing = false;
+      model.busy = false;
+      turnStartedAt = undefined;
+      stopSpinner();
+      if (!finished) safeRender();
+    }
+  }
+
+  async function redoConversation(
+    count?: number,
+  ): Promise<{ restored: string[]; remaining: number }> {
+    if (undoing) throw new Error("redo already in progress");
+    if (clearing || model.busy) throw new Error("cannot redo while a turn or operation is running");
+    const signal = undoGuard.begin();
+    undoing = true;
+    model.busy = true;
+    turnStartedAt = Date.now();
+    startSpinner();
+    safeRender();
+    try {
+      return await opts.agent.redo(count, signal);
     } finally {
       undoGuard.finish(signal);
       undoing = false;
@@ -2991,6 +3141,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       openModelMenu: showModelMenu,
       openSessionMenu: showSessionMenu,
       undo: undoConversation,
+      redo: redoConversation,
       commands: customCommandUi,
       compactConversation,
       onProviderChanged: (provider) => {
@@ -3093,6 +3244,18 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       }
       if (undoGuard.handleKey(key.name, undoing) !== null) continue;
       if (switchingProvider || sessionBusy) continue;
+      if (approvalHost.active) {
+        const outcome = approvalHost.handleKey(key);
+        if (outcome === "interrupted") {
+          try {
+            controller?.abort();
+          } catch {
+            // ignore abort errors
+          }
+        }
+        safeRender();
+        continue;
+      }
       if (questionHost.active) {
         const result = questionHost.handleKey(key);
         if (result === "interrupted") {
@@ -3468,6 +3631,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   try {
     opts.agent.setOnRetry(showRetry);
     opts.agent.setAskUser(askUser);
+    opts.agent.setToolApprover(approveTool);
     refreshContextLabel();
     process.on("exit", writeRestore);
     process.on("SIGINT", onSigint);

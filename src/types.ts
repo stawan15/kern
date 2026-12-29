@@ -1,4 +1,4 @@
-export type Mode = "auto" | "plan";
+export type Mode = "auto" | "plan" | "ask";
 
 export type Effort = "low" | "medium" | "high";
 
@@ -79,3 +79,15 @@ export interface Provider {
   readonly id: string;
   stream(request: ChatRequest): AsyncIterable<StreamEvent>;
 }
+
+export interface ToolApprovalRequest {
+  name: string;
+  target: string;
+  args: Record<string, unknown>;
+}
+
+/** Resolves true to allow a mutating tool call in ask mode, false to deny it. */
+export type ToolApprover = (
+  request: ToolApprovalRequest,
+  signal?: AbortSignal,
+) => Promise<boolean>;

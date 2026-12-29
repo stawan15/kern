@@ -10,6 +10,7 @@ export interface CliOptions {
   model?: string;
   baseUrl?: string;
   effort?: Effort | "off";
+  fallback?: string;
   mode: Mode;
   print?: string;
   continueSession: boolean;
@@ -117,9 +118,16 @@ export function parseArgs(argv: string[]): CliOptions {
         i = next;
         break;
       }
+      case "--fallback": {
+        const { value, next } = takeValue(argv, i, flag, inline);
+        if (value.trim() === "") throw new ArgsError(`${flag} needs a value`);
+        opts.fallback = value;
+        i = next;
+        break;
+      }
       case "--mode": {
         const { value, next } = takeValue(argv, i, flag, inline);
-        if (value !== "auto" && value !== "plan") throw new ArgsError(`--mode must be auto or plan (got "${value}")`);
+        if (value !== "auto" && value !== "plan" && value !== "ask") throw new ArgsError(`--mode must be auto, plan or ask (got "${value}")`);
         opts.mode = value;
         i = next;
         break;
@@ -214,6 +222,9 @@ export function parseArgs(argv: string[]): CliOptions {
   if (opts.json && opts.print === undefined) {
     throw new ArgsError("--json requires -p/--print");
   }
+  if (opts.mode === "ask" && opts.print !== undefined) {
+    throw new ArgsError("--mode ask requires an interactive TUI or REPL");
+  }
   if (opts.update && opts.autoUpdate !== undefined) {
     throw new ArgsError("--update cannot be combined with --auto-update or --no-auto-update");
   }
@@ -224,6 +235,7 @@ export function parseArgs(argv: string[]): CliOptions {
       opts.provider !== undefined ||
       opts.model !== undefined ||
       opts.baseUrl !== undefined ||
+      opts.fallback !== undefined ||
       opts.effort !== undefined ||
       opts.mode !== "auto" ||
       opts.print !== undefined ||
@@ -254,7 +266,8 @@ Usage:
 Modes:
   auto    tools run directly inside the workspace (default)
   plan    read-only; read, grep and glob (+ brain_search when --brain is on, question in TUI)
-  TUI: shift+tab cycles between auto and plan
+  ask     like auto, but write/edit/bash ask for approval before each call
+  TUI: shift+tab cycles auto -> plan -> ask
 
 Examples:
   kern
@@ -267,6 +280,8 @@ Options:
   --model <id>         model id (default: provider default; env KERN_MODEL)
   --effort <level>     low, medium, high or off (default: off; env KERN_EFFORT)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
+  --fallback <spec>    fallback provider[/model] if the primary fails before output
+                       (env KERN_FALLBACK; use "off" to disable)
   --mode <mode>        auto (default: tools run) or plan (read-only)
   -p, --print <text>   run one prompt without the interactive REPL
   -c, --continue       resume the latest session for this workspace
@@ -322,12 +337,14 @@ Runtime overrides:
   KERN_BRAIN_PIN, KERN_BRAIN_PIN_FILE, KERN_BRAIN_ALLOW_REMOTE=1 configure it
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
-TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
-  /status, /compact, /brain [query|recent|status],
-  /diff, /export [path], /undo [n], /sessions [query], /copy, /usage, /update [auto on|off],
+TUI commands: /help, /provider, /model, /mode [auto|plan|ask], /effort [level],
+  /fallback [provider[/model]|off], /status, /compact, /brain [query|recent|status],
+  /diff, /export [path], /undo [n], /redo [n], /sessions [query], /copy, /usage,
+  /update [auto on|off],
   /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
-Scrollback commands: /help, /mode [auto|plan], /status, /diff,
-  /export [path], /brain [query|recent|status], /undo [n], /compact, /update [auto on|off],
+Scrollback commands: /help, /mode [auto|plan|ask], /status, /diff, /fallback [spec],
+  /export [path], /brain [query|recent|status], /undo [n], /redo [n], /compact,
+  /update [auto on|off],
   /clear, /exit (also /quit)
 End a line with \\ to continue on the next line.
 `;

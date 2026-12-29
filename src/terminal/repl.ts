@@ -11,7 +11,7 @@ import {
 import type { CustomProviderDef, ProviderChoice } from "../providers/index.ts";
 import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type SessionWriter } from "../session.ts";
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
-import type { Effort, Mode } from "../types.ts";
+import type { Effort, Mode, ToolApprovalRequest } from "../types.ts";
 import {
   loadCustomCommands,
   resolveCustomCommand,
@@ -66,6 +66,8 @@ export interface ReplRuntime {
   setAutoUpdate?: (enabled: boolean) => void;
   /** Opt-in Second Brain client (enabled with --brain / KERN_BRAIN=1). */
   brain?: BrainClient;
+  /** Sets or clears the fallback provider/model for this run. */
+  setFallback?: (spec: string | undefined) => { name: string; model: string } | undefined;
 }
 
 export interface ReplOptions {
@@ -108,7 +110,8 @@ export interface ReplCommandContext {
   agent: Pick<
     Agent,
     "messages" | "getMode" | "setMode" | "getChanges" | "estimateContextTokens" | "compact" | "undo"
-  >;
+  > &
+    Partial<Pick<Agent, "redo" | "getUndoCount" | "getRedoCount" | "getFallback">>;
   runtime: ReplRuntime;
   style: Style;
   errorStyle?: Style;
@@ -157,11 +160,11 @@ export async function handleReplCommand(
     case "/mode": {
       const value = arg.toLowerCase();
       if (!value) {
-        out(style.muted(`mode: ${agent.getMode()} (use /mode auto|plan)`) + "\n");
+        out(style.muted(`mode: ${agent.getMode()} (use /mode auto|plan|ask)`) + "\n");
         return "handled";
       }
-      if (value !== "auto" && value !== "plan") {
-        reportError("usage: /mode [auto|plan]");
+      if (value !== "auto" && value !== "plan" && value !== "ask") {
+        reportError("usage: /mode [auto|plan|ask]");
         return "handled";
       }
       agent.setMode(value as Mode);
@@ -172,9 +175,39 @@ export async function handleReplCommand(
         style.muted(
           value === "plan"
             ? `mode set to plan (read-only: ${readOnly})`
-            : "mode set to auto (read, write, edit, bash, grep and glob)",
+            : value === "ask"
+              ? "mode set to ask (read, grep and glob run directly; write, edit and bash ask for approval)"
+              : "mode set to auto (read, write, edit, bash, grep and glob)",
         ) + "\n",
       );
+      return "handled";
+    }
+    case "/fallback": {
+      if (!arg) {
+        const current = agent.getFallback?.();
+        out(
+          style.muted(
+            current
+              ? `fallback: ${clean(current.name)}/${clean(current.model)} (use /fallback off to disable)`
+              : "fallback: off (use /fallback <provider[/model]> to set)",
+          ) + "\n",
+        );
+        return "handled";
+      }
+      if (!runtime.setFallback) {
+        reportError("fallback is not available");
+        return "handled";
+      }
+      try {
+        const result = runtime.setFallback(arg);
+        out(
+          result
+            ? `fallback set to ${clean(result.name)}/${clean(result.model)}\n`
+            : "fallback disabled for this run\n",
+        );
+      } catch (error) {
+        reportError(`fallback failed: ${errorMessage(error)}`);
+      }
       return "handled";
     }
     case "/status": {
@@ -184,7 +217,7 @@ export async function handleReplCommand(
       const changes = agent.getChanges();
       const limit = runtime.getContextLimit?.(runtime.provider, runtime.model);
       const lines = [
-        `mode: ${agent.getMode()} (use /mode auto|plan)`,
+        `mode: ${agent.getMode()} (use /mode auto|plan|ask)`,
         `model: ${clean(runtime.provider)}/${clean(runtime.model)}`,
         `cwd: ${clean(runtime.cwd)}`,
         `session: ${clean(session)}`,
@@ -193,6 +226,13 @@ export async function handleReplCommand(
         `effort: ${runtime.effort ?? "off (provider default)"}`,
         `changed files: ${changes.length}`,
       ];
+      if (agent.getUndoCount && agent.getRedoCount) {
+        lines.push(
+          `checkpoints: ${agent.getUndoCount()} undo · ${agent.getRedoCount()} redo (write/edit only; bash not tracked)`,
+        );
+      }
+      const fallback = agent.getFallback?.();
+      if (fallback) lines.push(`fallback: ${clean(fallback.name)}/${clean(fallback.model)}`);
       out(lines.join("\n") + "\n");
       return "handled";
     }
@@ -244,8 +284,40 @@ export async function handleReplCommand(
         out(
           `${result.remaining} undoable change${result.remaining === 1 ? "" : "s"} left in this session\n`,
         );
+        const redoCount = agent.getRedoCount?.() ?? 0;
+        if (redoCount > 0) {
+          out(
+            `${redoCount} redoable change${redoCount === 1 ? "" : "s"} available with /redo\n`,
+          );
+        }
       } catch (error) {
         reportError(`undo failed: ${errorMessage(error)}`);
+      }
+      return "handled";
+    }
+    case "/redo": {
+      if (!agent.redo) {
+        reportError("redo is not available");
+        return "handled";
+      }
+      let count = 1;
+      if (arg) {
+        if (!/^\d+$/.test(arg) || Number(arg) < 1 || Number(arg) > 50) {
+          reportError("usage: /redo [count 1..50]");
+          return "handled";
+        }
+        count = Number(arg);
+      }
+      try {
+        const result = await agent.redo(count, ctx.signal);
+        out(
+          `redid ${plural(result.restored.length, "file")}: ${result.restored.map(clean).join(", ")}\n`,
+        );
+        out(
+          `${result.remaining} redoable change${result.remaining === 1 ? "" : "s"} left in this session\n`,
+        );
+      } catch (error) {
+        reportError(`redo failed: ${errorMessage(error)}`);
       }
       return "handled";
     }
@@ -394,8 +466,47 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
   let controller: AbortController | undefined;
   let closed = false;
   let lastSigint = 0;
+  const queuedLines: string[] = [];
+  let lineWaiter: ((line: string | null) => void) | undefined;
+
+  const waitNextLine = (signal?: AbortSignal): Promise<string | null> => {
+    if (queuedLines.length > 0) return Promise.resolve(queuedLines.shift()!);
+    if (closed) return Promise.resolve(null);
+    return new Promise<string | null>((resolve, reject) => {
+      const onAbort = () => {
+        if (lineWaiter === waiter) lineWaiter = undefined;
+        signal?.removeEventListener("abort", onAbort);
+        reject(new Error("approval interrupted"));
+      };
+      const waiter = (line: string | null) => {
+        signal?.removeEventListener("abort", onAbort);
+        resolve(line);
+      };
+      lineWaiter = waiter;
+      if (signal) {
+        if (signal.aborted) {
+          onAbort();
+          return;
+        }
+        signal.addEventListener("abort", onAbort, { once: true });
+      }
+    });
+  };
+
+  rl.on("line", (line) => {
+    const waiter = lineWaiter;
+    if (waiter) {
+      lineWaiter = undefined;
+      waiter(line);
+    } else {
+      queuedLines.push(line);
+    }
+  });
   rl.on("close", () => {
     closed = true;
+    const waiter = lineWaiter;
+    lineWaiter = undefined;
+    waiter?.(null);
   });
   rl.on("SIGINT", () => {
     const result = replSigintAction({
@@ -423,6 +534,34 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     process.stdout.write(opts.style.warn(formatRetryNotice(info)) + "\n");
   });
 
+  let allowAllThisTurn = false;
+  const askApproval = async (
+    request: ToolApprovalRequest,
+    signal?: AbortSignal,
+  ): Promise<boolean> => {
+    if (allowAllThisTurn) return true;
+    const rawDetail =
+      request.name === "bash" && typeof request.args.command === "string"
+        ? sanitizeTerminalText(request.args.command).replace(/\s+/g, " ").trim()
+        : sanitizeTerminalText(request.target);
+    const detail = rawDetail.length > 160 ? `${rawDetail.slice(0, 160)}...` : rawDetail;
+    process.stdout.write(
+      opts.style.warn(
+        `allow ${sanitizeTerminalText(request.name)}: ${detail}? [y] yes · [a] all this turn · [N] no `,
+      ),
+    );
+    const answer = await waitNextLine(signal);
+    if (answer === null) return false;
+    const choice = answer.trim().toLowerCase();
+    if (choice === "y" || choice === "yes") return true;
+    if (choice === "a" || choice === "all") {
+      allowAllThisTurn = true;
+      return true;
+    }
+    return false;
+  };
+  opts.agent.setToolApprover(askApproval);
+
   process.stdout.write(opts.banner + "\n");
   for (const note of opts.notes ?? []) process.stdout.write(opts.style.muted(note) + "\n");
   process.stdout.write(formatReplHint(opts.style) + "\n");
@@ -435,8 +574,9 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
 
   let collecting: string[] = [];
   prompt();
-  for await (const rawLine of rl) {
-    const line = rawLine;
+  for (;;) {
+    const line = await waitNextLine();
+    if (line === null) break;
     if (line.endsWith("\\") && !line.endsWith("\\\\")) {
       collecting.push(line.slice(0, -1));
       prompt(true);
@@ -495,6 +635,7 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     }
 
     const promptInput = custom ? custom.prompt : input;
+    allowAllThisTurn = false;
     busy = true;
     controller = new AbortController();
     const renderer = new StreamRenderer(opts.style, (s) => process.stdout.write(s));
@@ -502,6 +643,13 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
       for await (const event of opts.agent.run(promptInput, controller.signal)) {
         if (event.type === "text") {
           renderer.push(event.text);
+        } else if (event.type === "fallback") {
+          renderer.finish();
+          process.stdout.write(
+            opts.style.warn(
+              `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${sanitizeTerminalText(event.reason)})`,
+            ) + "\n",
+          );
         } else if (event.type === "tool") {
           renderer.finish();
           process.stdout.write(formatToolLine(event.display, opts.style) + "\n");
@@ -521,5 +669,6 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     controller = undefined;
     prompt();
   }
+  opts.agent.setToolApprover(undefined);
   return 0;
 }

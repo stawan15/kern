@@ -1322,3 +1322,333 @@ test("agent ignores malformed diff metadata from custom tool runners", async () 
     expect(tool?.type === "tool" ? tool.diff : "missing").toBeUndefined();
   }
 });
+
+test("agent falls back once on pre-output failure and sticks to fallback for the turn", async () => {
+  const primary = new ScriptedProvider([{ events: [], error: "HTTP 429 rate limited" }]);
+  const fallback = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "fb1",
+            name: "write",
+            arguments: JSON.stringify({ path: "fallback.txt", content: "from fallback\n" }),
+          },
+        },
+      ],
+    },
+    {
+      events: [
+        { type: "text", text: "done via fallback" },
+        { type: "usage", usage: { inputTokens: 7, outputTokens: 3 } },
+      ],
+    },
+  ]);
+  const agent = new Agent({
+    provider: primary,
+    model: "primary-model",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "backup-model", provider: fallback },
+  });
+  expect(agent.getFallback()).toEqual({ name: "backup", model: "backup-model" });
+  const events = await collect(agent, "do work");
+  expect(primary.requests).toHaveLength(1);
+  expect(fallback.requests).toHaveLength(2);
+  expect(fallback.requests.map((request) => request.model)).toEqual(["backup-model", "backup-model"]);
+  expect(events[0]).toEqual({
+    type: "fallback",
+    name: "backup",
+    model: "backup-model",
+    reason: "HTTP 429 rate limited",
+  });
+  expect(events.at(-1)).toMatchObject({
+    type: "turn_end",
+    text: "done via fallback",
+    steps: 2,
+    usage: { inputTokens: 7, outputTokens: 3 },
+  });
+  expect(await fs.readFile(path.join(workspace, "fallback.txt"), "utf8")).toBe("from fallback\n");
+});
+
+test("agent does not touch fallback when primary succeeds and never falls back after output", async () => {
+  const fallback = new ScriptedProvider([{ events: [{ type: "text", text: "unused" }] }]);
+  const primary = new ScriptedProvider([{ events: [{ type: "text", text: "primary ok" }] }]);
+  const agent = new Agent({
+    provider: primary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: fallback },
+  });
+  const events = await collect(agent, "hi");
+  expect(events.some((event) => event.type === "fallback")).toBe(false);
+  expect(fallback.requests).toHaveLength(0);
+  expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "primary ok" });
+
+  let fallbackCalls = 0;
+  const partial: Provider = {
+    id: "partial",
+    async *stream() {
+      yield { type: "text", text: "partial " };
+      throw new Error("stream broke");
+    },
+  };
+  const partialAgent = new Agent({
+    provider: partial,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: {
+      name: "backup",
+      model: "b",
+      provider: {
+        id: "backup",
+        async *stream() {
+          fallbackCalls++;
+          yield { type: "text", text: "should not happen" };
+        },
+      },
+    },
+  });
+  const partialEvents = await collect(partialAgent, "hi");
+  expect(partialEvents).toEqual([
+    { type: "text", text: "partial " },
+    { type: "error", message: "stream broke" },
+  ]);
+  expect(fallbackCalls).toBe(0);
+});
+
+test("agent reports both failures when fallback also fails and supports clearing it", async () => {
+  const primary = new ScriptedProvider([{ events: [], error: "primary down" }]);
+  const fallback = new ScriptedProvider([{ events: [], error: "backup down" }]);
+  const agent = new Agent({
+    provider: primary,
+    model: "m",
+    cwd: workspace,
+    mode: "auto",
+    fallback: { name: "backup", model: "b", provider: fallback },
+  });
+  const events = await collect(agent, "go");
+  expect(events.map((event) => event.type)).toEqual(["fallback", "error"]);
+  expect(events[1]).toEqual({
+    type: "error",
+    message: "fallback backup/b failed: backup down; primary failed: primary down",
+  });
+  agent.setFallback(undefined);
+  expect(agent.getFallback()).toBeUndefined();
+});
+
+test("agent redo re-applies undone write/edit snapshots and new edits clear redo", async () => {
+  const file = path.join(workspace, "a.txt");
+  await fs.writeFile(file, "orig\n");
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "v1\n" }) },
+        },
+      ],
+    },
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: {
+            id: "c2",
+            name: "edit",
+            arguments: JSON.stringify({ path: "a.txt", old_string: "v1", new_string: "v2" }),
+          },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "done" }] },
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "c3", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "v3\n" }) },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "done again" }] },
+  ]);
+  const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+  await collect(agent, "edit");
+  expect(await fs.readFile(file, "utf8")).toBe("v2\n");
+  expect(agent.getUndoCount()).toBe(2);
+  expect(agent.getRedoCount()).toBe(0);
+  await expect(agent.redo()).rejects.toThrow("nothing to redo");
+  expect(await agent.undo(2)).toEqual({ restored: ["a.txt", "a.txt"], remaining: 0 });
+  expect(await fs.readFile(file, "utf8")).toBe("orig\n");
+  expect(agent.getRedoCount()).toBe(2);
+  expect(agent.getChanges()).toEqual([]);
+
+  expect(await agent.redo(1)).toEqual({ restored: ["a.txt"], remaining: 1 });
+  expect(await fs.readFile(file, "utf8")).toBe("v1\n");
+  expect(agent.getChanges()).toEqual([{ path: "a.txt", added: 1, removed: 0, tool: "write" }]);
+  expect(await agent.redo(1)).toEqual({ restored: ["a.txt"], remaining: 0 });
+  expect(await fs.readFile(file, "utf8")).toBe("v2\n");
+  expect(agent.getChanges()).toEqual([{ path: "a.txt", added: 2, removed: 1, tool: "edit" }]);
+  expect(agent.getUndoCount()).toBe(2);
+
+  await agent.undo(1);
+  expect(await fs.readFile(file, "utf8")).toBe("v1\n");
+  expect(agent.getRedoCount()).toBe(1);
+  await collect(agent, "new write");
+  expect(await fs.readFile(file, "utf8")).toBe("v3\n");
+  expect(agent.getRedoCount()).toBe(0);
+  await expect(agent.redo()).rejects.toThrow("nothing to redo");
+});
+
+test("agent redo is cleared by clear/load, blocked in plan mode and cancelled cleanly", async () => {
+  const file = path.join(workspace, "a.txt");
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "c1", name: "write", arguments: JSON.stringify({ path: "a.txt", content: "new\n" }) },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "done" }] },
+  ]);
+  const agent = new Agent({ provider, model: "m", cwd: workspace, mode: "auto" });
+  await collect(agent, "write");
+  await agent.undo();
+  expect(agent.getRedoCount()).toBe(1);
+  await expect(agent.redo(0)).rejects.toThrow("positive integer");
+  agent.setMode("plan");
+  await expect(agent.redo()).rejects.toThrow("redo is not available in plan mode");
+  agent.setMode("auto");
+
+  const pending = agent.redo(1);
+  agent.clear();
+  await expect(pending).rejects.toThrow("redo cancelled");
+  await expect(fs.stat(file)).rejects.toThrow();
+  expect(agent.getRedoCount()).toBe(0);
+
+  await agent.loadMessages([]);
+  expect(agent.getRedoCount()).toBe(0);
+  const aborted = new AbortController();
+  aborted.abort();
+  await expect(agent.redo(1, aborted.signal)).rejects.toThrow("redo cancelled");
+});
+
+test("ask mode requests approval only for write/edit/bash and respects denials", async () => {
+  await fs.writeFile(path.join(workspace, "a.txt"), "alpha\n");
+  const approvals: string[] = [];
+  const executed: string[] = [];
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        { type: "tool_call", call: { id: "r1", name: "read", arguments: JSON.stringify({ path: "a.txt" }) } },
+        {
+          type: "tool_call",
+          call: { id: "w1", name: "write", arguments: JSON.stringify({ path: "b.txt", content: "beta\n" }) },
+        },
+        {
+          type: "tool_call",
+          call: { id: "b1", name: "bash", arguments: JSON.stringify({ command: "echo hi" }) },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "finished" }] },
+  ]);
+  const agent = new Agent({
+    provider,
+    model: "m",
+    cwd: workspace,
+    mode: "ask",
+    approveTool: async (request) => {
+      approvals.push(`${request.name}:${request.target}`);
+      return true;
+    },
+    toolRunner: async (name) => {
+      executed.push(name);
+      return { content: `ok ${name}`, meta: name === "write" ? { lines: 1 } : {} };
+    },
+  });
+  expect(provider.requests).toHaveLength(0);
+  const events = await collect(agent, "do it");
+  expect(approvals).toEqual(["write:b.txt", "bash:echo hi"]);
+  expect(executed).toEqual(["read", "write", "bash"]);
+  expect(provider.requests[0]?.system).toContain("ask: read, grep and glob");
+  expect(provider.requests[0]?.system).toContain("write, edit and bash require explicit user approval");
+  expect(events.at(-1)).toMatchObject({ type: "turn_end", text: "finished", tools: 3 });
+
+  const deniedApprovals: string[] = [];
+  const deniedExecuted: string[] = [];
+  const deniedProvider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "w1", name: "write", arguments: JSON.stringify({ path: "denied.txt", content: "no\n" }) },
+        },
+        { type: "tool_call", call: { id: "r1", name: "read", arguments: JSON.stringify({ path: "a.txt" }) } },
+      ],
+    },
+    { events: [{ type: "text", text: "after denial" }] },
+  ]);
+  const deniedAgent = new Agent({
+    provider: deniedProvider,
+    model: "m",
+    cwd: workspace,
+    mode: "ask",
+    approveTool: async (request) => {
+      deniedApprovals.push(request.name);
+      return false;
+    },
+    toolRunner: async (name) => {
+      deniedExecuted.push(name);
+      return { content: `ok ${name}` };
+    },
+  });
+  const deniedEvents = await collect(deniedAgent, "try");
+  expect(deniedApprovals).toEqual(["write"]);
+  expect(deniedExecuted).toEqual(["read"]);
+  expect(deniedEvents.some((event) => event.type === "fallback")).toBe(false);
+  const toolMessages = deniedAgent.messages.filter(
+    (message): message is ToolMessage => message.role === "tool",
+  );
+  expect(toolMessages[0]?.isError).toBe(true);
+  expect(toolMessages[0]?.content).toContain("Permission denied by the user for write");
+  await expect(fs.stat(path.join(workspace, "denied.txt"))).rejects.toThrow();
+  expect(deniedAgent.getUndoCount()).toBe(0);
+});
+
+test("ask mode denies mutating tools when no approver is attached", async () => {
+  const provider = new ScriptedProvider([
+    {
+      events: [
+        {
+          type: "tool_call",
+          call: { id: "w1", name: "edit", arguments: JSON.stringify({ path: "a.txt", old_string: "a", new_string: "b" }) },
+        },
+      ],
+    },
+    { events: [{ type: "text", text: "explained" }] },
+  ]);
+  const executed: string[] = [];
+  const agent = new Agent({
+    provider,
+    model: "m",
+    cwd: workspace,
+    mode: "ask",
+    toolRunner: async (name) => {
+      executed.push(name);
+      return { content: "ok" };
+    },
+  });
+  await collect(agent, "edit");
+  expect(executed).toEqual([]);
+  const message = agent.messages.find(
+    (entry): entry is ToolMessage => entry.role === "tool",
+  );
+  expect(message?.isError).toBe(true);
+  expect(message?.content).toContain("ask mode requires interactive approval");
+});

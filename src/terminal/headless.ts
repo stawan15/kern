@@ -62,6 +62,12 @@ export async function runHeadless(opts: HeadlessOptions): Promise<number> {
       if (event.type === "tool") {
         toolEvents.push(event.display);
         if (!json) opts.err.write(formatToolLine(event.display, opts.toolStyle) + "\n");
+      } else if (event.type === "fallback") {
+        if (!json) {
+          opts.err.write(
+            `fallback -> ${sanitizeTerminalText(event.name)}/${sanitizeTerminalText(event.model)} (${sanitizeTerminalText(event.reason)})\n`,
+          );
+        }
       } else if (event.type === "error") {
         failed = true;
         const message = sanitizeTerminalText(event.message);

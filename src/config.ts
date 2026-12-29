@@ -13,6 +13,7 @@ import { configDir } from "./session.ts";
 import { resolveBrainConfig, type BrainConfig } from "./brain.ts";
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
+import { resolveFallback, type ResolvedFallback } from "./fallback.ts";
 
 export interface RuntimeConfig {
   provider: ResolvedProvider;
@@ -25,6 +26,7 @@ export interface RuntimeConfig {
   /** Saved non-secret model overrides from config.json. */
   modelOverrides: Record<string, string>;
   customProviders: Record<string, CustomProviderDef>;
+  fallback?: ResolvedFallback;
   baseUrl?: string;
   mode: Mode;
   effort?: Effort;
@@ -129,6 +131,26 @@ export function buildRuntimeConfig(
     needsProviderSetup = true;
   }
 
+  const fallbackInput = options.fallback ?? env.KERN_FALLBACK;
+  let fallback: ResolvedFallback | undefined;
+  if (fallbackInput !== undefined) {
+    fallback = resolveFallback(fallbackInput, {
+      env,
+      customProviders,
+      modelOverrides,
+    });
+    if (
+      fallback &&
+      !needsProviderSetup &&
+      fallback.name === provider.name &&
+      fallback.model === provider.model
+    ) {
+      throw new ConfigError(
+        `fallback matches active provider/model ${fallback.name}/${fallback.model}`,
+      );
+    }
+  }
+
   let effort: Effort | undefined;
   const effortInput = options.effort !== undefined
     ? (options.effort === "off" ? "" : options.effort)
@@ -150,6 +172,7 @@ export function buildRuntimeConfig(
     ...(pendingModel ? { pendingModel } : {}),
     modelOverrides,
     customProviders,
+    ...(fallback ? { fallback } : {}),
     ...(options.baseUrl ? { baseUrl: options.baseUrl } : {}),
     mode: options.mode,
     ...(effort ? { effort } : {}),
