@@ -8,8 +8,10 @@ releases, during preparation.
 
 - [ ] `main` is clean and synced with `origin/main` and `github/main`; no open
       MRs remain.
-- [ ] `package.json`, `src/version.ts`, `CHANGELOG.md`, and the README match
-      the intended version.
+- [ ] `package.json`, `src/version.ts`, `CHANGELOG.md`, `README.md`,
+      `site/index.html`, `site/assets/og-image.svg`, the regenerated
+      `site/assets/og-image.png`, and `docs/release.md` examples all match the
+      intended version.
 - [ ] `bun run typecheck`, `bun test`, and `bun run build` pass locally.
 - [ ] CI is green on Linux and Windows for the release commit (macOS checks run via the manual `macOS (manual)` workflow when GitHub-hosted macOS runners are available).
 - [ ] Confirm repository visibility and whether release artifacts are public
@@ -39,7 +41,7 @@ This writes to `dist/release/` (gitignored):
 Preview notes extracted from `CHANGELOG.md`:
 
 ```sh
-bun scripts/release-notes.ts v0.2.0
+bun scripts/release-notes.ts v0.3.0
 ```
 
 Verify checksums from inside `dist/release/`:
@@ -90,6 +92,11 @@ Record results in the release notes when signing off:
       persists `autoUpdate` in `config.json` (use an isolated config dir).
 - [ ] Interactive TUI starts against a local mock or configured provider,
       `/status`, `/mode`, `/diff`, `/undo`, `/compact`, and `/sessions` work.
+- [ ] In a truecolor PTY, default `pink-night` renders the pixel hero, rounded
+      input and progress bar with theme background; `/theme sky-day` switches
+      and persists `theme` in an isolated `config.json`; `--theme` overrides for
+      one run without overwriting the saved choice; edit/write tool diffs show
+      left/right columns (unified fallback on narrow terminals).
 - [ ] Plain REPL (`--no-tui`) commands and Ctrl-C abort work.
 - [ ] Optionally, on a disposable OS user/VM, verify live keychain opt-in
       (`--keychain`, `--doctor --keychain`) on macOS, Linux, and Windows.
@@ -97,8 +104,9 @@ Record results in the release notes when signing off:
 
 ## 5. Publishing (requires explicit approval)
 
-1. Update the version in `package.json`, `src/version.ts`, and `CHANGELOG.md`;
-   merge the release MR into `main`.
+1. Update the version in `package.json`, `src/version.ts`, `CHANGELOG.md`,
+   `README.md`, `site/index.html`, `site/assets/og-image.svg` (and regenerate
+   `.png`), and `docs/release.md`; merge the release MR into `main`.
 2. Sync `main` to `github`, then tag `vX.Y.Z` on the release commit and push
    the tag to the remotes (push to GitHub to trigger the release workflow).
 3. Watch the release workflow; verify the GitHub release assets,
@@ -106,8 +114,8 @@ Record results in the release notes when signing off:
    corresponding GitLab release from the same tag/assets.
 4. Verify the README one-command installer (unauthenticated for a public
    repository), plus download/checksum/`--version` from the published release.
-   Verify the compiled v0.2.0 binary reports up to date via `kern --update`
-   (and `/update`), and that a prior compiled binary installs v0.2.0 with
+   Verify the compiled v0.3.0 binary reports up to date via `kern --update`
+   (and `/update`), and that a prior compiled binary installs v0.3.0 with
    SHA-256 verification.
 5. Record any platform smoke-test caveats (for example keychain live tests) in
    the release notes.
