@@ -4,7 +4,9 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.0] - 2026-12-29
+
+Kern 0.3.0 is the sakura TUI and side-by-side diff release.
 
 ### Added
 
@@ -18,6 +20,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   calls attach compact line-diff metadata that renders as left/right columns
   with colored removed/added rows, line numbers, context and truncated-gap
   markers; narrow terminals fall back to unified diff lines.
+
+### Validation notes
+
+- Automated tests cover theme parsing/switching/persistence, sakura frame
+  layout and narrow/short sizes, sanitized diff rendering, side-by-side and
+  unified diff layouts, CRLF/line-ending behavior, PTY smoke checks for
+  `pink-night`/`sky-day` background and `/theme` persistence.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.3.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.3.0 with SHA-256 verification; source runs
+  report that self-update requires the compiled binary.
 
 ## [0.2.0] - 2026-12-29
 
