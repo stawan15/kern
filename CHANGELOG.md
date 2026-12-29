@@ -4,6 +4,21 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Sakura TUI themes and hero: new default `pink-night` theme (plus `sky-day`
+  light and the original sage `minimal` theme), switchable live with
+  `/theme [name]` or `--theme <name>` and persisted as non-secret `theme` in
+  `config.json`. The sakura layouts render a responsive pixel whale and
+  `KERN HARNESS` block banner, rounded input box, themed context progress bar,
+  footer metadata (model, effort, cache and context), and busy thinking line.
+- Side-by-side edit/write diffs in the TUI: successful `edit` and `write` tool
+  calls attach compact line-diff metadata that renders as left/right columns
+  with colored removed/added rows, line numbers, context and truncated-gap
+  markers; narrow terminals fall back to unified diff lines.
+
 ## [0.2.0] - 2026-12-29
 
 Kern 0.2.0 is the minimal-editor, updater, Second Brain and harness-efficiency

@@ -252,7 +252,9 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen minimal-editor TUI
+- Interactive TTY: full-screen alt-screen TUI; default `pink-night`/`sky-day`
+  sakura themes (pixel hero, rounded input, context bar, `/theme`) with the
+  original `minimal` editor theme still available
   (`src/terminal/tui.ts`):
   - header: compact brand line `>_ kern <version>` (soft sage brand) with a
     quiet `model · mode · cwd` metadata line (model includes effort when set);
@@ -427,7 +429,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 
 ## Non-goals for v0.1 baseline
 No MCP, extensions, skills, images, subagents inside the harness, multiple
-session tabs, configurable themes, permission prompt UI, general mouse
+session tabs, a theme plugin system, permission prompt UI, general mouse
 interaction beyond wheel scrolling, streaming markdown AST, web UI, or
 package manager installers. Tagged standalone binary releases and their
 verification workflow are prepared from `CHANGELOG.md`, `scripts/`, and

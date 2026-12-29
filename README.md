@@ -351,6 +351,7 @@ kern -p "prompt" [options]
 | `--provider <name>` | provider preset or custom provider name |
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
 | `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
+| `--theme <name>` | TUI theme: `pink-night` (default), `sky-day` or `minimal` |
 | `--base-url <url>` | override provider API base URL |
 | `--mode <mode>` | `auto` (default) or `plan` (read-only) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |
@@ -387,6 +388,8 @@ Interactive TUI commands:
 - `/mode [auto|plan]` — show the current mode or set `auto`/`plan` directly
   (same two modes as `Shift+Tab`)
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
+- `/theme [pink-night|sky-day|minimal]` — show or switch the TUI/REPL theme
+  (saved as non-secret `theme` in `config.json`)
 - `/status` — mode, model, session, messages, context estimate and local usage
   summary
 - `/compact` — summarize older conversation turns via the current model and
@@ -413,8 +416,8 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/export [path]`, `/brain [query|recent|status]`, `/undo [n]`,
-`/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
+`/theme [name]`, `/diff`, `/export [path]`, `/brain [query|recent|status]`,
+`/undo [n]`, `/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
@@ -519,12 +522,13 @@ switching providers and back keeps your last choice. Pressing `S` in the picker
 also saves a non-secret override in `$KERN_CONFIG_DIR/config.json`:
 
 ```json
-{ "modelOverrides": { "opencode-go": "kimi-k3" } }
+{ "modelOverrides": { "opencode-go": "kimi-k3" }, "theme": "pink-night" }
 ```
 
 Resolution order is `--model`, `KERN_MODEL`, saved override, then the
-provider's `defaultModel`. `config.json` stores only model IDs (never keys) and
-is written atomically with mode `0600`.
+provider's `defaultModel`. `config.json` stores only model IDs, the opt-in
+`autoUpdate` flag and the non-secret `theme` choice (never keys) and is written
+atomically with mode `0600`.
 
 Run `kern --doctor` to check the provider/key resolution, `providers.json` and
 `config.json`, config permissions, one bounded model-list request, opt-in
@@ -587,12 +591,16 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-Colors use a restrained truecolor palette (soft sage brand, slate accent, muted
-metadata, amber/red/green status tones) when supported
-(`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code, Warp, Windows
-Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb` disable styling.
-`TERM=dumb`, non-VT legacy Windows consoles and non-TTY runs fall back to the
-plain scrollback UI automatically; pass `--no-tui` to force it.
+The default TUI theme is `pink-night` (a pink/plum dark palette with blue pixel
+whale accents); `sky-day` is a bright blue/paper palette for light terminals and
+`minimal` keeps the original restrained sage/slate editor. Switch with
+`/theme <name>` or `--theme <name>`; the choice is saved in `config.json`.
+Themes use truecolor when supported (`COLORTERM=truecolor`/`24bit`, Ghostty,
+iTerm, WezTerm, VS Code, Warp, Windows Terminal) with a 16-color foreground
+fallback, and full-line theme backgrounds are applied only in truecolor.
+`NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT legacy Windows
+consoles and non-TTY runs fall back to the plain scrollback UI automatically;
+pass `--no-tui` to force it.
 
 ```text
   >_ kern 0.2.0
@@ -616,15 +624,24 @@ plain scrollback UI automatically; pass `--no-tui` to force it.
   ? /help for commands    auto · opencode-go/deepseek-v4.1-flash · ctx 4%
 ```
 
-The TUI opens with a compact brand header and a clean transcript (no welcome
-card or box borders); an empty transcript shows one muted example-prompt hint.
-Notices are quiet text blocks with a bold title and muted footer. Typing `/` opens a quiet command palette with matching commands and
-descriptions above the input; `Tab` completes, `Enter` runs.
+In the sakura themes (`pink-night`, `sky-day`) the TUI opens with a one-line
+top bar (`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive hero
+with a pixel whale, block `KERN HARNESS` lettering, model/effort, cwd, help tip
+and tagline, then the transcript. On narrower or shorter terminals the hero
+collapses to a compact text header. The bottom has a rounded input box, a
+context progress bar (used/limit tokens and percent when known) and a footer
+with model, effort, cache rate, mode and `ctx` percentage. Successful `edit` and
+`write` tool calls show a side-by-side diff card (old lines left, new lines
+right, colored removed/added rows with line numbers); below 56 inner columns it
+falls back to compact unified lines. The `minimal` theme keeps the original
+compact brand header, thin rules and box-free transcript. Notices are quiet
+text blocks with a bold title and muted footer in all themes. Typing `/` opens
+a quiet command palette with matching commands and descriptions above the
+input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
-in the transcript. While a turn is busy the input shows `working...` or the
-active tool name (plus `+N more` during a concurrent read-only batch), the
-footer shows an ASCII spinner plus status (`grep running...`,
-`grep +2 more running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`),
+in the transcript. While a turn is busy the transcript shows a thinking line
+with elapsed time and active tool, the input/footer show an ASCII spinner plus
+status (`working...`/tool name, `+N more` during concurrent reads, retry wait),
 `ctrl+c interrupt` and elapsed turn time; tool activity streams into the
 transcript. `/help` adds
 a dismissible commands notice block; `/status` shows the local per-session
@@ -713,8 +730,9 @@ Tools:
 - `write` — create or replace a file inside the workspace; creates parent
   directories.
 - `edit` — exact string replacement; matches CRLF/LF line endings transparently,
-  and fails when the old text is missing or ambiguous unless `replace_all` is
-  true.
+  fails when the old text is missing or ambiguous unless `replace_all` is
+  true, and returns compact line-diff metadata used for the TUI side-by-side
+  diff card (`write` also returns diff metadata for new/overwritten files).
 - `bash` — run a command through the system shell (`/bin/sh` on macOS/Linux,
   `cmd.exe` on Windows) in the workspace root with a timeout (default 30s, max
   300s), capped output and an optional workspace-relative `workdir`.

@@ -15,13 +15,16 @@ honest. This repository follows the workflow:
 - **Checks:** `bun run typecheck`, `bun test`, `bun run build` must pass.
   `gofmt`-style formatting is handled by the project's existing conventions;
   keep TypeScript formatted consistently with the surrounding code.
-- **Design:** interactive TTYs use a full-screen alt-screen minimal-editor TUI
-  (`src/terminal/tui.ts`): block `>_` mark, thin hairline rules, a functional
-  ASCII spinner while busy, and a restrained truecolor palette with 16-color
-  fallback. It must redraw/reflow on resize/tiling. No decorative emoji,
-  gradients, glow or dashboard chrome. Headless `-p`, piped/non-TTY runs and
-  `--no-tui`, plus `TERM=dumb`/legacy consoles, keep the plain ASCII scrollback
-  UI (`> `, `ok`, `failed`, `-`, `*`).
+- **Design:** interactive TTYs use a full-screen alt-screen TUI
+  (`src/terminal/tui.ts`). The default `pink-night` and `sky-day` sakura themes
+  render a responsive pixel-whale/KERN HARNESS hero, rounded input box, context
+  progress bar, and side-by-side edit/write diffs; `minimal` keeps the compact
+  `>_` mark, thin hairline rules and sage/slate palette. Include a functional
+  ASCII spinner while busy, truecolor palette with 16-color fallback, and
+  redraw/reflow on resize/tiling. No decorative emoji, glow or third-party
+  dashboard chrome. Headless `-p`, piped/non-TTY runs and `--no-tui`, plus
+  `TERM=dumb`/legacy consoles, keep the plain ASCII scrollback UI (`> `, `ok`,
+  `failed`, `-`, `*`).
 - **Privacy:** no telemetry or hidden network calls. Outbound requests are the
   user-configured model provider, the opt-out OpenCode Go quota lookup
   (`--no-usage`/`KERN_USAGE=0`), explicit model-list requests (Fetch models,
