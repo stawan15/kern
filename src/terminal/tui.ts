@@ -1410,7 +1410,7 @@ export interface TuiOptions {
   runtime: ReplRuntime;
   notes?: string[];
   usage?: TuiUsageSource;
-  /** Start with the provider menu locked open until a provider is connected. */
+  /** Start with the first-run setup prompt and block turns until a provider is connected. */
   setupRequired?: boolean;
   /** Optional provider to preselect in setup mode. */
   setupProvider?: string;

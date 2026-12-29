@@ -807,7 +807,8 @@ export class ProviderMenu {
     if (this.mode === "list") {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
-      const nameWidth = Math.min(16, Math.max(8, contentWidth - 12));
+      const nameWidth = Math.min(16, Math.max(3, contentWidth - 12));
+      const rowWidth = Math.max(1, contentWidth - 2);
       items.forEach((item, index) => {
         const selected = index === this.selected;
         if (item.kind === "add") {
@@ -818,12 +819,17 @@ export class ProviderMenu {
         const currentMark = choice.name === currentProvider ? " *" : "";
         const baseName = truncateToWidth(
           choice.name,
-          Math.max(1, nameWidth - currentMark.length),
+          Math.max(1, nameWidth - displayWidth(currentMark)),
         );
-        const name = `${baseName}${currentMark}`.padEnd(nameWidth, " ");
-        const model = choice.defaultModel || "(set model)";
+        const nameText = `${baseName}${currentMark}`;
+        const name = nameText + " ".repeat(Math.max(0, nameWidth - displayWidth(nameText)));
+        const modelBudget = Math.max(0, rowWidth - nameWidth - 1);
+        const model =
+          modelBudget > 0
+            ? ` ${truncateToWidth(choice.defaultModel || "(set model)", modelBudget)}`
+            : "";
         addRow(
-          `${selected ? ">" : " "} ${name} ${model}`,
+          `${selected ? ">" : " "} ${name}${model}`,
           selected ? "selected" : choice.available ? "normal" : "muted",
           selected,
         );

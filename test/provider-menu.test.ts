@@ -137,9 +137,11 @@ test("provider list truncates long names while keeping the current marker", () =
       custom: true,
     },
   ];
-  const panel = new ProviderMenu().renderPanel(20, plain, longChoices, longChoices[0]!.name);
-  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(20);
-  expect(panel.lines.join("\n")).toContain("*");
+  for (const width of [10, 12, 14, 20]) {
+    const panel = new ProviderMenu().renderPanel(width, plain, longChoices, longChoices[0]!.name);
+    for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+    expect(panel.lines.join("\n")).toContain("*");
+  }
 });
 
 test("ProviderMenu prompts for a session-only API key and connects on Enter", () => {
