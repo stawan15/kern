@@ -16,7 +16,7 @@ Kern 0.7.0 adds first-class Omarchy Linux integration and packaging.
   Omarchy environment line (read-only, no network). The one-command installer
   adds an Omarchy TUI launcher via `omarchy tui install`
   (`KERN_OMARCHY_LAUNCHER=auto|0|1`, case/whitespace normalized, Linux-gated
-  auto-detection), and `scripts/omarchy-pkg.sh` generates an Omarchy/Arch
+  install-path fallback detection), and `scripts/omarchy-pkg.sh` generates an Omarchy/Arch
   `PKGBUILD` + `.omarchy/package.json` (x86_64/aarch64 release binaries, license,
   icon, `xdg-terminal-exec` desktop entry) from release checksums or a local
   `KERN_SHA256SUMS` file for local `makepkg -si` or `omarchy-pkgs` submission.
@@ -27,7 +27,7 @@ Kern 0.7.0 adds first-class Omarchy Linux integration and packaging.
 
 - Automated tests cover Omarchy detection/env/path fallbacks, shared
   instruction capping and missing-file handling, skill discovery cap/ordering
-  and symlink/file filtering, plan/ask-mode skill hints, CLI system-prompt
+  and non-file SKILL.md filtering, plan/ask-mode skill hints, CLI system-prompt
   injection, installer launcher modes/normalization/failure hint, package
   generator hashes/PKGBUILD syntax/custom repo/local sums/invalid repo
   rejection, and truecolor terminal detection (548 tests / 7065 expects).

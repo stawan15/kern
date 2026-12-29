@@ -14,6 +14,7 @@ import {
 import os from "node:os";
 import path from "node:path";
 import { buildSystemPrompt } from "../src/agent/prompt.ts";
+import { VERSION } from "../src/version.ts";
 import {
   isOmarchyEnvironment,
   loadOmarchyIntegration,
@@ -198,7 +199,7 @@ exit 1
     expect(pkgbuild).toContain("sha256sums_x86_64=('a".concat("a".repeat(63)));
     expect(pkgbuild).toContain("sha256sums_aarch64=('b".concat("b".repeat(63)));
     expect(pkgbuild).toContain("xdg-terminal-exec --app-id=TUI.tile -e /usr/bin/kern");
-    expect(pkgbuild).not.toContain("0.6.0");
+    expect(pkgbuild).not.toContain(`pkgver=${VERSION}`);
     const metadata = JSON.parse(readFileSync(path.join(out, ".omarchy", "package.json"), "utf8"));
     expect(metadata).toEqual({
       source: "local",
