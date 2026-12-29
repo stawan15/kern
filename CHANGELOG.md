@@ -4,42 +4,70 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.6.0] - 2026-12-30
+
+Kern 0.6.0 adds workflow and reliability upgrades: searchable providers, sessions and custom slash commands, provider fallback, undo/redo history, and an approval-based ask mode.
 
 ### Added
 
-- Fallback provider/model: `--fallback <provider[/model]>` / `KERN_FALLBACK` /
+- Provider fallback: `--fallback <provider[/model]>` / `KERN_FALLBACK` /
   `/fallback [spec|off]`. Failover happens only when the primary fails before
-  streaming text or tool calls (after normal retries), uses the fallback for the
-  rest of that turn without duplicate output/tool calls, and reports both
-  reasons if the fallback also fails. Fallback keys join redaction; TUI/REPL
-  notices and `/status` surface fallback use/configuration.
-- Ask mode: `--mode ask`, `/mode ask` and `Shift+Tab` cycling `auto → plan → ask`.
-  Read-only tools run directly; `write`/`edit`/`bash` require approval via a
-  compact TUI approval overlay (`y`/Enter approve, `a` approve rest of turn,
-  `n`/Esc deny, `Ctrl-C` interrupt), a plain REPL line prompt (`y`/`a`/`N`), or
-  safe denial when no interactive approver is attached. Denied calls return a
-  tool error with no file change/checkpoint; headless `--mode ask` is rejected.
+  streaming text or tool calls (after normal retries, including empty
+  responses), uses the fallback for the rest of that turn without duplicate
+  output/tool calls, and reports both reasons if the fallback also fails (or
+  clears fallback when the active target matches). Fallback keys join
+  redaction; TUI/REPL notices and `/status` surface fallback use/configuration.
+- Ask mode: `--mode ask`, `/mode ask` and `Shift+Tab` cycling
+  `auto → plan → ask`. Read-only tools run directly; `write`/`edit`/`bash`
+  require approval via a compact borderless TUI approval overlay
+  (`y`/Enter approve, `a` approve rest of turn, `n`/Esc deny, `Ctrl-C`
+  interrupt) with adaptive narrow-terminal hints, a plain-ASCII REPL line
+  prompt (`y`/`a`/`N`), or safe denial when no interactive approver is
+  attached. Denied calls return a tool error with no file change/checkpoint;
+  headless `--mode ask` is rejected. Sensitive-path/sandbox rules still apply
+  after approval.
 - `/redo [n]` with post-edit snapshots and redo stack, `/status` checkpoint
-  counts, and `/undo` notices that mention available redo. New successful edits,
-  `/clear`, resume or load clear redo; undo/redo prevalidate sensitive paths and
+  counts, and `/undo` notices that mention available redo. New successful
+  edits (even when no undo snapshot is available), `/clear`, resume or load
+  clear redo; undo/redo bound snapshot reads, prevalidate sensitive paths and
   are rejected in plan mode.
-
 - Custom slash commands from project `.kern/commands/*.md` and user
   `<config>/commands/*.md` prompt templates (optional `description:`
   frontmatter, `$ARGUMENTS` substitution/append, project overrides user,
-  built-in names reserved, regular files capped at 64 KiB). Commands appear in
-  the slash palette, Tab completion and help, and run as normal prompts in TUI
-  and scrollback REPL.
+  built-in names reserved, regular files capped at 64 KiB, symlink/sensitive
+  path checks). Commands appear in the slash palette, Tab completion and help,
+  and run as normal prompts in TUI and scrollback REPL.
 - Session search and preview in `/sessions`: last-message preview, type-to-
   search across id/name/provider/model/workspace/date/preview, `/sessions
   <query>` prefill, and Tab scope filter (`all` → `workspace` → recent 7 days).
 
 ### Changed
 
-- `/provider` now opens with the active provider preselected and supports
-  type-to-filter by provider name (Backspace/Ctrl-U edit, Esc clears filter
-  before closing).
+- `/provider` opens with the active provider preselected and supports
+  type-to-filter by provider name (lowercase typing filters, `K` opens the key
+  prompt, Backspace/Ctrl-U edit, Esc clears filter before closing).
+- `/sessions` uses `R` rename and `D` delete so typed search queries starting
+  with r/d work character by character; previews render directly under the
+  selected row and anchor scrolling on short viewports.
+
+### Validation notes
+
+- Automated tests cover fallback parsing/resolution/config/runtime/agent
+  failover and both-failure diagnostics, empty/partial streams, target-switch
+  fallback clearing and session redaction; undo/redo snapshots, large files,
+  sensitive toggles and cancellation; ask-mode gates, denied/approved calls,
+  approval prompt/host keys/render widths, TUI/REPL commands and headless
+  rejection; provider filter, custom command loading/security/expansion,
+  session preview/search/scope and existing TUI/diff behavior
+  (537 tests / 6966 expects).
+- Manual QA/PTY smoke covered provider filter/narrow rows, custom commands,
+  session search/scope/previews; ask-mode TUI approval approve/deny/all/Ctrl-C,
+  40-column hint, terminal restore and REPL line approval (y/N/all/ASCII);
+  `/undo`/`/redo` and `/status`; fallback failover, empty primary response,
+  multiline diagnostics, startup fallback key redaction; and clean exits.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.6.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.6.0 with SHA-256 verification.
 
 ## [0.5.2] - 2026-12-30
 
