@@ -70,7 +70,9 @@ export function buildSystemPrompt(opts: {
   }
   if (opts.omarchySkills && opts.omarchySkills.length > 0) {
     lines.push(
-      `Omarchy skills are shared under ~/.agents/skills (read ~/.agents/skills/<name>/SKILL.md with bash when a task matches; these paths are outside the workspace): ${opts.omarchySkills.join(", ")}`,
+      opts.mode === "plan"
+        ? `Omarchy skills are shared under ~/.agents/skills (not readable in plan mode because they are outside the workspace; mention relevant skills without reading them): ${opts.omarchySkills.join(", ")}`
+        : `Omarchy skills are shared under ~/.agents/skills (read ~/.agents/skills/<name>/SKILL.md with bash when a task matches; these paths are outside the workspace${opts.mode === "ask" ? " and bash may require approval" : ""}): ${opts.omarchySkills.join(", ")}`,
     );
   }
   lines.push(

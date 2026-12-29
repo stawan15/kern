@@ -86,6 +86,28 @@ test("loadOmarchyIntegration caps shared instructions and tolerates missing file
   }
 });
 
+test("loadOmarchyIntegration caps skills deterministically and ignores non-file SKILL.md", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-omarchy-skills-"));
+  try {
+    const skills = path.join(root, ".agents", "skills");
+    for (let index = 0; index < 55; index++) {
+      const dir = path.join(skills, `skill-${String(index).padStart(2, "0")}`);
+      await fs.mkdir(dir, { recursive: true });
+      await fs.writeFile(path.join(dir, "SKILL.md"), "# Skill\n");
+    }
+    await fs.mkdir(path.join(skills, "skill-file", "SKILL.md"), { recursive: true });
+    const integration = await loadOmarchyIntegration({
+      env: { HOME: root, OMARCHY_PATH: "/usr/share/omarchy" },
+    });
+    expect(integration.skills).toHaveLength(50);
+    expect(integration.skills[0]).toBe("skill-00");
+    expect(integration.skills[49]).toBe("skill-49");
+    expect(integration.skills).not.toContain("skill-file");
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
 test("buildSystemPrompt includes Omarchy environment, skills and global instructions", () => {
   const prompt = buildSystemPrompt({
     cwd: "/work",
@@ -103,6 +125,21 @@ test("buildSystemPrompt includes Omarchy environment, skills and global instruct
   expect(prompt.indexOf("Global instructions")).toBeLessThan(
     prompt.indexOf("Project instructions (AGENTS.md):"),
   );
+  const plan = buildSystemPrompt({
+    cwd: "/work",
+    mode: "plan",
+    omarchy: true,
+    omarchySkills: ["omarchy"],
+  });
+  expect(plan).toContain("not readable in plan mode");
+  expect(plan).not.toContain("read ~/.agents/skills/<name>/SKILL.md with bash");
+  const ask = buildSystemPrompt({
+    cwd: "/work",
+    mode: "ask",
+    omarchy: true,
+    omarchySkills: ["omarchy"],
+  });
+  expect(ask).toContain("bash may require approval");
   const plain = buildSystemPrompt({ cwd: "/work", mode: "auto" });
   expect(plain).not.toContain("Environment: Omarchy");
   expect(plain).not.toContain("Global instructions");
@@ -197,6 +234,52 @@ exit 1
     });
     expect(failed.status).not.toBe(0);
     expect(failed.stderr).toContain("missing or invalid SHA-256");
+
+    const customOut = path.join(root, "custom-out");
+    const localSums = path.join(root, "local-SHA256SUMS");
+    writeFileSync(localSums, fixtureSums);
+    const custom = spawnSync("sh", [script, "v0.1.0", customOut], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        PATH: `${fakeBin}${path.delimiter}${process.env.PATH ?? ""}`,
+        KERN_REPO: "fork-owner/kern-fork",
+        KERN_SHA256SUMS: localSums,
+      },
+    });
+    expect(custom.status).toBe(0);
+    const customPkgbuild = readFileSync(path.join(customOut, "PKGBUILD"), "utf8");
+    expect(customPkgbuild).toContain("https://github.com/fork-owner/kern-fork/releases");
+    expect(customPkgbuild).not.toContain("stawan15/kern");
+    const customMetadata = JSON.parse(
+      readFileSync(path.join(customOut, ".omarchy", "package.json"), "utf8"),
+    );
+    expect(customMetadata.upstream.watch.github).toBe("fork-owner/kern-fork");
+
+    const invalidRepo = spawnSync("sh", [script, "v0.1.0", path.join(root, "bad-repo")], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        KERN_REPO: "bad/repo;echo pwned",
+        KERN_SHA256SUMS: localSums,
+      },
+    });
+    expect(invalidRepo.status).not.toBe(0);
+    expect(invalidRepo.stderr).toContain("KERN_REPO must be owner/repo");
+
+    const customUrlFailed = spawnSync(
+      "sh",
+      [script, "v0.1.0", path.join(root, "bad-local-sums")],
+      {
+        encoding: "utf8",
+        env: {
+          ...process.env,
+          KERN_SHA256SUMS: path.join(root, "no-such-sums"),
+        },
+      },
+    );
+    expect(customUrlFailed.status).not.toBe(0);
+    expect(customUrlFailed.stderr).toContain("SHA256SUMS file not found");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

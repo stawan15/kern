@@ -9,16 +9,17 @@
 #   scripts/omarchy-pkg.sh v0.7.0 out/kern
 #
 # Environment:
-#   KERN_VERSION     release tag when no positional version is given
-#   KERN_REPO        GitHub repo owner/name (default: stawan15/kern)
+#   KERN_VERSION          release tag when no positional version is given
+#   KERN_REPO             GitHub repo owner/name (default: stawan15/kern)
+#   KERN_SHA256SUMS       use a local SHA256SUMS file instead of downloading
 #   KERN_OMARCHY_PKG_OUT  output directory when no positional output is given
 set -eu
 
 REPO="${KERN_REPO:-stawan15/kern}"
 VERSION="${1:-${KERN_VERSION:-latest}}"
-OUT="${2:-${KERN_OMARCHY_PKG_OUT:-packaging/omarchy/kern}}"
 SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/.." && pwd)
+OUT="${2:-${KERN_OMARCHY_PKG_OUT:-$ROOT_DIR/packaging/omarchy/kern}}"
 
 fail() {
   printf 'error: %s\n' "$*" >&2
@@ -47,15 +48,21 @@ validate_tag() {
 
 hash_file() {
   if command -v shasum >/dev/null 2>&1; then
-    shasum -a 256 "$1" | awk '{ print $1 }'
+    value=$(shasum -a 256 "$1") || fail "could not hash $1"
+    printf '%s\n' "$value" | awk '{ print $1 }'
   elif command -v sha256sum >/dev/null 2>&1; then
-    sha256sum "$1" | awk '{ print $1 }'
+    value=$(sha256sum "$1") || fail "could not hash $1"
+    printf '%s\n' "$value" | awk '{ print $1 }'
   else
     fail "no SHA-256 tool found (need shasum or sha256sum)"
   fi
 }
 
-command -v curl >/dev/null 2>&1 || fail "curl is required"
+printf '%s' "$REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
+  fail "KERN_REPO must be owner/repo (letters, digits, ., _, - only)"
+if [ -z "${KERN_SHA256SUMS:-}" ]; then
+  command -v curl >/dev/null 2>&1 || fail "curl is required"
+fi
 [ -f "$ROOT_DIR/LICENSE" ] || fail "LICENSE not found at $ROOT_DIR/LICENSE"
 [ -f "$ROOT_DIR/assets/logo-mark.png" ] || fail "icon not found at $ROOT_DIR/assets/logo-mark.png"
 
@@ -80,8 +87,13 @@ trap 'rm -rf "$tmp"' 0
 trap 'rm -rf "$tmp"; exit 1' HUP INT TERM
 
 sums="$tmp/SHA256SUMS"
-curl -fsSL "https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS" -o "$sums" ||
-  fail "could not download SHA256SUMS for $tag from $REPO"
+if [ -n "${KERN_SHA256SUMS:-}" ]; then
+  [ -f "$KERN_SHA256SUMS" ] || fail "SHA256SUMS file not found: $KERN_SHA256SUMS"
+  cp "$KERN_SHA256SUMS" "$sums"
+else
+  curl -fsSL "https://github.com/${REPO}/releases/download/${tag}/SHA256SUMS" -o "$sums" ||
+    fail "could not download SHA256SUMS for $tag from $REPO"
+fi
 x64=$(awk '$2 == "kern-linux-x64" { print $1; exit }' "$sums")
 arm64=$(awk '$2 == "kern-linux-arm64" { print $1; exit }' "$sums")
 validate_hash() {
@@ -95,21 +107,26 @@ cp "$ROOT_DIR/LICENSE" "$OUT/LICENSE"
 cp "$ROOT_DIR/assets/logo-mark.png" "$OUT/kern.png"
 license_hash=$(hash_file "$OUT/LICENSE")
 icon_hash=$(hash_file "$OUT/kern.png")
+validate_hash "$license_hash" LICENSE
+validate_hash "$icon_hash" kern.png
 pkgver=${tag#v}
 
-cat > "$OUT/.omarchy/package.json" <<'JSON'
+json_tmp="$OUT/.omarchy/package.json.tmp"
+cat > "$json_tmp" <<'JSON'
 {
   "source": "local",
   "auto_merge": true,
   "release_ring": "fast",
   "upstream": {
     "watch": {
-      "github": "stawan15/kern",
+      "github": "__KERN_REPO__",
       "pattern": "v(?P<version>[0-9]+(?:\\.[0-9]+)*)"
     }
   }
 }
 JSON
+sed "s|__KERN_REPO__|${REPO}|g" "$json_tmp" > "$OUT/.omarchy/package.json"
+rm -f "$json_tmp"
 
 cat > "$OUT/PKGBUILD" <<PKGBUILD
 # Maintainer: stawan15
@@ -122,7 +139,6 @@ arch=('x86_64' 'aarch64')
 url="https://github.com/${REPO}"
 license=('MIT')
 options=('!strip' '!debug')
-provides=('kern')
 conflicts=('kern-bin')
 source=('LICENSE' 'kern.png')
 source_x86_64=("kern-linux-x64-\${pkgver}::https://github.com/${REPO}/releases/download/v\${pkgver}/kern-linux-x64")

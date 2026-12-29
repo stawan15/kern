@@ -63,7 +63,7 @@ async function discoverSkills(home: string): Promise<string[]> {
     const entries = await fs.readdir(dir, { withFileTypes: true });
     const names: string[] = [];
     for (const entry of entries) {
-      if (!entry.isDirectory() && !entry.isSymbolicLink()) continue;
+      if (entry.isFile()) continue;
       if (!SKILL_NAME.test(entry.name)) continue;
       try {
         const stat = await fs.stat(path.join(dir, entry.name, "SKILL.md"));
@@ -72,7 +72,7 @@ async function discoverSkills(home: string): Promise<string[]> {
         // skip non-skill directories
       }
     }
-    return names.sort((a, b) => a.localeCompare(b)).slice(0, MAX_SKILLS);
+    return names.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).slice(0, MAX_SKILLS);
   } catch {
     return [];
   }
@@ -96,7 +96,7 @@ export async function loadOmarchyIntegration(
   if (!isOmarchyEnvironment(env, platform, opts.pathExists)) {
     return { detected: false, skills: [] };
   }
-  const home = opts.home ?? env.HOME ?? os.homedir();
+  const home = (opts.home ?? env.HOME ?? "").trim() || os.homedir();
   const instructionsPath = path.join(home, ".agents", "AGENTS.md");
   const instructions = await readGlobalInstructions(instructionsPath);
   const skills = await discoverSkills(home);

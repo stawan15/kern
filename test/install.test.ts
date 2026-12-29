@@ -362,3 +362,39 @@ posixTest("install script skips the Omarchy launcher when disabled or unavailabl
   expect(result.stdout).toContain("Could not add an Omarchy launcher automatically");
   expect(result.stdout).toContain("omarchy tui install Kern");
 });
+
+posixTest("install script auto mode skips the Omarchy launcher on non-Linux even with omarchy on PATH", () => {
+  setup();
+  const log = fakeOmarchy();
+  const auto = runInstaller({ OMARCHY_LOG: log });
+  expect(auto.status).toBe(0);
+  expect(auto.stdout).not.toContain("Omarchy launcher");
+  expect(existsSync(log)).toBe(false);
+
+  const forced = runInstaller({ OMARCHY_LOG: log, KERN_OMARCHY_LAUNCHER: "1" });
+  expect(forced.status).toBe(0);
+  expect(forced.stdout).toContain("Added Omarchy launcher: Kern");
+  expect(readFileSync(log, "utf8")).toContain("tui install Kern");
+});
+
+posixTest("install script normalizes launcher opt-out and unknown values", () => {
+  setup({ osName: "Linux", arch: "x86_64" });
+  const log = fakeOmarchy();
+  const off = runInstaller({ OMARCHY_LOG: log, KERN_OMARCHY_LAUNCHER: " Off " });
+  expect(off.status).toBe(0);
+  expect(off.stdout).not.toContain("Omarchy launcher");
+  expect(existsSync(log)).toBe(false);
+
+  const unknown = runInstaller({ OMARCHY_LOG: log, KERN_OMARCHY_LAUNCHER: "maybe" });
+  expect(unknown.status).toBe(0);
+  expect(unknown.stdout).toContain("Unknown KERN_OMARCHY_LAUNCHER value; using auto");
+  expect(unknown.stdout).toContain("Added Omarchy launcher: Kern");
+
+  const blankPath = runInstaller({
+    OMARCHY_LOG: path.join(root, "blank.log"),
+    OMARCHY_PATH: "   ",
+    KERN_OMARCHY_LAUNCHER: "auto",
+  });
+  // Linux + omarchy binary on PATH still counts as Omarchy.
+  expect(blankPath.status).toBe(0);
+});

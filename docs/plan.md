@@ -90,9 +90,10 @@ site/                      static product/install landing page (no build step;
                            deployed to GitHub Pages by .github/workflows/pages.yml)
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
 scripts/
-  install.sh               one-command release installer (gh/curl + SHA-256)
+  install.sh               one-command release installer (gh/curl + SHA-256 + Omarchy launcher)
   build-release.ts         cross-platform release artifacts + SHA256SUMS
   release-notes.ts         extracts CHANGELOG release notes
+  omarchy-pkg.sh           generates Arch/Omarchy PKGBUILD + package metadata
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
@@ -415,7 +416,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 - `buildSystemPrompt` adds an Omarchy Linux environment line, skill paths/names (read via bash, outside workspace) and global instructions before project AGENTS.md.
 - `scripts/install.sh` detects Omarchy and runs `omarchy tui install Kern <dest> tile utilities-terminal` after install (`KERN_OMARCHY_LAUNCHER=auto|0|1`), never failing installation if launcher creation is unavailable.
 - `scripts/omarchy-pkg.sh` fetches release `SHA256SUMS` and generates `PKGBUILD` + `.omarchy/package.json` (Arch/Omarchy fast-ring upstream watch, x86_64/aarch64 prebuilt binary, LICENSE/icon, `xdg-terminal-exec` desktop entry) for local `makepkg -si` or an `omarchy-pkgs` submission.
-- Truecolor detection includes Foot, Alacritty, Kitty and Ghostty; Foot CSI-u Shift+Return and xterm newline sequences are parsed as newline.
+- Truecolor detection includes Foot, Alacritty, Kitty and Ghostty; Omarchy's Foot config maps Shift+Return to CSI-u `\x1b[13;2u`, which (plus `\x1b[27;2;13~` / `\x1b\r`) the TUI parser treats as newline without changing the terminal keyboard protocol.
 
 ## Safety and privacy
 - No telemetry, no hidden network calls. Updates are explicit (`--update`,
