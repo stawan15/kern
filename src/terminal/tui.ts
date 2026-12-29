@@ -1448,9 +1448,8 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
     title: "Commands",
     lines: [
       "SETUP /provider [name] [model]",
-      "/provider add · /model [id]",
-      "/effort [level] · /usage",
-      "/brain [query|recent|status]",
+      "/model [id] · /effort [level]",
+      "/usage · /brain [q|recent|status]",
       "/update [auto on|off]",
       "CHAT /mode [auto|plan] · /status",
       "/compact · /diff · /undo [n]",

@@ -2261,16 +2261,25 @@ test("TUI commands are unique and /help lists /compact once", async () => {
 
 test("grouped /help fits 80x24 and 40-column viewports and lists every command", async () => {
   for (const width of [80, 40]) {
-    const h = makeCommandContext();
-    await runTuiCommand("/help", h.ctx);
-    const frame = renderTuiFrame(frameOptions(h.model, { width, height: 24 }));
-    for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
-    const transcript = frame.lines.slice(3, 20).join("\n");
-    expect(transcript).toContain("Commands");
-    for (const heading of ["SETUP", "CHAT", "SESSION", "KEYS"]) {
-      expect(transcript).toContain(heading);
+    for (const withUsage of [false, true]) {
+      const h = makeCommandContext();
+      await runTuiCommand("/help", h.ctx);
+      const frame = renderTuiFrame(
+        frameOptions(h.model, {
+          width,
+          height: 24,
+          ...(withUsage ? { info: { ...info, usage: "Go 5h 2% · 7d 38% · 30d 55%" } } : {}),
+        }),
+      );
+      for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      const start = withUsage ? 4 : 3;
+      const transcript = frame.lines.slice(start, 20).join("\n");
+      expect(transcript).toContain("Commands");
+      for (const heading of ["SETUP", "CHAT", "SESSION", "KEYS"]) {
+        expect(transcript).toContain(heading);
+      }
+      for (const command of TUI_COMMANDS) expect(transcript).toContain(command.name);
     }
-    for (const command of TUI_COMMANDS) expect(transcript).toContain(command.name);
   }
 });
 
