@@ -232,7 +232,7 @@ export class ProviderMenu {
     if (this.mode === "list") {
       return this.locked
         ? "up/down move · enter select/connect · k set key · ctrl-c quit"
-        : "up/down move · enter select · k set key · esc close";
+        : "up/down move · enter connect · k set key · esc close";
     }
     if (this.mode === "key") {
       return this.pendingProvider?.available
@@ -272,7 +272,10 @@ export class ProviderMenu {
       (choice) =>
         !(choice.name === "custom" && !choice.available && choice.name !== currentProvider),
     );
-    return [{ kind: "add" }, ...visible.map((choice) => ({ kind: "provider" as const, choice }))];
+    return [
+      ...visible.map((choice) => ({ kind: "provider" as const, choice })),
+      { kind: "add" as const },
+    ];
   }
 
   private clampSelection(length: number): void {
@@ -747,8 +750,8 @@ export class ProviderMenu {
     currentProvider: string,
   ): ProviderMenuPanel {
     const panelWidth = Math.max(10, Math.min(Math.max(10, Math.floor(cols)), 76));
-    const innerWidth = Math.max(1, panelWidth - 4);
-    const border = (text: string) => style.border(text);
+    const contentWidth = Math.max(1, panelWidth - 2);
+    const prefix = "  ";
     const title =
       this.mode === "list"
         ? "Providers"
@@ -761,11 +764,8 @@ export class ProviderMenu {
                 ? `Models · ${sanitizeTerminalText(this.pickerProvider)}`
                 : "Models"
               : "Select model";
-    const titleText = truncateToWidth(title, Math.max(1, panelWidth - 5));
-    const topDashes = Math.max(0, panelWidth - displayWidth(titleText) - 5);
-    const lines: string[] = [
-      `${border("┌─")} ${style.bold(style.accent(titleText))} ${border(`${"─".repeat(topDashes)}┐`)}`,
-    ];
+    const titleText = truncateToWidth(title, contentWidth);
+    const lines: string[] = [`${prefix}${style.bold(style.accent(titleText))}`];
     let focus = 0;
     let errorLine: number | undefined;
 
@@ -776,7 +776,7 @@ export class ProviderMenu {
     ) => {
       const clean = truncateToWidth(
         sanitizeTerminalText(plain).replace(/[\r\n\t]+/g, " "),
-        innerWidth,
+        contentWidth,
       );
       const styled =
         kind === "selected"
@@ -786,33 +786,28 @@ export class ProviderMenu {
             : kind === "muted"
               ? style.muted(clean)
               : clean;
-      const pad = " ".repeat(Math.max(0, innerWidth - displayWidth(clean)));
       if (isFocus) focus = lines.length;
       if (kind === "error") errorLine = lines.length;
-      lines.push(`${border("│")} ${styled}${pad} ${border("│")}`);
+      lines.push(`${prefix}${styled}`);
     };
 
     if (this.mode === "list") {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
+      const nameWidth = Math.min(16, Math.max(8, contentWidth - 12));
       items.forEach((item, index) => {
         const selected = index === this.selected;
         if (item.kind === "add") {
-          addRow(`${selected ? ">" : " "} + Add provider`, selected ? "selected" : "normal", selected);
+          addRow(`${selected ? ">" : " "} + Add provider`, selected ? "selected" : "muted", selected);
           return;
         }
         const choice = item.choice;
         const currentMark = choice.name === currentProvider ? " *" : "";
-        const availability = choice.available
-          ? ""
-          : choice.needsBaseUrl
-            ? " (needs base URL)"
-            : choice.apiKeyEnv
-              ? " (enter API key)"
-              : " (not configured)";
+        const name = `${choice.name}${currentMark}`.padEnd(nameWidth, " ");
+        const model = choice.defaultModel || "(set model)";
         addRow(
-          `${selected ? ">" : " "} ${choice.name}${currentMark}${availability}  ${choice.defaultModel || "(set model)"}`,
-          selected ? "selected" : "normal",
+          `${selected ? ">" : " "} ${name} ${model}`,
+          selected ? "selected" : choice.available ? "normal" : "muted",
           selected,
         );
       });
@@ -924,7 +919,6 @@ export class ProviderMenu {
       if (this.error) addRow(this.error, "error");
     }
 
-    lines.push(border(`└${"─".repeat(Math.max(0, panelWidth - 2))}┘`));
     return {
       lines,
       focus,

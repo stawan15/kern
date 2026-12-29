@@ -747,6 +747,8 @@ export interface TuiFrameOptions {
   retryInfo?: RetryInfo;
   /** Elapsed wall time for the current busy turn, shown after controls. */
   busyElapsedMs?: number;
+  /** True while first-run provider setup is still pending. */
+  setupRequired?: boolean;
   menu?: {
     lines: string[];
     hint: string;
@@ -777,6 +779,7 @@ const MARGIN = 2;
 const SPINNER = ["-", "\\", "|", "/"];
 const INPUT_PLACEHOLDER = "Type a task, or / for commands...";
 const EMPTY_HINT = "Try: explain this repo · fix failing tests · review my changes";
+const EMPTY_SETUP_HINT = "No provider connected · run /provider or press enter to connect";
 
 interface StyledPart {
   text: string;
@@ -952,7 +955,8 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 
   if (opts.items.length === 0) {
     const width = Math.max(1, cols - MARGIN * 2);
-    for (const line of wrapAnsiLine(opts.style.muted(EMPTY_HINT), width)) {
+    const hint = opts.setupRequired ? EMPTY_SETUP_HINT : EMPTY_HINT;
+    for (const line of wrapAnsiLine(opts.style.muted(hint), width)) {
       lines.push(`${" ".repeat(MARGIN)}${line}`);
     }
     return lines;
@@ -1224,7 +1228,10 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
   } else if (opts.menu) {
     lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(opts.menu.label ?? "provider menu", avail))}`;
   } else if (opts.inputText.length === 0) {
-    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(INPUT_PLACEHOLDER, avail))}`;
+    const placeholder = opts.setupRequired
+      ? "Run /provider to connect a provider..."
+      : INPUT_PLACEHOLDER;
+    lines[ruleTopRow + 1] = `${margin}${promptStyled} ${style.muted(truncateToWidth(placeholder, avail))}`;
     cursorRow = ruleTopRow + 1;
     cursorCol = MARGIN + 2;
     cursorVisible = true;
@@ -2310,17 +2317,12 @@ export function setupBlocksTurn(setupRequired: boolean, provider: string): boole
   return setupRequired || provider.trim().length === 0;
 }
 
-/** Locked first-run setup exits on close; ordinary menus just close. */
-export function providerMenuCloseAction(setupRequired: boolean): "exit" | "close" {
-  return setupRequired ? "exit" : "close";
-}
-
-/** Ctrl-C exits locked setup, Esc cancels an in-flight model fetch. */
+/** Ctrl-C closes the provider menu; Esc cancels an in-flight model fetch. */
 export function modelFetchCancelAction(
   keyName: string,
-  setupRequired: boolean,
+  _setupRequired = false,
 ): "exit" | "close" | "cancel" | null {
-  if (keyName === "ctrl-c") return setupRequired ? "exit" : "close";
+  if (keyName === "ctrl-c") return "close";
   if (keyName === "esc") return "cancel";
   return null;
 }
@@ -2423,9 +2425,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     opts.info.contextTone = contextUsageTone(used, limit);
   }
 
-  if (setupRequired) {
-    providerMenu = createSetupMenu();
-  }
   if (opts.usage) {
     usagePoller = new UsagePoller({
       fetch: opts.usage.fetch,
@@ -2529,6 +2528,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         activeToolCount: model.activeToolCount,
         retryInfo: model.retryInfo,
         ...(turnStartedAt !== undefined ? { busyElapsedMs: Date.now() - turnStartedAt } : {}),
+        setupRequired,
         ...(questionPanel ? { question: questionPanel } : {}),
         ...(menuPanel && !questionPanel
           ? {
@@ -2700,10 +2700,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
 
   async function runTurn(text: string): Promise<void> {
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
-      if (setupRequired && !providerMenu) {
-        providerMenu = createSetupMenu();
-        model.scrollOffset = 0;
-      }
       safeRender();
       return;
     }
@@ -2809,7 +2805,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function createSetupMenu(): ProviderMenu {
-    const menu = new ProviderMenu("list", { locked: true });
+    const menu = new ProviderMenu("list");
     const choices = opts.runtime.listProviders?.() ?? [];
     const preferred = (opts.setupProvider ?? "openai").trim() || "openai";
     if (!menu.selectProvider(preferred, choices, opts.runtime.provider)) {
@@ -2822,7 +2818,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function showProviderMenu(startInForm = false): void {
-    providerMenu = new ProviderMenu(startInForm ? "form" : "list", { locked: setupRequired });
+    providerMenu = new ProviderMenu(startInForm ? "form" : "list");
     model.scrollOffset = 0;
     safeRender();
   }
@@ -2989,14 +2985,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       return;
     }
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
-      if (setupRequired) {
-        if (!providerMenu) {
-          providerMenu = createSetupMenu();
-          model.scrollOffset = 0;
-        }
-      } else {
-        model.addError("no provider connected · use /provider to choose one");
-      }
+      model.addError(
+        setupRequired
+          ? "no provider connected · run /provider or press enter to connect"
+          : "no provider connected · use /provider to choose one",
+      );
       safeRender();
       return;
     }
@@ -3137,10 +3130,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           opts.runtime.provider,
         );
         if (result?.action === "close") {
-          if (providerMenuCloseAction(setupRequired) === "exit") {
-            finish(0);
-            return;
-          }
           providerMenu = undefined;
           safeRender();
           continue;
@@ -3312,6 +3301,16 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           continue;
         }
         safeRender();
+        continue;
+      }
+      if (
+        setupRequired &&
+        key.name === "enter" &&
+        model.inputText().length === 0 &&
+        !questionHost.active &&
+        !providerMenu
+      ) {
+        showProviderMenu(false);
         continue;
       }
       const shortcut = applyTuiShortcut(model, key);

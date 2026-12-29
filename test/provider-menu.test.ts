@@ -49,30 +49,33 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(text).toContain("Providers");
   expect(text).toContain("+ Add provider");
   expect(text).toContain("openai");
-  expect(text).toContain("anthropic (enter API key)  claude");
-  expect(text).toContain("acme  acme-1");
-  expect(text).toContain("old-current * (enter API key)  old-model");
+  expect(text).toContain("anthropic");
+  expect(text).toContain("claude");
+  expect(text).toContain("acme");
+  expect(text).toContain("old-current *");
+  expect(text).toContain("old-model");
+  expect(text).not.toContain("(enter API key)");
+  expect(text).not.toContain("┌");
+  expect(text).not.toContain("│");
   expect(panel.focus).toBe(1);
-  expect(panel.lines[panel.focus]).toContain("> + Add provider");
+  expect(panel.lines[panel.focus]).toContain("> openai");
 
   expect(send(menu, ["down"])).toBeNull();
   expect(menu.selected).toBe(1);
-  expect(send(menu, ["down", "down"])).toBeNull();
-  expect(menu.selected).toBe(3);
+  expect(send(menu, ["down"])).toBeNull();
+  expect(menu.selected).toBe(2);
   expect(send(menu, ["enter"])).toEqual({ action: "switch", name: "acme" });
 
   expect(send(menu, ["end"])).toBeNull();
   expect(menu.selected).toBe(choices.length);
   expect(send(menu, ["home"])).toBeNull();
   expect(menu.selected).toBe(0);
-  expect(send(menu, ["down"])).toBeNull();
-  expect(menu.selected).toBe(1);
 
   expect(menu.handleKey({ name: "esc" }, choices, "old-current")).toEqual({ action: "close" });
   expect(menu.handleKey({ name: "ctrl-c" }, choices, "old-current")).toEqual({ action: "close" });
 
   expect(menu.handleKey({ name: "up" }, choices, "old-current")).toBeNull();
-  expect(menu.selected).toBe(0);
+  expect(menu.selected).toBe(choices.length);
   expect(send(menu, ["enter"])).toBeNull();
   expect(menu.mode).toBe("form");
   expect(menu.field).toBe(0);
@@ -81,7 +84,7 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(menu.mode).toBe("list");
 
   expect(menu.selectProvider(" openai ", choices, "old-current")).toBe(true);
-  expect(menu.selected).toBe(1);
+  expect(menu.selected).toBe(0);
   expect(menu.selectProvider("missing", choices, "old-current")).toBe(false);
 
   const locked = new ProviderMenu("list", { locked: true });

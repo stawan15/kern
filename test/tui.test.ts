@@ -20,7 +20,6 @@ import {
   cancelClosesProviderMenu,
   modelFetchCancelAction,
   osc52Copy,
-  providerMenuCloseAction,
   renderTuiFrame,
   parseTuiModeArg,
   questionViewportHeight,
@@ -336,6 +335,19 @@ test("renderTuiFrame lays out clean header, empty transcript, input and footer",
   expect(frame.cursorRow).toBe(21);
   expect(frame.cursorCol).toBe(4);
   expect(frame.transcriptHeight).toBe(17);
+});
+
+test("renderTuiFrame shows a clean setup prompt when no provider is connected", () => {
+  const model = new TuiModel();
+  const frame = renderTuiFrame(
+    frameOptions(model, { width: 80, height: 24, setupRequired: true }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("No provider connected · run /provider or press enter to connect");
+  expect(text).toContain("> Run /provider to connect a provider...");
+  expect(text).not.toContain("+ Add provider");
+  expect(text).not.toContain("Providers");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
 });
 
 test("renderTuiFrame truecolor styling strips back to the plain frame", () => {
@@ -1707,9 +1719,7 @@ test("connects the model field through switchProvider and setup blocks turns", a
   expect(setupBlocksTurn(false, "")).toBe(true);
   expect(setupBlocksTurn(false, "   ")).toBe(true);
   expect(setupBlocksTurn(false, "openai")).toBe(false);
-  expect(providerMenuCloseAction(true)).toBe("exit");
-  expect(providerMenuCloseAction(false)).toBe("close");
-  expect(modelFetchCancelAction("ctrl-c", true)).toBe("exit");
+  expect(modelFetchCancelAction("ctrl-c", true)).toBe("close");
   expect(modelFetchCancelAction("ctrl-c", false)).toBe("close");
   expect(modelFetchCancelAction("esc", true)).toBe("cancel");
   expect(modelFetchCancelAction("esc", false)).toBe("cancel");
