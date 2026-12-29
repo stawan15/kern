@@ -229,6 +229,8 @@ describe("CLI", () => {
     expect(help.stdout).toContain("\nEnd a line with");
     expect(help.stdout).toContain("\nTUI commands:");
     expect(help.stdout).toContain("--brain");
+    expect(help.stdout).toContain("shows a setup prompt when no provider key is configured");
+    expect(help.stdout).not.toContain("starts the provider menu when no provider key");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
     const commandTokens = (section: string) =>
       [

@@ -807,7 +807,7 @@ export class ProviderMenu {
     if (this.mode === "list") {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
-      const nameWidth = Math.min(16, Math.max(8, contentWidth - 12));
+      const nameWidth = Math.min(16, Math.max(2, contentWidth - 3));
       items.forEach((item, index) => {
         const selected = index === this.selected;
         if (item.kind === "add") {
