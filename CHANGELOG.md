@@ -4,7 +4,9 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.7.0] - 2026-12-30
+
+Kern 0.7.0 adds first-class Omarchy Linux integration and packaging.
 
 ### Added
 
@@ -12,11 +14,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   `/usr/bin/omarchy`, load shared `~/.agents/AGENTS.md` global instructions and
   list `~/.agents/skills/<name>/SKILL.md` skills in the system prompt with an
   Omarchy environment line (read-only, no network). The one-command installer
-  adds an Omarchy TUI launcher via `omarchy tui install` (`KERN_OMARCHY_LAUNCHER`
-  opt-out/force), and `scripts/omarchy-pkg.sh` generates an Omarchy/Arch
-  `PKGBUILD` + `.omarchy/package.json` from release checksums for local
-  `makepkg -si` or `omarchy-pkgs` submission. Truecolor detection covers Foot,
-  Alacritty, Kitty and Ghostty.
+  adds an Omarchy TUI launcher via `omarchy tui install`
+  (`KERN_OMARCHY_LAUNCHER=auto|0|1`, case/whitespace normalized, Linux-gated
+  auto-detection), and `scripts/omarchy-pkg.sh` generates an Omarchy/Arch
+  `PKGBUILD` + `.omarchy/package.json` (x86_64/aarch64 release binaries, license,
+  icon, `xdg-terminal-exec` desktop entry) from release checksums or a local
+  `KERN_SHA256SUMS` file for local `makepkg -si` or `omarchy-pkgs` submission.
+  Truecolor detection covers Foot, Alacritty, Kitty and Ghostty; Omarchy's Foot
+  Shift+Return CSI-u config is parsed as newline.
+
+### Validation notes
+
+- Automated tests cover Omarchy detection/env/path fallbacks, shared
+  instruction capping and missing-file handling, skill discovery cap/ordering
+  and symlink/file filtering, plan/ask-mode skill hints, CLI system-prompt
+  injection, installer launcher modes/normalization/failure hint, package
+  generator hashes/PKGBUILD syntax/custom repo/local sums/invalid repo
+  rejection, and truecolor terminal detection (548 tests / 7065 expects).
+- QA smoke covered Linux installer launcher (`omarchy tui install Kern <path>
+  tile utilities-terminal`), opt-out/forced/unknown/mixed-case launcher modes,
+  Darwin skip/force, package generator PKGBUILD + metadata validation, and CLI
+  Omarchy shared instructions/skills injection with a mock provider; real
+  Linux/Omarchy/makepkg execution remains a platform smoke item for release
+  notes since this environment is macOS.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.7.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.7.0 with SHA-256 verification; generate the
+  Omarchy recipe with `./scripts/omarchy-pkg.sh v0.7.0 packaging/omarchy/kern`.
 
 ## [0.6.0] - 2026-12-30
 
