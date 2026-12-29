@@ -106,6 +106,9 @@ Record results in the release notes when signing off:
    corresponding GitLab release from the same tag/assets.
 4. Verify the README one-command installer (unauthenticated for a public
    repository), plus download/checksum/`--version` from the published release.
+   Verify the compiled v0.2.0 binary reports up to date via `kern --update`
+   (and `/update`), and that a prior compiled binary installs v0.2.0 with
+   SHA-256 verification.
 5. Record any platform smoke-test caveats (for example keychain live tests) in
    the release notes.
 
