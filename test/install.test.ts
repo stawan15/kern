@@ -92,19 +92,42 @@ function writeExecutable(file: string, content: string): void {
   chmodSync(file, 0o755);
 }
 
-function setup(options: { correctChecksum?: boolean; assetContent?: string } = {}): void {
+function setup(
+  options: {
+    correctChecksum?: boolean;
+    assetContent?: string;
+    osName?: string;
+    arch?: string;
+  } = {},
+): void {
+  const osName = options.osName ?? "Darwin";
+  const arch = options.arch ?? "arm64";
+  const archName = arch === "arm64" || arch === "aarch64" ? "arm64" : "x64";
+  const assetName = `kern-${osName === "Linux" ? "linux" : "darwin"}-${archName}`;
   const asset =
     options.assetContent ??
     '#!/bin/sh\nif [ "$1" = "--version" ]; then echo "kern 0.1.0"; else echo ok; fi\n';
   const digest = createHash("sha256").update(asset).digest("hex");
-  writeFileSync(path.join(fixtureDir, "kern-darwin-arm64"), asset);
+  writeFileSync(path.join(fixtureDir, assetName), asset);
   writeFileSync(
     path.join(fixtureDir, "SHA256SUMS"),
-    `${options.correctChecksum === false ? "0".repeat(64) : digest}  kern-darwin-arm64\n`,
+    `${options.correctChecksum === false ? "0".repeat(64) : digest}  ${assetName}\n`,
   );
-  writeExecutable(path.join(fakeBin, "uname"), fakeUname("Darwin", "arm64"));
+  writeExecutable(path.join(fakeBin, "uname"), fakeUname(osName, arch));
   writeExecutable(path.join(fakeBin, "gh"), fakeGh);
   writeExecutable(path.join(fakeBin, "curl"), fakeCurl);
+}
+
+function fakeOmarchy(exitCode = 0): string {
+  const log = path.join(root, "omarchy.log");
+  writeExecutable(
+    path.join(fakeBin, "omarchy"),
+    `#!/bin/sh
+printf '%s\\n' "$*" >> "$OMARCHY_LOG"
+exit ${exitCode}
+`,
+  );
+  return log;
 }
 
 function runInstaller(
@@ -310,4 +333,32 @@ posixTest("install script reports latest-resolution failure when curl cannot res
   });
   expect(result.status).not.toBe(0);
   expect(result.stderr).toContain("could not determine the latest release");
+});
+
+posixTest("install script adds an Omarchy TUI launcher on Linux when Omarchy is detected", () => {
+  setup({ osName: "Linux", arch: "x86_64" });
+  const log = fakeOmarchy();
+  const result = runInstaller({ OMARCHY_LOG: log });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("Installed kern 0.1.0");
+  expect(result.stdout).toContain("Added Omarchy launcher: Kern");
+  const calls = readFileSync(log, "utf8");
+  expect(calls).toContain(
+    `tui install Kern ${path.join(installDir, "kern")} tile utilities-terminal`,
+  );
+});
+
+posixTest("install script skips the Omarchy launcher when disabled or unavailable", () => {
+  setup({ osName: "Linux", arch: "x86_64" });
+  const log = fakeOmarchy();
+  const disabled = runInstaller({ OMARCHY_LOG: log, KERN_OMARCHY_LAUNCHER: "0" });
+  expect(disabled.status).toBe(0);
+  expect(disabled.stdout).not.toContain("Omarchy launcher");
+  expect(existsSync(log)).toBe(false);
+
+  const failing = fakeOmarchy(1);
+  const result = runInstaller({ OMARCHY_LOG: failing, KERN_OMARCHY_LAUNCHER: "1" });
+  expect(result.status).toBe(0);
+  expect(result.stdout).toContain("Could not add an Omarchy launcher automatically");
+  expect(result.stdout).toContain("omarchy tui install Kern");
 });

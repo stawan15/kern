@@ -84,6 +84,12 @@ export interface AgentOptions {
   maxSteps?: number;
   messages?: Message[];
   projectInstructions?: string;
+  /** Shared instructions loaded from Omarchy's ~/.agents/AGENTS.md. */
+  globalInstructions?: string;
+  /** Whether the session runs on Omarchy Linux. */
+  omarchy?: boolean;
+  /** Omarchy shared skill names available under ~/.agents/skills. */
+  omarchySkills?: string[];
   session?: SessionWriter;
   sessionId?: string;
   secrets?: string[];
@@ -266,6 +272,9 @@ export class Agent {
       interactiveQuestions: Boolean(this.askUser),
       brainEnabled: Boolean(this.opts.brainClient),
       ...(this.opts.projectInstructions ? { projectInstructions: this.opts.projectInstructions } : {}),
+      ...(this.opts.globalInstructions ? { globalInstructions: this.opts.globalInstructions } : {}),
+      ...(this.opts.omarchy ? { omarchy: true } : {}),
+      ...(this.opts.omarchySkills ? { omarchySkills: this.opts.omarchySkills } : {}),
     });
   }
 

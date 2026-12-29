@@ -9,10 +9,12 @@
 #   scripts/install.sh v1.2.3     # a specific tag (also accepts 1.2.3)
 #
 # Environment:
-#   KERN_VERSION       release tag when no positional version is given
-#   KERN_INSTALL_DIR   destination directory (default: $HOME/.local/bin)
-#   KERN_BIN_NAME      installed command name (default: kern)
-#   KERN_REPO          GitHub repo owner/name (default: stawan15/kern)
+#   KERN_VERSION             release tag when no positional version is given
+#   KERN_INSTALL_DIR         destination directory (default: $HOME/.local/bin)
+#   KERN_BIN_NAME            installed command name (default: kern)
+#   KERN_REPO                GitHub repo owner/name (default: stawan15/kern)
+#   KERN_OMARCHY_LAUNCHER    auto (default), 1/true/on, or 0/false/off
+#                            (auto adds an Omarchy TUI launcher when Omarchy is detected)
 set -eu
 
 REPO="${KERN_REPO:-stawan15/kern}"
@@ -53,6 +55,10 @@ case "$arch" in
   *) fail "unsupported architecture: $arch" ;;
 esac
 asset="kern-${os_name}-${arch_name}"
+is_omarchy=0
+if [ -n "${OMARCHY_PATH:-}" ] || command -v omarchy >/dev/null 2>&1; then
+  is_omarchy=1
+fi
 
 case "$VERSION" in
   latest) tag="" ;;
@@ -165,6 +171,27 @@ if ! mv -f "$staged" "$dest"; then
   fail "could not install to $dest"
 fi
 info "Installed $smoke to $dest"
+
+install_omarchy_launcher() {
+  launcher_mode="${KERN_OMARCHY_LAUNCHER:-auto}"
+  case "$launcher_mode" in
+    0 | false | FALSE | off | OFF | no | NO) return 0 ;;
+  esac
+  case "$launcher_mode" in
+    auto | AUTO)
+      [ "$is_omarchy" = "1" ] || return 0
+      ;;
+  esac
+  if command -v omarchy >/dev/null 2>&1 &&
+    omarchy tui install Kern "$dest" tile utilities-terminal >/dev/null 2>&1; then
+    info "Added Omarchy launcher: Kern (Super + Space)"
+    return 0
+  fi
+  info ""
+  info "Could not add an Omarchy launcher automatically. To add one, run:"
+  info "  omarchy tui install Kern \"$dest\" tile utilities-terminal"
+}
+install_omarchy_launcher
 
 case ":${PATH:-}:" in
   *":${INSTALL_DIR}:"*) ;;

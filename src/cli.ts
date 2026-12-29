@@ -3,6 +3,7 @@ import { runDoctor } from "./doctor.ts";
 import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
+import { loadOmarchyIntegration } from "./omarchy.ts";
 import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
 import { createBrainClient, loadBrainPin, type BrainClient } from "./brain.ts";
 import {
@@ -356,6 +357,7 @@ export async function main(argv: string[]): Promise<number> {
       }
     }
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
+    const omarchy = await loadOmarchyIntegration({ env: process.env });
     const provider = createProvider(cfg.provider);
     const fallbackAgent = cfg.fallback
       ? {
@@ -413,6 +415,13 @@ export async function main(argv: string[]): Promise<number> {
       mode: cfg.mode,
       maxSteps: cfg.maxSteps,
       projectInstructions,
+      ...(omarchy.detected
+        ? {
+            omarchy: true,
+            ...(omarchy.instructions ? { globalInstructions: omarchy.instructions } : {}),
+            ...(omarchy.skills.length > 0 ? { omarchySkills: omarchy.skills } : {}),
+          }
+        : {}),
       sessionId: session ? providerSessionId(session.id) : ephemeralProviderSessionId(),
       secrets,
       allowSensitive: cfg.allowSensitive,

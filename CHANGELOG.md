@@ -4,6 +4,20 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- Omarchy Linux support: detect `OMARCHY_PATH` / `/usr/share/omarchy` /
+  `/usr/bin/omarchy`, load shared `~/.agents/AGENTS.md` global instructions and
+  list `~/.agents/skills/<name>/SKILL.md` skills in the system prompt with an
+  Omarchy environment line (read-only, no network). The one-command installer
+  adds an Omarchy TUI launcher via `omarchy tui install` (`KERN_OMARCHY_LAUNCHER`
+  opt-out/force), and `scripts/omarchy-pkg.sh` generates an Omarchy/Arch
+  `PKGBUILD` + `.omarchy/package.json` from release checksums for local
+  `makepkg -si` or `omarchy-pkgs` submission. Truecolor detection covers Foot,
+  Alacritty, Kitty and Ghostty.
+
 ## [0.6.0] - 2026-12-30
 
 Kern 0.6.0 adds workflow and reliability upgrades: searchable providers, sessions and custom slash commands, provider fallback, undo/redo history, and an approval-based ask mode.

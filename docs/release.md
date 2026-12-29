@@ -23,6 +23,13 @@ releases, during preparation.
 
 ## 2. Local artifacts
 
+Generate the Omarchy/Arch package recipe for the release (uses the published
+`SHA256SUMS`; run after publishing or before an `omarchy-pkgs` submission):
+
+```sh
+./scripts/omarchy-pkg.sh v0.7.0 packaging/omarchy/kern
+```
+
 Build all supported standalone binaries plus checksums:
 
 ```sh

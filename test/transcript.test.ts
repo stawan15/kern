@@ -47,7 +47,12 @@ describe("style", () => {
     expect(truecolorEnabled({ COLORTERM: "24bit" })).toBe(true);
     expect(truecolorEnabled({ TERM_PROGRAM: "ghostty" })).toBe(true);
     expect(truecolorEnabled({ WT_SESSION: "abc" })).toBe(true);
+    expect(truecolorEnabled({ TERM: "foot" })).toBe(true);
+    expect(truecolorEnabled({ TERM: "xterm-kitty" })).toBe(true);
+    expect(truecolorEnabled({ TERM_PROGRAM: "alacritty" })).toBe(true);
+    expect(truecolorEnabled({ TERM_PROGRAM: "ghostty" })).toBe(true);
     expect(truecolorEnabled({})).toBe(false);
+    expect(truecolorEnabled({ TERM: "xterm-256color" })).toBe(false);
     expect(truecolorEnabled({ COLORTERM: "truecolor", NO_COLOR: "1" })).toBe(false);
     expect(truecolorEnabled({ COLORTERM: "truecolor", TERM: "dumb" })).toBe(false);
   });
