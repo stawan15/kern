@@ -50,7 +50,7 @@ import type { Receipt, ToolDisplay } from "./transcript.ts";
 import type { ToolDiff } from "../tools/diff.ts";
 import { renderSideBySideDiff } from "./diff-view.ts";
 import { commandCatalog, completeCommand, TUI_COMMANDS, type TuiCommand } from "./commands.ts";
-import { loadCustomCommands, resolveCustomCommand, customCommandRows, type CustomCommand } from "../custom-commands.ts";
+import { loadCustomCommands, resolveCustomCommand, customCommandRows } from "../custom-commands.ts";
 
 export interface TuiHeaderInfo {
   version: string;
