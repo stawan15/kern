@@ -54,10 +54,12 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(text).toContain("+ Add provider");
   expect(text).toContain("openai");
   expect(text).toContain("anthropic");
-  expect(text).toContain("claude");
   expect(text).toContain("acme");
   expect(text).toContain("old-current *");
-  expect(text).toContain("old-model");
+  expect(text).not.toContain("gpt");
+  expect(text).not.toContain("claude");
+  expect(text).not.toContain("acme-1");
+  expect(text).not.toContain("old-model");
   expect(text).not.toContain("(enter API key)");
   expect(text).not.toContain("┌");
   expect(text).not.toContain("│");
@@ -141,6 +143,7 @@ test("provider list truncates long names while keeping the current marker", () =
     const panel = new ProviderMenu().renderPanel(width, plain, longChoices, longChoices[0]!.name);
     for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
     expect(panel.lines.join("\n")).toContain("*");
+    expect(panel.lines.join("\n")).not.toContain("some-model");
   }
 });
 
