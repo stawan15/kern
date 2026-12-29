@@ -1442,7 +1442,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
-      "/brain [query|recent]  search Second Brain or show status",
+      "/brain [query|recent|status]  search Second Brain or show status",
       "/update [auto on|off]  check GitHub releases; toggle auto-update",
       "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",

@@ -322,11 +322,11 @@ Runtime overrides:
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
-  /status, /compact, /brain [query|recent], /diff, /export [path], /undo [n],
+  /status, /compact, /brain [query|recent|status], /diff, /export [path], /undo [n],
   /sessions, /copy, /usage, /update [auto on|off], /allow-sensitive,
   /sandbox [on|off], /clear, /exit (also /quit)
 Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
-  /brain [query|recent], /undo [n], /compact, /update [auto on|off], /clear,
+  /brain [query|recent|status], /undo [n], /compact, /update [auto on|off], /clear,
   /exit (also /quit)
 End a line with \\ to continue on the next line.
 `;

@@ -312,10 +312,10 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   const probe = "kern-doctor-redaction-probe";
   const redacted = redactString(`prefix ${probe} suffix`, [probe]);
   const redactionWorks = redacted.includes("[REDACTED]") && !redacted.includes(probe);
-  const secretCount =
-    secretsFromEnv(effectiveEnv).length +
-    customProviderSecrets(customProviders, effectiveEnv).length +
-    (brainPinValue ? 1 : 0);
+  const envSecrets = secretsFromEnv(effectiveEnv);
+  const customSecrets = customProviderSecrets(customProviders, effectiveEnv);
+  const brainPinExtra = brainPinValue && !envSecrets.includes(brainPinValue) ? 1 : 0;
+  const secretCount = envSecrets.length + customSecrets.length + brainPinExtra;
   checks.push({
     status: redactionWorks ? "ok" : "fail",
     label: "redaction",
@@ -325,8 +325,8 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   });
 
   const secretValues = [
-    ...secretsFromEnv(effectiveEnv),
-    ...customProviderSecrets(customProviders, effectiveEnv),
+    ...envSecrets,
+    ...customSecrets,
     ...keychainSecrets,
     ...(resolved?.apiKey ? [resolved.apiKey] : []),
     ...(brainPinValue ? [brainPinValue] : []),

@@ -86,7 +86,7 @@ export function resolveBrainConfig(
   try {
     parsed = new URL(rawUrl);
   } catch {
-    throw new ConfigError(`KERN_BRAIN_URL must be a valid URL (got "${rawUrl}")`);
+    throw new ConfigError("KERN_BRAIN_URL must be a valid URL");
   }
   if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
     throw new ConfigError("KERN_BRAIN_URL must start with http:// or https://");
