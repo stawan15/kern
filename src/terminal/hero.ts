@@ -12,39 +12,42 @@ export interface HeroInfo {
 
 const MARGIN = " ".repeat(2);
 
-// 5x7 square-pixel uppercase glyphs (rendered as half-block cells).
+// 7x9 bold square-pixel uppercase glyphs (rendered as half-block cells).
 const PIXEL_FONT: Record<string, readonly string[]> = {
-  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
-  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
-  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
-  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
-  N: ["10001", "11001", "10101", "10101", "10011", "10001", "10001"],
-  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
-  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
+  A: ["..###..", ".#####.", "##...##", "##...##", "#######", "##...##", "##...##", "##...##", "##...##"],
+  E: ["#######", "#######", "##.....", "##.....", "######.", "######.", "##.....", "##.....", "#######"],
+  H: ["##...##", "##...##", "##...##", "##...##", "#######", "#######", "##...##", "##...##", "##...##"],
+  K: ["##...##", "##..##.", "##.##..", "####...", "###....", "####...", "##.##..", "##..##.", "##...##"],
+  N: ["##...##", "###..##", "###..##", "##.#.##", "##.#.##", "##.##.#", "##..###", "##..###", "##...##"],
+  R: ["######.", "##...##", "##...##", "##...##", "######.", "#####..", "##.##..", "##..##.", "##...##"],
+  S: [".#####.", "##...##", "##.....", "##.....", ".#####.", ".....##", ".....##", "##...##", ".#####."],
 };
 
-// 24x14 square-pixel whale: # body, o belly, e eye, . transparent.
-const WHALE: readonly string[] = [
-  "................##..##..",
-  "...............###.###..",
-  "....########...#######..",
-  "..############..######..",
-  ".#############..#####...",
-  "###e###########.#####...",
-  "#####################...",
-  "#####################...",
-  "#####oooooo###########..",
-  "####ooooooooo#########..",
-  ".###ooooooooo########...",
-  "..####ooooooo#######....",
-  "....###############.....",
-  "......###########.......",
+// 20x16 pixel cat: # fur, o cream belly/muzzle, e eye, p pink nose, . transparent.
+const CAT: readonly string[] = [
+  ".###........###.....",
+  "#####......#####....",
+  "#######....#######..",
+  ".##################.",
+  ".##################.",
+  ".##e########e######.",
+  ".#####oooooooo#####.",
+  ".######ooppoo######.",
+  "..####oooooooo####..",
+  ".##################.",
+  ".##################.",
+  ".####oooooooo####...",
+  ".####oooooooo####...",
+  ".####oooooooo####...",
+  ".#####oooooo#####...",
+  "..############......",
 ];
-const WHALE_WIDTH = Math.max(...WHALE.map((row) => row.length));
-const WHALE_BODY: Rgb = [91, 140, 255];
-const WHALE_BODY_TOP: Rgb = [126, 176, 255];
-const WHALE_BELLY: Rgb = [235, 244, 255];
-const WHALE_EYE: Rgb = [32, 52, 132];
+const CAT_WIDTH = Math.max(...CAT.map((row) => row.length));
+const CAT_FUR: Rgb = [255, 166, 102];
+const CAT_FUR_LIGHT: Rgb = [255, 196, 140];
+const CAT_CREAM: Rgb = [255, 244, 224];
+const CAT_EYE: Rgb = [45, 30, 45];
+const CAT_PINK: Rgb = [255, 140, 170];
 
 function clean(value: string): string {
   return sanitizeTerminalText(value).replace(/\s+/g, " ").trim();
@@ -60,12 +63,12 @@ function mix(a: Rgb, b: Rgb, t: number): Rgb {
 }
 
 function pixelWordGrid(word: string): string[] {
-  const rows = ["", "", "", "", "", "", ""];
+  const rows = ["", "", "", "", "", "", "", "", ""];
   let first = true;
   for (const char of word) {
     const glyph = PIXEL_FONT[char];
     if (!glyph) continue;
-    for (let row = 0; row < 7; row++) {
+    for (let row = 0; row < 9; row++) {
       rows[row] += `${first ? "" : "."}${glyph[row]}`;
     }
     first = false;
@@ -92,11 +95,12 @@ function renderPixelGrid(
   return out;
 }
 
-function renderWhale(style: Style): string[] {
-  return renderPixelGrid(WHALE, WHALE_WIDTH, style, (char, y) => {
-    if (char === "#") return y <= 3 ? WHALE_BODY_TOP : WHALE_BODY;
-    if (char === "o") return WHALE_BELLY;
-    if (char === "e") return WHALE_EYE;
+function renderCat(style: Style): string[] {
+  return renderPixelGrid(CAT, CAT_WIDTH, style, (char, y) => {
+    if (char === "#") return y <= 2 ? CAT_FUR_LIGHT : CAT_FUR;
+    if (char === "o") return CAT_CREAM;
+    if (char === "e") return CAT_EYE;
+    if (char === "p") return CAT_PINK;
     return undefined;
   });
 }
@@ -106,8 +110,8 @@ function renderWord(word: string, style: Style, second = false): string[] {
   const grid = pixelWordGrid(word);
   const width = grid[0]?.length ?? 0;
   return renderPixelGrid(grid, width, style, (char, y) => {
-    if (char !== "1") return undefined;
-    const t = second ? 0.55 + (y / 6) * 0.4 : 0.1 + (y / 6) * 0.35;
+    if (char !== "#") return undefined;
+    const t = second ? 0.55 + (y / 8) * 0.4 : (y / 8) * 0.35;
     return mix(brand, accent, t);
   });
 }
@@ -127,7 +131,11 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
   const taglinePlain = "Explore the uncharted!";
 
   const canPixel =
-    style.enabled && style.truecolor && themeHasBackground(style.theme) && width >= 54 && rows >= 12;
+    style.enabled &&
+    style.truecolor &&
+    themeHasBackground(style.theme) &&
+    width >= 55 &&
+    rows >= 13;
   if (!canPixel) {
     const first = truncateToWidth(`KERN ${version} · ${modelPlain}`, Math.max(1, inner - 2));
     return [
@@ -139,18 +147,18 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
     ];
   }
 
-  const full = width >= 69 && rows >= 14;
-  const whale = renderWhale(style);
+  const full = width >= 79 && rows >= 16;
+  const cat = renderCat(style);
   const kern = renderWord("KERN", style, false);
   const harness = full ? renderWord("HARNESS", style, true) : [];
   const rightRows = full ? [...kern, "", ...harness] : kern;
-  const blockHeight = Math.max(whale.length, rightRows.length);
-  const whaleOffset = Math.floor((blockHeight - whale.length) / 2);
+  const blockHeight = Math.max(cat.length, rightRows.length);
+  const catOffset = Math.floor((blockHeight - cat.length) / 2);
   const rightOffset = Math.floor((blockHeight - rightRows.length) / 2);
   const out: string[] = [];
   for (let row = 0; row < blockHeight; row++) {
-    const whaleIndex = row - whaleOffset;
-    const left = whaleIndex >= 0 && whaleIndex < whale.length ? whale[whaleIndex]! : "";
+    const catIndex = row - catOffset;
+    const left = catIndex >= 0 && catIndex < cat.length ? cat[catIndex]! : "";
     const rightIndex = row - rightOffset;
     const right = rightIndex >= 0 && rightIndex < rightRows.length ? rightRows[rightIndex]! : "";
     if (left && right) {
@@ -158,7 +166,7 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
     } else if (left) {
       out.push(`${MARGIN}${left}`);
     } else if (right) {
-      out.push(`${MARGIN}${" ".repeat(WHALE_WIDTH)}  ${right}`);
+      out.push(`${MARGIN}${" ".repeat(CAT_WIDTH)}  ${right}`);
     } else {
       out.push("");
     }

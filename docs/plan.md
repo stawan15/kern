@@ -98,7 +98,7 @@ src/terminal/
   style.ts                 theme palettes (pink-night, sky-day, minimal), NO_COLOR aware
   commands.ts              TUI slash-command registry and completion
   layout.ts                shared Sakura chrome/menu viewport calculations
-  hero.ts                  responsive pixel-whale/KERN HARNESS startup hero
+  hero.ts                  responsive pixel-cat/KERN HARNESS startup hero
   sakura.ts                Sakura (pink-night/sky-day) frame renderer
   diff-view.ts             side-by-side/unified tool diff renderer
   transcript.ts            line-based clean markdown/answer renderer
@@ -263,7 +263,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   original `minimal` editor theme still available
   (`src/terminal/tui.ts`):
   - sakura themes (`pink-night` default, `sky-day` light): one-line top bar
-    (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel whale +
+    (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel cat +
     `KERN HARNESS` hero with model/effort, cwd, tip and tagline, compact
     fallback on narrow/short terminals; `minimal` keeps the compact header,
     thin hairline rules and sage/slate palette. Optional compact OpenCode Go

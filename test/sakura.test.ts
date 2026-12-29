@@ -126,7 +126,7 @@ test("theme parser, labels and palette switching", () => {
   expect(style.pixel([7, 8, 9], [7, 8, 9])).toBe("\x1b[38;2;7;8;9m█\x1b[0m");
 });
 
-test("hero renders responsive pixel whale and KERN HARNESS blocks without overflow", () => {
+test("hero renders responsive pixel cat and readable KERN HARNESS blocks without overflow", () => {
   const pixelStyle = createStyle(true, true, "pink-night");
   const full = renderHeroLines(heroInfo, 100, pixelStyle, 40);
   const fullPlain = stripAnsi(full.join("\n"));
@@ -135,8 +135,10 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(fullPlain).toContain("/Users/you/kern");
   expect(fullPlain).toContain("Tip: type /help");
   expect(fullPlain).toMatch(/[▀▄█]/);
-  expect(full.join("\n")).toContain("38;2;91;140;255");
-  expect(full.join("\n")).toContain("38;2;235;244;255");
+  expect(full.join("\n")).toContain("38;2;255;166;102");
+  expect(full.join("\n")).toContain("38;2;255;196;140");
+  expect(full.join("\n")).toContain("38;2;255;244;224");
+  expect(full.join("\n")).toContain("255;140;170");
   expect(full.join("\n")).toContain("38;2;255;121;188");
   for (const line of full) expect(displayWidth(line)).toBeLessThanOrEqual(100);
 
@@ -170,21 +172,22 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
     .join("\n");
   expect(day).toContain("38;2;45;94;197");
 
-  // Exact breakpoints: width 54/69 and available rows 12/14.
-  expect(stripAnsi(renderHeroLines(heroInfo, 53, pixelStyle, 40).join("\n"))).toContain(
+  // Exact breakpoints: medium at width 55/rows 13, full at width 79/rows 16.
+  expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 40).join("\n"))).toContain(
     `KERN ${VERSION}`,
   );
-  expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 12).join("\n"))).toMatch(
+  expect(stripAnsi(renderHeroLines(heroInfo, 55, pixelStyle, 13).join("\n"))).toMatch(
     /[▀▄█]/,
   );
-  expect(stripAnsi(renderHeroLines(heroInfo, 69, pixelStyle, 13).join("\n"))).not.toContain(
-    "HARNESS",
-  );
-  const fullAtBreakpoint = renderHeroLines(heroInfo, 69, pixelStyle, 14);
+  const mediumWidth = renderHeroLines(heroInfo, 78, pixelStyle, 40);
+  const fullAtBreakpoint = renderHeroLines(heroInfo, 79, pixelStyle, 16);
+  expect(fullAtBreakpoint.length).toBeGreaterThan(mediumWidth.length);
+  for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(79);
+  const mediumRows = renderHeroLines(heroInfo, 100, pixelStyle, 15);
+  expect(full.length).toBeGreaterThan(mediumRows.length);
   expect(fullAtBreakpoint.length).toBeGreaterThan(
-    renderHeroLines(heroInfo, 69, pixelStyle, 13).length,
+    renderHeroLines(heroInfo, 79, pixelStyle, 15).length,
   );
-  for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(69);
 
   // 16-color/plain fallback never emits half-block art, and minimal (no bg) stays compact.
   const sixteen = createStyle(true, false, "pink-night");
