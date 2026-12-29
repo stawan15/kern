@@ -68,7 +68,7 @@ test("landing page install command is safe, complete and targets the public rele
   expect(decoded).toContain('script=$(mktemp "${TMPDIR:-/tmp}/kern-install.XXXXXX") || exit 1');
   expect(decoded).toContain("trap 'rm -f \"$script\"' EXIT HUP INT TERM");
   expect(decoded).toContain('-o "$script" && sh "$script"');
-  expect(decoded).toContain("https://github.com/stawan15/kern/releases/tag/v0.1.0");
+  expect(decoded).toContain(`https://github.com/stawan15/kern/releases/tag/v${VERSION}`);
   expect(decoded).toContain("KERN_INSTALL_DIR");
   expect(decoded).toContain("OPENCODE_API_KEY");
   // Visible quick-install, hidden CTA copy source, and README command stay in sync.
@@ -277,7 +277,13 @@ test("landing page claims stay in sync with Kern sources and benchmark artifacts
   const maxMedian = Math.max(...medians);
   expect(decoded).toContain(`${minMedian}–${maxMedian}<span> ms</span>`);
   const expectedVersion = `v${VERSION}`;
-  const htmlVersions = [...html.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map((match) => match[0]);
+  const htmlWithoutBenchmarkPaths = html.replace(
+    /benchmarks\/results\/2026-12-27-v\d+\.\d+\.\d+/g,
+    "benchmarks/results/...",
+  );
+  const htmlVersions = [...htmlWithoutBenchmarkPaths.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map(
+    (match) => match[0],
+  );
   expect(htmlVersions.length).toBeGreaterThan(0);
   for (const version of htmlVersions) expect(version).toBe(expectedVersion);
   const ogVersions = [...ogSvg.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map((match) => match[0]);

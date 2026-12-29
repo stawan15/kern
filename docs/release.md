@@ -39,7 +39,7 @@ This writes to `dist/release/` (gitignored):
 Preview notes extracted from `CHANGELOG.md`:
 
 ```sh
-bun scripts/release-notes.ts v0.1.0
+bun scripts/release-notes.ts v0.2.0
 ```
 
 Verify checksums from inside `dist/release/`:

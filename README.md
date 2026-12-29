@@ -41,7 +41,7 @@ Or from a clone of the repository:
 
 ```sh
 ./scripts/install.sh            # install the latest release
-./scripts/install.sh v0.1.0     # or a specific version (0.1.0 also works)
+./scripts/install.sh v0.2.0     # or a specific version (0.2.0 also works)
 ```
 
 For a fork, or a private mirror, set `KERN_REPO=<owner>/kern`. Private
@@ -60,7 +60,7 @@ and `SHA256SUMS` (using authenticated `gh` when available with a `curl`
 fallback), verifies the SHA-256 checksum, smoke-tests the downloaded binary
 against the requested version, then atomically installs `kern` into
 `~/.local/bin` (override with `KERN_INSTALL_DIR=/path`), and prints a PATH hint
-if needed. Pass a version as the first argument or via `KERN_VERSION=v0.1.0`;
+if needed. Pass a version as the first argument or via `KERN_VERSION=v0.2.0`;
 use `KERN_REPO=<owner>/kern` for fork clones. Versions must be
 `vMAJOR.MINOR.PATCH` (or bare `MAJOR.MINOR.PATCH`). Windows uses the manual
 steps below.
@@ -595,7 +595,7 @@ Terminal), with a 16-color fallback. `NO_COLOR` and `TERM=dumb` disable styling.
 plain scrollback UI automatically; pass `--no-tui` to force it.
 
 ```text
-  >_ kern 0.1.0
+  >_ kern 0.2.0
   opencode-go/deepseek-v4.1-flash · auto · /Users/you/kern
 
   > add a --json flag to the CLI
@@ -648,7 +648,7 @@ tagline, model, mode and workspace; tool calls get one aligned line each, and
 every turn ends with a quiet receipt:
 
 ```text
-  >_  kern 0.1.0
+  >_  kern 0.2.0
       terminal coding harness
 
       model  opencode-go/deepseek-v4.1-flash

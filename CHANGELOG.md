@@ -4,7 +4,10 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.2.0] - 2026-12-29
+
+Kern 0.2.0 is the minimal-editor, updater, Second Brain and harness-efficiency
+release.
 
 ### Added
 
@@ -13,6 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   bounded concurrent batches with deterministic ordering; `read` normalizes
   CRLF for display and `edit` matches CRLF/LF files transparently (preserving
   the file's line endings); tool guidance points to the fast grep modes.
+- Opt-in Second Brain recall: `--brain` / `KERN_BRAIN=1` enables a loopback-safe
+  client (`src/brain.ts`) with PIN/cookie handling (PIN redacted and stripped
+  from bash), `/brain [query|recent|status]` in the TUI and scrollback REPL, a
+  read-only `brain_search` tool allowed in plan mode, and `--doctor`
+  connectivity/PIN-permission checks.
 - Self-update support for compiled binaries: `kern --update` and
   `/update` resolve the latest GitHub release, verify `SHA256SUMS`, smoke-test
   the staged binary and atomically replace the executable; opt-in startup
@@ -79,6 +87,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - Made the GitHub repository public and documented the curl one-command
   installer; release assets and the raw install script are downloadable without
   authentication.
+
+### Validation notes
+
+- Automated tests cover providers, tools, TUI/REPL flows, self-update, Second
+  Brain client security and release scripts with mock servers/fake runners;
+  live provider calls, live Second Brain requests and OS keychain checks remain
+  manual release-checklist items.
+- Push/PR CI runs Ubuntu and Windows; macOS checks use the manual
+  `macOS (manual)` workflow because GitHub-hosted macOS runners were
+  capacity-limited. macOS release binaries are cross-compiled on Ubuntu and
+  smoke-tested manually on matching hardware.
+- The compiled v0.2.0 binary verifies `kern --update` and `/update` against the
+  published GitHub release; source runs report that self-update requires the
+  compiled binary.
 
 ## [0.1.0] - 2026-12-27
 
@@ -147,4 +169,4 @@ First v0.1.0 release of Kern, a small, clean coding harness for the terminal.
   not executed by CI.
 - GitHub repository visibility is a release-time decision; if the repository
   remains private, release downloads follow repository access permissions.
-  (Superseded: the repository is now public; see Unreleased.)
+  (Superseded: the repository is now public; see 0.2.0.)
