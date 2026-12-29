@@ -106,39 +106,12 @@ export const grepTool: Tool = {
     const target = await resolveWorkspacePath(ctx.cwd, inputPath);
     const stat = await fs.stat(target);
 
-    const filesToScan: FileEntry[] = [];
     let skippedSensitive = 0;
-
-    if (stat.isFile()) {
-      const rel = relativeToSearchRoot(root, target);
-      assertPathAllowed(rel, ctx, "grep");
-      const relSearch = path.posix.basename(rel);
-      if (!glob || glob.match(relSearch)) filesToScan.push({ full: target, rel });
-    } else if (stat.isDirectory()) {
-      if (!ctx.allowSensitive) {
-        const relTarget = relativeToSearchRoot(root, target);
-        if (relTarget && isSensitivePath(relTarget)) assertPathAllowed(relTarget, ctx, "grep");
-      }
-      await walkFiles(
-        root,
-        target,
-        (file) => {
-          if (ctx.signal?.aborted) throw new Error("aborted");
-          const relSearch = relativeToSearchRoot(target, file.full);
-          if (glob && !glob.match(relSearch)) return;
-          if (!ctx.allowSensitive && isSensitivePath(file.rel)) {
-            skippedSensitive++;
-            return;
-          }
-          filesToScan.push({ full: file.full, rel: file.rel });
-        },
-        ctx.signal,
-      );
-    } else {
-      throw new Error(`not a file or directory: ${inputPath}`);
-    }
-
     let scannedFiles = 0;
+    let matchedFiles = 0;
+    const entries: string[] = [];
+    let truncated = false;
+
     const scanFile = async (entry: FileEntry, lineCap?: number): Promise<FileScan | null> => {
       if (ctx.signal?.aborted) throw new Error("aborted");
       let fileStat;
@@ -174,11 +147,6 @@ export const grepTool: Tool = {
             line: index + 1,
             text: truncate(sanitizeTerminalText(line), MAX_LINE_CHARS),
           });
-          if (lineCap !== undefined && found.length > lineCap) {
-            // unreachable (guarded above), kept for clarity
-            capped = true;
-            break;
-          }
         } else if (mode === "files") {
           break;
         }
@@ -186,41 +154,29 @@ export const grepTool: Tool = {
       return { rel: entry.rel, lines: found, matchCount, capped };
     };
 
-    const entries: string[] = [];
-    let truncated = false;
-    for (
-      let batchStart = 0;
-      batchStart < filesToScan.length && !truncated;
-      batchStart += READ_CONCURRENCY
-    ) {
+    const processBatch = async (batch: FileEntry[]): Promise<void> => {
+      if (batch.length === 0 || truncated) return;
       if (ctx.signal?.aborted) throw new Error("aborted");
-      const batch = filesToScan.slice(batchStart, batchStart + READ_CONCURRENCY);
       const remaining = Math.max(0, maxResults - entries.length);
       const lineCap = mode === "content" ? remaining + 1 : undefined;
-      const results = await Promise.all(
-        batch.map(async (entry) => {
-          try {
-            return await scanFile(entry, lineCap);
-          } catch (error) {
-            if (error instanceof Error && error.message === "aborted") throw error;
-            return null;
-          }
-        }),
-      );
+      const results = await Promise.all(batch.map((entry) => scanFile(entry, lineCap)));
       for (const result of results) {
         if (!result || result.matchCount === 0) continue;
         if (mode === "content") {
+          let contributed = false;
           for (const match of result.lines) {
             if (entries.length >= maxResults) {
               truncated = true;
               break;
             }
             entries.push(`${result.rel}:${match.line}: ${match.text}`);
+            contributed = true;
           }
-          if (result.capped || (entries.length >= maxResults && result.lines.length > 0)) {
-            // If the file had more lines than fit, or we hit the cap, only mark
-            // truncated when there is at least one match left over.
-            if (result.capped) truncated = true;
+          if (contributed) matchedFiles++;
+          if (truncated) break;
+          if (result.capped) {
+            truncated = true;
+            break;
           }
         } else if (mode === "files") {
           if (entries.length >= maxResults) {
@@ -228,22 +184,55 @@ export const grepTool: Tool = {
             break;
           }
           entries.push(result.rel);
+          matchedFiles++;
         } else {
           if (entries.length >= maxResults) {
             truncated = true;
             break;
           }
           entries.push(`${result.rel}: ${result.matchCount}`);
+          matchedFiles++;
         }
-        if (truncated) break;
       }
-    }
+    };
 
-    // Detect overflow when content mode reached exactly the cap but the last
-    // scanned file itself had more matches than returned.
-    if (!truncated && mode === "content" && entries.length >= maxResults) {
-      // lineCap was remaining+1 so capped is set when at least one extra match
-      // existed in the same file; no further check needed here.
+    if (stat.isFile()) {
+      const rel = relativeToSearchRoot(root, target);
+      assertPathAllowed(rel, ctx, "grep");
+      const relSearch = path.posix.basename(rel);
+      if (!glob || glob.match(relSearch)) {
+        await processBatch([{ full: target, rel }]);
+      }
+    } else if (stat.isDirectory()) {
+      if (!ctx.allowSensitive) {
+        const relTarget = relativeToSearchRoot(root, target);
+        if (relTarget && isSensitivePath(relTarget)) assertPathAllowed(relTarget, ctx, "grep");
+      }
+      let pending: FileEntry[] = [];
+      await walkFiles(
+        root,
+        target,
+        async (file) => {
+          if (ctx.signal?.aborted) throw new Error("aborted");
+          const relSearch = relativeToSearchRoot(target, file.full);
+          if (glob && !glob.match(relSearch)) return;
+          if (!ctx.allowSensitive && isSensitivePath(file.rel)) {
+            skippedSensitive++;
+            return;
+          }
+          pending.push({ full: file.full, rel: file.rel });
+          if (pending.length >= READ_CONCURRENCY) {
+            const batch = pending;
+            pending = [];
+            await processBatch(batch);
+            if (truncated) return false;
+          }
+        },
+        ctx.signal,
+      );
+      if (!truncated) await processBatch(pending);
+    } else {
+      throw new Error(`not a file or directory: ${inputPath}`);
     }
 
     const notes: string[] = [];
@@ -266,7 +255,7 @@ export const grepTool: Tool = {
       meta: {
         mode,
         matches: entries.length,
-        files: entries.length,
+        files: matchedFiles,
         scanned: scannedFiles,
         truncated,
         skippedSensitive,

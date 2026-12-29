@@ -85,7 +85,7 @@ export function describeTool(
     const mode = result.meta?.mode;
     detail =
       mode === "files" || mode === "count"
-        ? `${String(result.meta?.matches ?? 0)} files`
+        ? `${String(result.meta?.files ?? 0)} files`
         : `${String(result.meta?.matches ?? 0)} matches`;
   } else if (name === "glob") {
     detail = `${String(result.meta?.shown ?? 0)} files`;

@@ -177,6 +177,55 @@ describe("read / write / edit tools", () => {
     expect(await fs.readFile(path.join(workspace, "unix.txt"), "utf8")).toBe("one\nTWO\n");
   });
 
+  test("edit preserves file EOL for multiline replacements and avoids splitting CRLF pairs", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "single.txt"), "a\r\nb\r\n");
+    const crlfMulti = await executeTool(
+      "edit",
+      { path: "single.txt", old_string: "b", new_string: "b\nc" },
+      ctx,
+    );
+    expect(crlfMulti.isError).toBeFalsy();
+    expect(crlfMulti.content).toContain("Matched CRLF line endings");
+    expect(await fs.readFile(path.join(workspace, "single.txt"), "utf8")).toBe("a\r\nb\r\nc\r\n");
+
+    await fs.writeFile(path.join(workspace, "unix-single.txt"), "a\nb\n");
+    const lfMulti = await executeTool(
+      "edit",
+      { path: "unix-single.txt", old_string: "b", new_string: "b\r\nc" },
+      ctx,
+    );
+    expect(lfMulti.isError).toBeFalsy();
+    expect(lfMulti.content).toContain("Matched LF line endings");
+    expect(await fs.readFile(path.join(workspace, "unix-single.txt"), "utf8")).toBe("a\nb\nc\n");
+
+    await fs.writeFile(path.join(workspace, "pair.txt"), "a\r\nb\r\n");
+    const pairEdit = await executeTool(
+      "edit",
+      { path: "pair.txt", old_string: "\nb", new_string: "c" },
+      ctx,
+    );
+    expect(pairEdit.isError).toBeFalsy();
+    expect(await fs.readFile(path.join(workspace, "pair.txt"), "utf8")).toBe("ac\r\n");
+
+    await fs.writeFile(path.join(workspace, "mixed.txt"), "a\nb\r\na\r\nb\n");
+    const duplicate = await executeTool(
+      "edit",
+      { path: "mixed.txt", old_string: "a\nb", new_string: "x" },
+      ctx,
+    );
+    expect(duplicate.isError).toBe(true);
+    expect(duplicate.content).toContain("occurs 2 times");
+    const all = await executeTool(
+      "edit",
+      { path: "mixed.txt", old_string: "a\nb", new_string: "x", replace_all: true },
+      ctx,
+    );
+    expect(all.isError).toBeFalsy();
+    expect(all.meta).toMatchObject({ replaced: 2 });
+    expect(await fs.readFile(path.join(workspace, "mixed.txt"), "utf8")).toBe("x\r\nx\n");
+  });
+
   test("read lists directories sorted, paged and skips sensitive entries", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     await fs.writeFile(path.join(workspace, "b.txt"), "b");
@@ -1194,6 +1243,40 @@ describe("grep and glob search tools", () => {
     expect(scoped.content).toBe("src/a.ts: 2");
     expect((await executeTool("grep", { pattern: "alpha", mode: "bad" }, ctx)).isError).toBe(true);
     expect((await executeTool("grep", { pattern: "alpha", mode: 1 }, ctx)).isError).toBe(true);
+  });
+
+  test("grep handles exact caps without false truncation across batches", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const content = await executeTool("grep", { pattern: "alpha", max_results: 4 }, ctx);
+    expect(content.isError).toBeFalsy();
+    expect(content.meta).toMatchObject({ mode: "content", matches: 4, files: 3, truncated: false });
+    expect(content.content).not.toContain("stopped after");
+
+    const over = await executeTool("grep", { pattern: "alpha", max_results: 3 }, ctx);
+    expect(over.meta).toMatchObject({ mode: "content", matches: 3, files: 2, truncated: true });
+    expect(over.content).toContain("... stopped after 3 matches");
+
+    const dir = path.join(workspace, "batchcap");
+    await fs.mkdir(dir);
+    for (let i = 0; i < 12; i++) {
+      await fs.writeFile(
+        path.join(dir, `file-${String(i).padStart(2, "0")}.txt`),
+        `hit\nsecond hit\n`,
+      );
+    }
+    const exactFiles = await executeTool(
+      "grep",
+      { pattern: "hit", path: "batchcap", mode: "files", max_results: 12 },
+      ctx,
+    );
+    expect(exactFiles.meta).toMatchObject({ matches: 12, files: 12, truncated: false });
+    const cappedContent = await executeTool(
+      "grep",
+      { pattern: "hit", path: "batchcap", mode: "content", max_results: 5 },
+      ctx,
+    );
+    expect(cappedContent.content.split("\n").filter((line) => line.startsWith("batchcap/"))).toHaveLength(5);
+    expect(cappedContent.meta).toMatchObject({ matches: 5, files: 3, truncated: true });
   });
 
   test("grep scans large batches in deterministic order", async () => {
