@@ -208,8 +208,9 @@ Tools (six core + optional brain_search + TUI question):
    relative `workdir`); configurable timeout (default 30s); output capped
    (lines/bytes); returns exit code and output; optional opt-in sandbox wrapper.
 5. **grep** — regex line search (or literal text with `literal: true`) with
-   `path`, `glob`, `ignore_case`, `max_results`; sensitive-path and result cap
-   notes reported; binary content skipped.
+   `path`, `glob`, `ignore_case`, `mode` (`content`/`files`/`count`),
+   `max_results`; bounded concurrent file reads preserve deterministic order;
+   sensitive-path and result cap notes reported; binary content skipped.
 6. **glob** — sorted workspace file matching with `path` and `limit`; matches
    file names without reading contents.
 7. **brain_search** — opt-in read-only recall from the local Second Brain API

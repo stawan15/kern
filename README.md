@@ -706,19 +706,22 @@ get recommendations instead of unrequested edits or mutating commands.
 
 Tools:
 
-- `read` — read a UTF-8 file inside the workspace (numbered lines) or list a
-  directory, with optional `offset` and `limit`; output is capped and sensitive
-  directory entries are skipped by default.
+- `read` — read a UTF-8 file inside the workspace (numbered lines, CRLF
+  normalized for display) or list a directory, with optional `offset` and
+  `limit`; output is capped and sensitive directory entries are skipped by
+  default.
 - `write` — create or replace a file inside the workspace; creates parent
   directories.
-- `edit` — exact string replacement; fails when the old text is missing or
-  ambiguous unless `replace_all` is true.
+- `edit` — exact string replacement; matches CRLF/LF line endings transparently,
+  and fails when the old text is missing or ambiguous unless `replace_all` is
+  true.
 - `bash` — run a command through the system shell (`/bin/sh` on macOS/Linux,
   `cmd.exe` on Windows) in the workspace root with a timeout (default 30s, max
   300s), capped output and an optional workspace-relative `workdir`.
 - `grep` — line-by-line JavaScript regex search with optional `path`, `glob`,
-  `ignore_case`, `literal` (plain-text match) and `max_results`; returns
-  `path:line: text` matches.
+  `ignore_case`, `literal` (plain-text match), `mode` (`content` returns
+  `path:line: text`; `files` lists matching paths; `count` reports matches per
+  file) and `max_results`; searches files concurrently in deterministic order.
 - `glob` — sorted workspace file matching with optional `path` and `limit`;
   returns paths relative to the workspace root.
 - `brain_search` — opt-in read-only recall from the local Second Brain API

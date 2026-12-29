@@ -61,7 +61,7 @@ export function buildSystemPrompt(opts: {
     "Prefer edit for existing files and write for new files. If a tool fails, read the error and adjust. Never claim a result you did not observe.",
     "",
     "Tool use:",
-    "- Locate with grep/glob first, then read only the relevant files or line ranges. Batch independent searches and reads in one response when possible.",
+    "- Locate with grep/glob first, then read only the relevant files or line ranges. Batch independent searches and reads in one response when possible. Use grep mode=files for a path list or mode=count for per-file counts before fetching full content.",
     "- Read a file before editing it. Use edit for focused changes and write for new files or full rewrites; keep changes minimal.",
     "- Use bash for tests, builds, git and commands, not for reading or editing files that dedicated tools cover better. Pass timeout_ms for commands that may take longer than 30 seconds.",
     "- Keep paths relative to the workspace. After code changes, run the most relevant tests or checks and report what you actually observed.",

@@ -104,6 +104,7 @@ test("landing page is self-contained and makes no third-party runtime requests",
   expect(html).not.toMatch(/plus opt-in quota|never written to disk/i);
   expect(html).toContain("--auto-update");
   expect(html).toContain("--update");
+  expect(html).toContain("--brain");
 
   const localRefs = [
     ...[...html.matchAll(/(?:href|src)="(\.\/[^"#?]+)"/g)].map((match) => match[1]!),
