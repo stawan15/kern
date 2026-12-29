@@ -9,7 +9,7 @@
       <path d="M27 31 H36" stroke="#b3d4c2"/>
     </g>
     <text x="58" y="30" fill="#151613" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="30" font-weight="600" letter-spacing="-1.2">kern</text>
-    <text x="142" y="29" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.3.2</text>
+    <text x="142" y="29" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.4.0</text>
   </g>
 
   <!-- Headline -->
@@ -18,7 +18,7 @@
   <text x="74" y="368" fill="#3d403b" font-family="-apple-system, BlinkMacSystemFont, 'Helvetica Neue', Arial, sans-serif" font-size="20">A small, clean coding harness for the terminal.</text>
 
   <!-- Meta -->
-  <text x="74" y="530" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.3.2 · macOS / Linux / Windows · 0 telemetry</text>
+  <text x="74" y="530" fill="#626760" font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace" font-size="13">v0.4.0 · macOS / Linux / Windows · 0 telemetry</text>
 
   <!-- Terminal panel -->
   <g transform="translate(660 120)">

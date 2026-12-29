@@ -4,16 +4,35 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-29
+
+Kern 0.4.0 adds a system-following default theme and hardens local appearance probing.
 
 ### Added
 
 - System-following default theme: `auto` (new default) detects OS dark/light
-  appearance locally (macOS defaults, Windows registry, GNOME gsettings,
-  COLORFGBG fallback; `KERN_SYSTEM_THEME=dark|light` override) and resolves to
-  `pink-night` for dark or `sky-day` for light. `/theme auto` persists the
-  choice, `--theme auto` overrides one run, and auto re-resolves on terminal
-  resize; no network calls are made for detection.
+  appearance locally (macOS `/usr/bin/defaults`, Windows registry via
+  `System32/reg.exe`, GNOME `gsettings` supporting NixOS/Guix paths, and a
+  `COLORFGBG` 0-15 fallback; `KERN_SYSTEM_THEME=dark|light` override) and
+  resolves to `pink-night` for dark or `sky-day` for light. Probes use a
+  minimal sanitized environment (no provider/secret env vars), `windowsHide`,
+  are skipped for headless and uncolored unattended runs, and make no network
+  calls. `/theme auto` persists the choice, `--theme auto` overrides one run,
+  and auto re-resolves via a debounced check on terminal resize; saved
+  preferences stay compatible and explicit themes never auto-switch.
+
+### Validation notes
+
+- Automated tests cover platform output parsers, sanitized probe env,
+  gsettings path resolution, startup probe-skip logic, runtime theme hooks,
+  save-failure sync, debounced resize scheduler/latest-choice handling, and
+  CLI/REPL/TUI theme commands.
+- Manual PTY smoke checks cover `KERN_SYSTEM_THEME=dark|light` auto resolution
+  (pink-night/sky-day backgrounds and labels), `/theme auto` persistence and
+  restart resolution.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.4.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.4.0 with SHA-256 verification.
 
 ## [0.3.2] - 2026-12-29
 
