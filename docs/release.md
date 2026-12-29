@@ -41,7 +41,7 @@ This writes to `dist/release/` (gitignored):
 Preview notes extracted from `CHANGELOG.md`:
 
 ```sh
-bun scripts/release-notes.ts v0.6.0
+bun scripts/release-notes.ts v0.7.0
 ```
 
 Verify checksums from inside `dist/release/`:
@@ -121,8 +121,8 @@ Record results in the release notes when signing off:
 
 5. Verify the README one-command installer (unauthenticated for a public
    repository), plus download/checksum/`--version` from the published release.
-   Verify the compiled v0.6.0 binary reports up to date via `kern --update`
-   (and `/update`), and that a prior compiled binary installs v0.6.0 with
+   Verify the compiled v0.7.0 binary reports up to date via `kern --update`
+   (and `/update`), and that a prior compiled binary installs v0.7.0 with
    SHA-256 verification.
 6. Record any platform smoke-test caveats (for example keychain live tests) in
    the release notes.
