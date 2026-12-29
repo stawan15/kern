@@ -99,8 +99,11 @@ utilities-terminal` so it appears in the app launcher (`Super + Space`). Set
   (cd packaging/omarchy/kern && makepkg -si)
   ```
 
-  To publish in Omarchy's curated package repository, copy the generated
-  `kern` folder into the `omacom/omarchy-pkgs` repository at
+  Pass `KERN_SHA256SUMS=dist/release/SHA256SUMS` with an explicit version to
+  generate from local artifacts instead of downloading release checksums
+  (`latest` requires the network lookup; `KERN_REPO` overrides the repo for
+  forks). To publish in Omarchy's curated package repository, copy the
+  generated `kern` folder into the `omacom/omarchy-pkgs` repository at
   `pkgbuilds/kern/` and open a PR there (after acceptance, install with
   `omarchy pkg add kern` and updates arrive with `omarchy update`). Omarchy's
   built-in agents panel/default-agent list is curated upstream; local install

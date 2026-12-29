@@ -280,6 +280,32 @@ exit 1
     );
     expect(customUrlFailed.status).not.toBe(0);
     expect(customUrlFailed.stderr).toContain("SHA256SUMS file not found");
+
+    const latestOut = path.join(root, "latest-local");
+    const latestWithLocal = spawnSync("sh", [script], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        KERN_SHA256SUMS: localSums,
+        KERN_OMARCHY_PKG_OUT: latestOut,
+      },
+    });
+    expect(latestWithLocal.status).not.toBe(0);
+    expect(latestWithLocal.stderr).toContain("pass an explicit version when using KERN_SHA256SUMS");
+    expect(existsSync(latestOut)).toBe(false);
+
+    const newlineOut = path.join(root, "newline-repo");
+    const newlineRepo = spawnSync("sh", [script, "v0.1.0", newlineOut], {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        KERN_REPO: "owner/repo\nsecond",
+        KERN_SHA256SUMS: localSums,
+      },
+    });
+    expect(newlineRepo.status).not.toBe(0);
+    expect(newlineRepo.stderr).toContain("KERN_REPO must be owner/repo");
+    expect(existsSync(newlineOut)).toBe(false);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

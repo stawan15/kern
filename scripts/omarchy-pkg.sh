@@ -58,6 +58,9 @@ hash_file() {
   fi
 }
 
+if [ "$(printf '%s' "$REPO" | tr -d '\r\n')" != "$REPO" ]; then
+  fail "KERN_REPO must be owner/repo (letters, digits, ., _, - only)"
+fi
 printf '%s' "$REPO" | grep -Eq '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' ||
   fail "KERN_REPO must be owner/repo (letters, digits, ., _, - only)"
 if [ -z "${KERN_SHA256SUMS:-}" ]; then
@@ -67,7 +70,12 @@ fi
 [ -f "$ROOT_DIR/assets/logo-mark.png" ] || fail "icon not found at $ROOT_DIR/assets/logo-mark.png"
 
 case "$VERSION" in
-  latest) tag="" ;;
+  latest)
+    if [ -n "${KERN_SHA256SUMS:-}" ]; then
+      fail "pass an explicit version when using KERN_SHA256SUMS (for example: scripts/omarchy-pkg.sh v1.2.3 ...)"
+    fi
+    tag=""
+    ;;
   v*) tag="$VERSION" ;;
   [0-9]*) tag="v$VERSION" ;;
   *) fail "invalid version: $VERSION (use latest, v1.2.3, or 1.2.3)" ;;
