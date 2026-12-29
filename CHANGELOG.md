@@ -4,7 +4,9 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.1] - 2026-12-30
+
+Kern 0.5.1 simplifies first-run provider setup and cleans up the minimal provider list.
 
 ### Changed
 
@@ -12,8 +14,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   menu. It shows a single muted setup hint and placeholder; pressing Enter or
   `/provider` opens a borderless minimal provider list (providers first,
   aligned name/model columns, no repeated `(enter API key)` text, `+ Add
-  provider` last). Esc closes the menu back to the setup prompt; typed prompts
-  before connecting show a concise error instead of opening the menu.
+  provider` last). Esc or Ctrl-C closes the menu back to the setup prompt;
+  typed prompts before connecting show a concise error instead of opening the
+  menu. `--provider`/`KERN_PROVIDER` preselection is honored, direct
+  `/provider <name>` switches clear setup mode, and long provider names are
+  truncated safely with the current marker preserved.
+
+### Validation notes
+
+- Automated tests cover setup provider preselection/fallback, borderless list
+  layout/name truncation, setup prompt/messages, provider commands and
+  existing TUI/diff behavior (488 tests / 6400 expects).
+- Manual PTY smoke checks cover clean no-provider startup, Enter/Esc/Ctrl-C
+  setup list behavior, `/provider` opening, `--provider` preselection,
+  keyless `/provider ollama` clearing setup mode, and clean exit.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.5.1 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.5.1 with SHA-256 verification.
 
 ## [0.5.0] - 2026-12-29
 
