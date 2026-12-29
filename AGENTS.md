@@ -25,9 +25,11 @@ honest. This repository follows the workflow:
 - **Privacy:** no telemetry or hidden network calls. Outbound requests are the
   user-configured model provider, the opt-out OpenCode Go quota lookup
   (`--no-usage`/`KERN_USAGE=0`), explicit model-list requests (Fetch models,
-  `/model`, `--doctor`), and updates only via explicit `--update` / `/update`
-  or opt-in `--auto-update` (default off, saved in config; GitHub releases with
-  SHA-256 verification). API keys come from
+  `/model`, `--doctor`), the explicit opt-in local Second Brain API
+  (`--brain`/`KERN_BRAIN=1`; loopback only unless `KERN_BRAIN_ALLOW_REMOTE=1`;
+  PIN never logged or written), and updates only via explicit `--update` /
+  `/update` or opt-in `--auto-update` (default off, saved in config; GitHub
+  releases with SHA-256 verification). API keys come from
   environment variables, session-only menu entry, or the opt-in OS keychain
   (`--keychain`); they are never written to Kern config, session/export files,
   or logs. Sessions and exports are written 0600 and keys are redacted. Bash

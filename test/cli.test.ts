@@ -225,7 +225,10 @@ describe("CLI", () => {
     expect(help.stdout).toContain("--keychain");
     expect(help.stdout).toContain("TUI commands: /help, /provider");
     expect(help.stdout).toContain("/export [path]");
-    expect(help.stdout).toContain("Scrollback commands:");
+    expect(help.stdout).toContain("\nScrollback commands:");
+    expect(help.stdout).toContain("\nEnd a line with");
+    expect(help.stdout).toContain("\nTUI commands:");
+    expect(help.stdout).toContain("--brain");
     expect(help.stdout).not.toMatch(/[^\x20-\x7e\n]/);
     const commandTokens = (section: string) =>
       [
@@ -249,6 +252,7 @@ describe("CLI", () => {
     const scrollbackTokens = commandTokens(scrollbackSection);
     expect(new Set(scrollbackTokens).size).toBe(scrollbackTokens.length);
     expect(scrollbackTokens.sort()).toEqual([
+      "/brain",
       "/clear",
       "/compact",
       "/diff",

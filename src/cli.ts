@@ -4,6 +4,7 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
+import { createBrainClient, loadBrainPin, type BrainClient } from "./brain.ts";
 import {
   createModelFetcher,
   createProviderModelFetcher,
@@ -49,6 +50,7 @@ export interface CliRuntimeFactoryOptions {
   env?: Record<string, string | undefined>;
   modelCatalog?: ModelCatalog;
   keychainSave?: (envName: string, secret: string) => void;
+  brainClient?: BrainClient;
 }
 
 export interface CliRuntimeHandle {
@@ -81,6 +83,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
     noSession: cfg.noSession,
     allowSensitive: cfg.allowSensitive,
     bashSandbox: cfg.bashSandbox,
+    ...(opts.brainClient ? { brain: opts.brainClient } : {}),
     ...(cfg.effort ? { effort: cfg.effort } : {}),
     listProviders: () =>
       listProviderChoices({
@@ -316,6 +319,14 @@ export async function main(argv: string[]): Promise<number> {
     const cfg = buildRuntimeConfig(options, runtimeEnv, process.cwd(), {
       allowUnconfigured: wantsTui,
     });
+    let brainPin = "";
+    if (cfg.brain) {
+      const pin = await loadBrainPin(cfg.brain);
+      if (pin) {
+        brainPin = pin;
+        cfg.brain = { ...cfg.brain, pin };
+      }
+    }
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
     const provider = createProvider(cfg.provider);
     const store = new SessionStore(cfg.configDir);
@@ -323,6 +334,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const value of keychainSecrets) {
       if (!secrets.includes(value)) secrets.push(value);
     }
+    if (brainPin && !secrets.includes(brainPin)) secrets.push(brainPin);
     if (cfg.provider.apiKey && !secrets.includes(cfg.provider.apiKey)) {
       secrets.push(cfg.provider.apiKey);
     }
@@ -353,7 +365,9 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
 
+    const brainClient = cfg.brain ? createBrainClient(cfg.brain) : undefined;
     const agent = new Agent({
+      ...(brainClient ? { brainClient } : {}),
       provider,
       model: cfg.provider.model,
       cwd: cfg.cwd,
@@ -392,6 +406,7 @@ export async function main(argv: string[]): Promise<number> {
       secrets,
       sessionBox,
       env: runtimeEnv,
+      ...(brainClient ? { brainClient } : {}),
       ...(keychain ? { keychainSave: (envName: string, secret: string) => keychain!.set(envName, secret) } : {}),
     });
 

@@ -1,6 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import type { CliOptions } from "./args.ts";
+import { createBrainClient, loadBrainPin, resolveBrainConfig } from "./brain.ts";
 import { SystemKeychain, withKeychainEnv, type KeychainBackend } from "./keychain.ts";
 import { listProviderModels } from "./models.ts";
 import { loadPreferences } from "./preferences.ts";
@@ -249,6 +250,45 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
     }
   }
 
+  // Opt-in Second Brain connectivity (only reported when enabled).
+  let brainPinValue = "";
+  try {
+    const brainCfg = resolveBrainConfig(opts.options, env);
+    if (brainCfg) {
+      brainPinValue = await loadBrainPin(brainCfg);
+      const pinAvailable = Boolean(brainPinValue);
+      try {
+        await fs.access(brainCfg.pinFile);
+        checks.push(await checkPermissions("brain PIN permissions", brainCfg.pinFile, 0o600));
+      } catch {
+        // no PIN file; env PIN or missing PIN is reported below
+      }
+      const clientCfg = pinAvailable ? { ...brainCfg, pin: brainPinValue } : brainCfg;
+      try {
+        const health = await createBrainClient(clientCfg, opts.fetchImpl ?? fetch).health();
+        checks.push({
+          status: pinAvailable ? "ok" : "warn",
+          label: "brain",
+          detail: `enabled · ${brainCfg.url} · reachable${health.version ? ` · v${health.version}` : ""}${
+            pinAvailable ? "" : " · PIN missing"
+          }`,
+        });
+      } catch (error) {
+        checks.push({
+          status: "warn",
+          label: "brain",
+          detail: `enabled · ${brainCfg.url} · ${error instanceof Error ? error.message : String(error)}`,
+        });
+      }
+    }
+  } catch (error) {
+    checks.push({
+      status: "fail",
+      label: "brain",
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }
+
   // Sandbox availability.
   if (process.platform === "darwin" || process.platform === "linux") {
     const binary = process.platform === "darwin" ? "sandbox-exec" : "bwrap";
@@ -272,9 +312,10 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   const probe = "kern-doctor-redaction-probe";
   const redacted = redactString(`prefix ${probe} suffix`, [probe]);
   const redactionWorks = redacted.includes("[REDACTED]") && !redacted.includes(probe);
-  const secretCount =
-    secretsFromEnv(effectiveEnv).length +
-    customProviderSecrets(customProviders, effectiveEnv).length;
+  const envSecrets = secretsFromEnv(effectiveEnv);
+  const customSecrets = customProviderSecrets(customProviders, effectiveEnv);
+  const brainPinExtra = brainPinValue && !envSecrets.includes(brainPinValue) ? 1 : 0;
+  const secretCount = envSecrets.length + customSecrets.length + brainPinExtra;
   checks.push({
     status: redactionWorks ? "ok" : "fail",
     label: "redaction",
@@ -284,10 +325,11 @@ export async function collectDoctorChecks(opts: DoctorOptions): Promise<DoctorCh
   });
 
   const secretValues = [
-    ...secretsFromEnv(effectiveEnv),
-    ...customProviderSecrets(customProviders, effectiveEnv),
+    ...envSecrets,
+    ...customSecrets,
     ...keychainSecrets,
     ...(resolved?.apiKey ? [resolved.apiKey] : []),
+    ...(brainPinValue ? [brainPinValue] : []),
   ];
   const clean = (value: string) =>
     redactSecrets(sanitizeTerminalText(value), secretValues)

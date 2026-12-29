@@ -2249,6 +2249,42 @@ test("TUI commands are unique and /help lists /compact once", async () => {
   expect(lines.filter((line) => line.includes("/compact"))).toHaveLength(1);
   expect(lines.filter((line) => line.startsWith("/mode "))).toHaveLength(1);
   expect(lines.filter((line) => line.startsWith("/update"))).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("/brain"))).toHaveLength(1);
+  expect(lines.filter((line) => line.startsWith("/compact"))).toHaveLength(1);
+});
+
+test("runTuiCommand /brain handles disabled, status, search, recent and errors", async () => {
+  const disabled = makeCommandContext();
+  await runTuiCommand("/brain", disabled.ctx);
+  expect(lastNoticeLines(disabled.model)).toContain("disabled");
+
+  const brain = {
+    config: { url: "http://127.0.0.1:4777", pinFile: "/nope", allowRemote: false },
+    health: async () => ({ ok: true, version: "1.2.3" }),
+    search: async (query: string) => ({ query, results: [] }),
+    recent: async () => ({ total: 0, sessions: [] }),
+  };
+  const enabled = makeCommandContext();
+  enabled.runtime.brain = brain;
+  await runTuiCommand("/brain", enabled.ctx);
+  expect(lastNoticeLines(enabled.model).join("\n")).toContain("enabled · http://127.0.0.1:4777");
+  expect(lastNoticeLines(enabled.model).join("\n")).toContain("v1.2.3");
+  await runTuiCommand("/brain status", enabled.ctx);
+  expect(lastNoticeLines(enabled.model).join("\n")).toContain("use /brain <query>");
+  await runTuiCommand("/brain query", enabled.ctx);
+  expect(lastNoticeLines(enabled.model).join("\n")).toContain("Second Brain search");
+  await runTuiCommand("/brain recent", enabled.ctx);
+  expect(lastNoticeLines(enabled.model).join("\n")).toContain("recent sessions");
+
+  const failing = makeCommandContext();
+  failing.runtime.brain = {
+    ...brain,
+    search: async () => {
+      throw new Error("boom");
+    },
+  };
+  await runTuiCommand("/brain query", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("brain failed: boom");
 });
 
 test("TuiModel loadConversation rebuilds transcript from resumed messages", () => {

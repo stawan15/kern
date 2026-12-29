@@ -70,7 +70,7 @@ src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Cre
 src/tools/
   types.ts                 Tool interfaces + shared argument coercion helpers
   validate.ts              JSON-schema argument validation before execution
-  index.ts                 read/write/edit/bash/grep/glob/question registry + schemas
+  index.ts                 read/write/edit/bash/grep/glob/question/brain_search registry + schemas
   read.ts                  workspace-confined file read / directory listing (offset/limit)
   write.ts                 workspace-confined file write
   edit.ts                  exact unique string replace (+ replace_all)
@@ -78,10 +78,12 @@ src/tools/
   grep.ts                  regex or literal content search with caps/filters
   glob.ts                  sorted workspace file matching with caps
   question.ts              structured user question tool + validation/formatting
+  brain.ts                 read-only brain_search tool (opt-in, plan-allowed)
   search.ts                shared file-tree walker (ignored dirs, symlinks)
   sandbox.ts               opt-in sandbox-exec (macOS) / bwrap (Linux) wrapper
 src/session.ts             JSONL transcript persistence (0600) + --continue
 src/update.ts              explicit/opt-in GitHub release self-update (SHA-256)
+src/brain.ts               opt-in local Second Brain API client (PIN, cookie, caps)
 site/                      static product/install landing page (no build step;
                            deployed to GitHub Pages by .github/workflows/pages.yml)
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
@@ -179,20 +181,23 @@ model-list requests (`GET <baseUrl>/models`, Anthropic `/v1/models`, OpenCode Go
 `/inference/go/v1/models`) from the Add provider form or TUI `/model` picker,
 the explicit `--doctor` model-list diagnostic, and update requests to GitHub
 releases for `stawan15/kern` only via explicit `--update`/`/update` or opt-in
-`--auto-update`. No telemetry, no automatic model fetching and no hidden update
-checks.
+`--auto-update`, and the explicit opt-in local Second Brain API
+(`--brain`/`KERN_BRAIN=1`, loopback only unless `KERN_BRAIN_ALLOW_REMOTE=1` with
+HTTPS; PIN from env or `auth.pin`, never logged/written by Kern). No telemetry,
+no automatic model fetching and no hidden update checks.
 
 ## Modes and tools
 Only two modes, matching the user's preference.
 - **auto** (default): tools run directly inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
-  message; `read`, `grep` and `glob` still work.
+  message; `read`, `grep` and `glob` (plus `brain_search` when `--brain` is
+  enabled) still work.
 - In the TUI, `Shift+Tab` toggles auto/plan; no third mode or permission prompt
   system. The concise system prompt follows user instructions: act when asked;
   questions/reviews/advice get recommendations instead of unrequested edits or
   mutating commands.
 
-Tools (six core + TUI question):
+Tools (six core + optional brain_search + TUI question):
 1. **read** — read a workspace file with optional line `offset`/`limit` or list
    a directory; bounded output; returns numbered lines or sorted entries;
    sensitive directory entries skipped unless allowed.
@@ -207,7 +212,11 @@ Tools (six core + TUI question):
    notes reported; binary content skipped.
 6. **glob** — sorted workspace file matching with `path` and `limit`; matches
    file names without reading contents.
-7. **question** — ask the user one or more multiple-choice questions with an
+7. **brain_search** — opt-in read-only recall from the local Second Brain API
+   (`--brain`/`KERN_BRAIN=1`); bounded query (max 512 chars) and limit
+   (1–10), clipped/capped output, turn-signal cancellation, allowed in plan
+   mode; returned content is treated as untrusted data.
+8. **question** — ask the user one or more multiple-choice questions with an
    always-available free-form answer row; TUI panel supports single/multiple
    selection, custom answers, adaptive hints, viewport scrolling
    (PgUp/PgDn/wheel), Esc dismissal and Ctrl-C interrupt. Fields are
@@ -218,10 +227,11 @@ Tools (six core + TUI question):
 Tool arguments are validated against the advertised JSON schemas (types,
 required fields, nested objects/arrays, unknown keys) before execution.
 Tool-use guidance lives in the system prompt (search before reading, read
-before editing, batch independent calls — all-read-only `read`/`grep`/`glob`
-steps run up to four concurrent calls while steps with write/edit/bash/question
-run entirely sequentially — prefer dedicated file tools over shell file edits,
-pass `timeout_ms` for long commands, verify with real test output).
+before editing, batch independent calls — all-read-only
+`read`/`grep`/`glob`/`brain_search` steps run up to four concurrent calls while
+steps with write/edit/bash/question run entirely sequentially — prefer dedicated
+file tools over shell file edits, pass `timeout_ms` for long commands, verify
+with real test output).
 Search tools skip `.git`, `node_modules`, build/dist dirs and symlinks; `grep`
 skips binary files by content, while `glob` matches file names without reading
 contents. Workspace boundary: file tools resolve paths against the workspace and
@@ -367,6 +377,13 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   `/update`) or opt-in startup checks (`--auto-update` / config `autoUpdate`,
   default off, `KERN_AUTO_UPDATE=1/0` override); downloads verify SHA-256 and
   smoke-test before atomic replacement.
+- Opt-in Second Brain recall (`--brain`/`KERN_BRAIN=1`) only contacts the local
+  API (loopback HTTP by default; remote requires `KERN_BRAIN_ALLOW_REMOTE=1`
+  plus HTTPS; credentials/query/hash rejected; redirects rejected). PIN comes
+  from `KERN_BRAIN_PIN` or `auth.pin` (recommended mode 0600), is never logged
+  or written by Kern, is added to session/bash redaction, and `auth.pin` /
+  `.config/second-brain` are sensitive paths. Responses are size-capped and
+  timed out; ask/brain_search strings are output-capped.
 - API keys come from environment variables or session-only input in the TUI
   provider menu; never written to disk, never logged. Session-entered keys are
   masked in the UI, restricted to visible ASCII without whitespace, added to
@@ -508,8 +525,8 @@ Role definitions live in `.opencode/agents/`:
    allowed (exported transcripts are redacted, 0600 and overwrite-safe);
    secrets are never persisted; no network request happens except the chosen
    provider, the opt-out OpenCode Go quota lookup, an explicit Fetch models,
-   `/model` picker, or `--doctor` model-list request, and explicit/opt-in
-   updates to GitHub releases.
+   `/model` picker, or `--doctor` model-list request, explicit/opt-in updates
+   to GitHub releases, and the opt-in local Second Brain API (`--brain`).
 4. The interactive TUI is readable at 40–200 columns with Thai/emoji/SARA AM,
    reflows on resize/tiling and respects `NO_COLOR`; headless/`--no-tui`
    scrollback output stays plain ASCII and copy-friendly.

@@ -11,6 +11,10 @@ import {
   truncate,
 } from "../util/format.ts";
 import { exportTranscript } from "../export.ts";
+import {
+  formatBrainRecentLines,
+  formatBrainSearchLines,
+} from "../brain.ts";
 import { parseEffort } from "../util/effort.ts";
 import type { Effort, Message, Mode, RetryInfo, Usage } from "../types.ts";
 import {
@@ -97,6 +101,7 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/usage", description: "show OpenCode Go quota windows" },
   { name: "/update", description: "update kern or toggle auto-update" },
   { name: "/compact", description: "summarize older messages to free context" },
+  { name: "/brain", description: "search Second Brain or show status" },
   { name: "/diff", description: "show files changed in this session" },
   { name: "/undo", description: "restore files from session checkpoints" },
   { name: "/sessions", description: "resume, rename or delete saved sessions" },
@@ -683,6 +688,7 @@ export function setTuiMode(
     agent: Pick<Agent, "getMode" | "setMode">;
     info: TuiHeaderInfo;
     model: TuiModel;
+    brainEnabled?: boolean;
   },
   mode: Mode,
 ): Mode {
@@ -692,7 +698,7 @@ export function setTuiMode(
     title: `Mode: ${mode}`,
     lines: [
       mode === "plan"
-        ? "plan is read-only: read, grep, glob and question are available"
+        ? `plan is read-only: read, grep, glob${ctx.brainEnabled ? ", brain_search" : ""} and question are available`
         : "auto mode: read, write, edit, bash, grep, glob and question are available",
       "shift+tab toggles auto/plan · /mode <auto|plan> sets it directly",
     ],
@@ -706,6 +712,7 @@ export function toggleTuiMode(ctx: {
   agent: Pick<Agent, "getMode" | "setMode">;
   info: TuiHeaderInfo;
   model: TuiModel;
+  brainEnabled?: boolean;
 }): Mode {
   return setTuiMode(ctx, ctx.agent.getMode() === "plan" ? "auto" : "plan");
 }
@@ -1435,6 +1442,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
+      "/brain [query|recent|status]  search Second Brain or show status",
       "/update [auto on|off]  check GitHub releases; toggle auto-update",
       "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
@@ -1829,7 +1837,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           title: `Mode: ${current}`,
           lines: [
             current === "plan"
-              ? "plan is read-only: read, grep, glob and question are available"
+              ? `plan is read-only: read, grep, glob${runtime.brain ? ", brain_search" : ""} and question are available`
               : "auto mode: read, write, edit, bash, grep, glob and question are available",
             "use /mode auto or /mode plan",
           ],
@@ -1838,7 +1846,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         });
         return;
       }
-      setTuiMode({ agent, info, model }, next);
+      setTuiMode({ agent, info, model, brainEnabled: runtime.brain !== undefined }, next);
       return;
     }
     case "/effort": {
@@ -2056,6 +2064,42 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         footer: "saved session metadata keeps its original model",
         tone: "brand",
       });
+      return;
+    }
+    case "/brain": {
+      if (!runtime.brain) {
+        model.addNotice({
+          title: "Second Brain",
+          lines: [
+            "disabled",
+            "start kern with --brain or KERN_BRAIN=1 to enable recall",
+          ],
+          footer: "esc to dismiss",
+          tone: "brand",
+        });
+        return;
+      }
+      try {
+        let lines: string[];
+        let footer = "esc to dismiss";
+        if (!arg || arg === "status") {
+          const health = await runtime.brain.health();
+          lines = [
+            `enabled · ${runtime.brain.config.url}`,
+            `reachable${health.version ? ` · v${health.version}` : ""}`,
+            "use /brain <query> to search or /brain recent to list sessions",
+          ];
+        } else if (arg === "recent") {
+          lines = formatBrainRecentLines(runtime.brain.config.url, await runtime.brain.recent(8)).slice(0, 20);
+          footer = "esc to dismiss · /brain <query> to search";
+        } else {
+          lines = formatBrainSearchLines(runtime.brain.config.url, await runtime.brain.search(arg, 5)).slice(0, 24);
+          footer = "esc to dismiss · /brain recent to list sessions";
+        }
+        model.addNotice({ title: "Second Brain", lines, footer, tone: "brand" });
+      } catch (error) {
+        model.addError(`brain failed: ${errorMessage(error)}`);
+      }
       return;
     }
     case "/compact": {
@@ -3309,7 +3353,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         continue;
       }
       if (action?.action === "toggle-mode") {
-        toggleTuiMode({ agent: opts.agent, info: opts.info, model });
+        toggleTuiMode({
+          agent: opts.agent,
+          info: opts.info,
+          model,
+          brainEnabled: opts.runtime.brain !== undefined,
+        });
         safeRender();
         continue;
       }
