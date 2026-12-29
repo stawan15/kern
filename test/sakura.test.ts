@@ -17,9 +17,10 @@ import {
   type TuiFrameOptions,
 } from "../src/terminal/tui.ts";
 import { buildSideBySideDiff } from "../src/tools/diff.ts";
+import { VERSION } from "../src/version.ts";
 
 const heroInfo = {
-  version: "0.3.0",
+  version: VERSION,
   model: "opencode-go/deepseek-v4.1-flash",
   mode: "auto",
   cwd: "/Users/you/kern",
@@ -112,7 +113,7 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   const style = createStyle(false, false, "pink-night");
   const full = renderHeroLines(heroInfo, 100, style, 40);
   const fullText = full.join("\n");
-  expect(fullText).toContain("KERN 0.3.0");
+  expect(fullText).toContain(`KERN ${VERSION}`);
   expect(fullText).toContain("Explore the uncharted!");
   expect(fullText).toContain("opencode-go/deepseek-v4.1-flash · effort high");
   expect(fullText).toContain("/Users/you/kern");
@@ -120,14 +121,14 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(full.filter((line) => line.includes("█")).length).toBeGreaterThan(10);
 
   const medium = renderHeroLines(heroInfo, 80, style, 20);
-  expect(medium.join("\n")).toContain("KERN 0.3.0");
+  expect(medium.join("\n")).toContain(`KERN ${VERSION}`);
   expect(medium.join("\n")).toContain("Explore the uncharted!");
   expect(medium.filter((line) => line.includes("█")).length).toBeLessThan(
     full.filter((line) => line.includes("█")).length,
   );
 
   const compact = renderHeroLines(heroInfo, 40, style, 12);
-  expect(compact.join("\n")).toContain("KERN 0.3.0");
+  expect(compact.join("\n")).toContain(`KERN ${VERSION}`);
   expect(compact.join("\n")).toContain("Explore the uncharted!");
   expect(compact.some((line) => line.includes("█"))).toBe(false);
 
@@ -217,10 +218,10 @@ test("sakura frame paints pink-night hero, rounded input, progress bar and foote
   expect(frame.lines).toHaveLength(24);
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
   const text = frame.lines.join("\n");
-  expect(frame.lines[0]).toContain(">_ kern 0.3.0");
+  expect(frame.lines[0]).toContain(`>_ kern ${VERSION}`);
   expect(frame.lines[0]).toContain("● SAKURA · NIGHT");
   expect(text).toContain("Explore the uncharted!");
-  expect(text).toContain("KERN 0.3.0");
+  expect(text).toContain(`KERN ${VERSION}`);
   expect(text).toContain("Tip: type /help");
   expect(text).toContain("Try: explain this repo");
   expect(text).toContain("╭");
@@ -251,7 +252,7 @@ test("sakura sky-day uses its own palette and minimal remains switchable", () =>
 
   style.setTheme("minimal");
   const minimal = renderTuiFrame(sakuraOptions(model, style));
-  expect(stripAnsi(minimal.lines[0])).toBe("  >_ kern 0.3.0");
+  expect(stripAnsi(minimal.lines[0])).toBe(`  >_ kern ${VERSION}`);
   expect(minimal.lines.join("\n")).not.toContain("Explore the uncharted!");
   expect(stripAnsi(minimal.lines[20])).toBe("─".repeat(80));
 });
@@ -276,7 +277,7 @@ test("sakura frame renders busy thinking status, retries, scrolling and compact 
   model.setInput("x".repeat(200));
   const narrow = renderTuiFrame(sakuraOptions(model, style, { width: 40, height: 12 }));
   for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
-  expect(narrow.lines.join("\n")).toContain("KERN 0.3.0");
+  expect(narrow.lines.join("\n")).toContain(`KERN ${VERSION}`);
   expect(narrow.lines.join("\n")).toContain("╭");
   expect(narrow.cursorCol).toBeLessThan(40);
 });

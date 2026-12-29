@@ -11,9 +11,9 @@ Kern 0.3.0 is the sakura TUI and side-by-side diff release.
 ### Added
 
 - Sakura TUI themes and hero: new default `pink-night` theme (plus `sky-day`
-  light and the original sage `minimal` theme), switchable live with
-  `/theme [name]` or `--theme <name>` and persisted as non-secret `theme` in
-  `config.json`. The sakura layouts render a responsive pixel whale and
+  light and the original sage `minimal` theme). `/theme [name]` switches live
+  and saves the non-secret `theme` in `config.json`; `--theme <name>` overrides
+  for that run only. The sakura layouts render a responsive pixel whale and
   `KERN HARNESS` block banner, rounded input box, themed context progress bar,
   footer metadata (model, effort, cache and context), and busy thinking line.
 - Side-by-side edit/write diffs in the TUI: successful `edit` and `write` tool
@@ -25,8 +25,9 @@ Kern 0.3.0 is the sakura TUI and side-by-side diff release.
 
 - Automated tests cover theme parsing/switching/persistence, sakura frame
   layout and narrow/short sizes, sanitized diff rendering, side-by-side and
-  unified diff layouts, CRLF/line-ending behavior, PTY smoke checks for
-  `pink-night`/`sky-day` background and `/theme` persistence.
+  unified diff layouts, and CRLF/line-ending behavior. Manual release smoke
+  checks cover truecolor background rendering in a real PTY and live `/theme`
+  switching/persistence.
 - Release checklist (`docs/release.md` §5): after publishing, verify the
   compiled v0.3.0 binary reports up to date via `kern --update` and that a
   prior compiled binary installs v0.3.0 with SHA-256 verification; source runs

@@ -447,13 +447,16 @@ line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 ## Interface
 
-On an interactive TTY, Kern opens a full-screen alt-screen TUI designed as a
-minimal editor. The header pairs a block `>_` mark with the version, followed
-by a quiet metadata line with model (plus effort when set), mode and cwd; when
-OpenCode Go quota is available, a compact usage line sits under the header
-(`Go 5h 2% · 7d 38% · 30d 55%`).
-The transcript viewport streams markdown, tool lines and receipts; a thin-ruled
-input area and status footer anchor the bottom. When the model calls
+On an interactive TTY, Kern opens a full-screen alt-screen TUI. The default
+`pink-night` and light `sky-day` sakura themes render a one-line top bar
+(`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive pixel-whale
+and block `KERN HARNESS` hero, rounded input box, context progress bar and
+footer with model/effort/cache/mode/context; the original `minimal` theme keeps
+the compact `>_` header, quiet metadata line and thin-ruled input (sample
+below). When OpenCode Go quota is available, a compact usage line appears under
+the top bar (`Go 5h 2% · 7d 38% · 30d 55%`).
+The transcript viewport streams markdown, tool lines and receipts (with
+side-by-side edit/write diff cards in sakura themes). When the model calls
 the `question` tool, the transcript area shows a bordered question panel with
 the question header, prompt, choices and a `Type your own answer` row; custom
 answers are typed in the input box. Esc dismisses the question and Ctrl-C
@@ -594,13 +597,17 @@ tools) and failures leave the conversation unchanged.
 The default TUI theme is `pink-night` (a pink/plum dark palette with blue pixel
 whale accents); `sky-day` is a bright blue/paper palette for light terminals and
 `minimal` keeps the original restrained sage/slate editor. Switch with
-`/theme <name>` or `--theme <name>`; the choice is saved in `config.json`.
+`/theme <name>` to save the non-secret `theme` in `config.json`, or
+`--theme <name>` to override for that run only (without overwriting the saved
+choice).
 Themes use truecolor when supported (`COLORTERM=truecolor`/`24bit`, Ghostty,
 iTerm, WezTerm, VS Code, Warp, Windows Terminal) with a 16-color foreground
 fallback, and full-line theme backgrounds are applied only in truecolor.
 `NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT legacy Windows
 consoles and non-TTY runs fall back to the plain scrollback UI automatically;
 pass `--no-tui` to force it.
+
+With the `minimal` theme the compact editor layout looks like this:
 
 ```text
   >_ kern 0.3.0
