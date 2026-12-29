@@ -129,6 +129,26 @@ test("createSetupProviderMenu honors preferred provider and falls back to a key-
   expect(obscurePanel.lines[obscurePanel.focus]).toContain("> keyed");
 });
 
+test("provider list mutes unconfigured rows and keeps selection styling", () => {
+  const colored = createStyle(true);
+  const menu = new ProviderMenu();
+  menu.selectProvider("anthropic", choices, "old-current");
+  const panel = menu.renderPanel(60, colored, choices, "old-current");
+  const openai = panel.lines.find((line) => line.includes("openai")) ?? "";
+  const anthropic = panel.lines.find((line) => line.includes("anthropic")) ?? "";
+  expect(openai).not.toContain("\x1b[");
+  expect(openai).toContain("openai");
+  expect(anthropic).toContain("\x1b[1m");
+  expect(anthropic).toContain("\x1b[94m");
+  expect(anthropic).toContain("> anthropic");
+
+  const unconfigured = new ProviderMenu()
+    .renderPanel(60, colored, choices, "old-current")
+    .lines.find((line) => line.includes("anthropic")) ?? "";
+  expect(unconfigured).toContain("\x1b[2m");
+  expect(unconfigured).toContain("anthropic");
+});
+
 test("provider list truncates long names while keeping the current marker", () => {
   const longChoices: ProviderChoice[] = [
     {

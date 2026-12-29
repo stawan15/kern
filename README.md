@@ -193,8 +193,10 @@ picks the first configured provider key in this order:
 `gemini`, `opencode-go`, `moonshot`, `zai`, `minimax`, `together`,
 `fireworks`, `cerebras`, `perplexity`, `dashscope`. If `KERN_BASE_URL` is set
 without a provider, `custom` is used. The TUI `/provider` menu lists every
-provider preset (with its default model and whether a key is configured), so
-you can select one and enter its API key without creating a custom provider.
+provider preset and whether a key is configured; default models appear on the
+**Connect provider** and **Add provider** screens and in the `/model` picker,
+so you can select a provider and enter its API key without creating a custom
+provider.
 
 | provider | protocol | default base URL | API key env |
 | --- | --- | --- | --- |
