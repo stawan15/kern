@@ -380,8 +380,9 @@ kern -p "prompt" [options]
 Interactive TUI commands:
 
 - `/help` — show commands
-- `/provider [name] [model]` — open the provider menu (select/connect a
-  provider, or Add provider) or switch directly; `/provider add` opens the Add
+- `/provider [name] [model]` — open the provider menu with the current
+  provider preselected (select/connect a provider, or Add provider; type to
+  filter by provider name) or switch directly; `/provider add` opens the Add
   provider form
 - `/model [id]` — open the interactive model picker for the current provider
   (fetches its model list on explicit request; type to filter, `r` refreshes
@@ -405,8 +406,11 @@ Interactive TUI commands:
 - `/diff` — files changed by `write`/`edit` in this session
 - `/undo [n]` — restore files to before the last `n` `write`/`edit` calls
   (session-only in-memory checkpoints; defaults to 1)
-- `/sessions` — interactive overlay: Up/Down, Enter resumes a saved session,
-  `r` renames, `d` twice deletes (active session cannot be deleted), Esc closes
+- `/sessions [query]` — interactive overlay with last-message preview: type or
+  press `/` to search id/name/provider/model/workspace/date/preview, Tab cycles
+  scope (`all` → `workspace` → `recent` 7 days), Up/Down moves, Enter resumes,
+  `r` renames (clear search first), `d` twice deletes (active session cannot be
+  deleted), Esc clears search or closes; an optional query pre-fills search
 - `/copy` — copy the last answer via OSC 52
 - `/export [path]` — write the conversation as Markdown inside the workspace
   (default `kern-transcript-<session>.md`; secrets redacted, written 0600)
@@ -414,6 +418,21 @@ Interactive TUI commands:
 - `/allow-sensitive` — allow credential-like paths for this session
 - `/sandbox [on|off]` — toggle the bash filesystem sandbox
 - `/exit`, `/quit` — leave Kern
+
+### Custom slash commands
+
+Add project prompt templates under `.kern/commands/<name>.md` (for example
+`.kern/commands/review.md` → `/review`) or user templates under
+`$KERN_CONFIG_DIR/commands/<name>.md`; project commands override user commands
+with the same name and built-in command names are reserved. An optional
+frontmatter block sets the palette/help description
+(`---\ndescription: Review changes\n---`), otherwise the first heading/line is
+used. The body is the prompt; `$ARGUMENTS` is replaced with the text after the
+command (or arguments are appended when no placeholder is present). Files must
+be regular `.md` files no larger than 64 KiB, names use letters/digits/`.`/`_`/`-`,
+and project files must resolve inside the workspace. Custom commands run as
+normal prompts in both the TUI and scrollback REPL (so modes, setup checks and
+session persistence still apply) and appear in palette completion and `/help`.
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
 `/diff`, `/export [path]`, `/brain [query|recent|status]`, `/undo [n]`,
@@ -425,6 +444,8 @@ Full-screen TUI keys:
 
 - `Shift+Tab` toggles between only two modes: `auto` and `plan`; `/mode
   [auto|plan]` shows or sets the mode directly
+- custom commands under `.kern/commands/*.md` appear in the slash palette and
+  Tab completion
 - `?` opens the grouped commands help from an empty prompt
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
@@ -465,8 +486,10 @@ keyboard provider menu overlay listing built-in provider presets and custom
 providers (`custom` appears only when `--base-url`/`KERN_BASE_URL` is set;
 otherwise use `+ Add provider`). The list shows provider names only (plus `*`
 for the current provider); default models appear on the **Connect provider**
-and **Add provider** screens and in the `/model` picker. Configured providers
-switch with Enter;
+and **Add provider** screens and in the `/model` picker. Opening the list
+selects the current provider; type to filter by provider name (Backspace or
+Ctrl-U edits, Esc clears the filter before closing). Configured providers switch
+with Enter;
 unconfigured ones appear muted and open a **Connect provider** screen where
 typing or pasting the key (masked, placeholder `(enter API key)`) and pressing
 Enter stores it in memory for this session and switches immediately. Tab/Up/Down toggles
@@ -814,8 +837,10 @@ canonical conversation messages (including tool calls and tool results).
 - `--session <id>`: resume a specific session.
 - `--no-session`: keep the conversation in memory only.
 - `/compact` appends a compact snapshot that replaces prior messages on load;
-  `/sessions` in the TUI can resume, rename (`r`, stored as a rename record)
-  and delete (`d` twice) saved sessions while keeping JSONL append-only.
+  `/sessions [query]` in the TUI can search/filter (including workspace and
+  recent-7-day scope), preview the last user/assistant message, resume, rename
+  (`r`, stored as a rename record) and delete (`d` twice) saved sessions while
+  keeping JSONL append-only.
   Resuming while `--no-session` is active loads the transcript in memory only
   and does not reattach or write the session file. Session names allow up to
   60 graphemes (Thai/emoji-safe) and are redacted with the session secret set

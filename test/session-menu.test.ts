@@ -103,3 +103,103 @@ test("SessionMenu renames with validation and deletes with confirmation", () => 
     id: sessions[0]!.id,
   });
 });
+
+test("SessionMenu searches names, metadata and previews with scope filters", () => {
+  const now = Date.parse("2026-12-30T12:00:00.000Z");
+  const items: SessionSummary[] = [
+    {
+      id: "20261229-111111-aaa",
+      cwd: "/work",
+      provider: "openai",
+      model: "gpt",
+      created: "2026-12-29T00:00:00.000Z",
+      messages: 4,
+      updated: Date.parse("2026-12-29T11:00:00.000Z"),
+      preview: "refactor provider setup",
+    },
+    {
+      id: "20261201-222222-bbb",
+      cwd: "/other",
+      provider: "anthropic",
+      model: "claude",
+      created: "2026-12-01T00:00:00.000Z",
+      name: "release notes",
+      messages: 2,
+      updated: Date.parse("2026-12-01T02:00:00.000Z"),
+      preview: "ship the patch",
+    },
+    {
+      id: "20261230-333333-ccc",
+      cwd: "/work",
+      provider: "opencode-go",
+      model: "kimi-k3",
+      created: "2026-12-30T08:00:00.000Z",
+      messages: 1,
+      updated: Date.parse("2026-12-30T09:00:00.000Z"),
+      preview: "latest working notes",
+    },
+  ];
+  const menu = new SessionMenu({ cwd: "/work", now: () => now });
+  menu.setSessions(items);
+  const rendered = menu.renderPanel(76, plain);
+  expect(rendered.lines.join("\n")).toContain("preview: refactor provider setup");
+
+  // Typing searches across names, workspace/date metadata and previews.
+  menu.handleKey({ name: "text", text: "claude" });
+  expect(menu.searching).toBe(true);
+  expect(menu.visibleSessions().map((session) => session.id)).toEqual(["20261201-222222-bbb"]);
+  expect(menu.renderPanel(76, plain).lines.join("\n")).toContain("preview: ship the patch");
+  expect(menu.handleKey({ name: "enter" })).toEqual({
+    action: "resume",
+    id: "20261201-222222-bbb",
+  });
+
+  menu.handleKey({ name: "esc" });
+  expect(menu.query).toBe("");
+  // Pressing / enters search mode so r/d are query text rather than actions.
+  menu.handleKey({ name: "text", text: "/" });
+  menu.handleKey({ name: "text", text: "r" });
+  expect(menu.mode).toBe("list");
+  expect(menu.query).toBe("r");
+  expect(menu.visibleSessions().length).toBeGreaterThan(0);
+  menu.handleKey({ name: "esc" });
+  expect(menu.searching).toBe(false);
+
+  // tab cycles scope: all -> workspace -> recent -> all.
+  expect(menu.scope).toBe("all");
+  menu.handleKey({ name: "tab" });
+  expect(menu.scope).toBe("workspace");
+  expect(menu.visibleSessions().map((session) => session.id)).toEqual([
+    "20261229-111111-aaa",
+    "20261230-333333-ccc",
+  ]);
+  menu.handleKey({ name: "tab" });
+  expect(menu.scope).toBe("recent");
+  expect(menu.visibleSessions().map((session) => session.id)).toEqual([
+    "20261229-111111-aaa",
+    "20261230-333333-ccc",
+  ]);
+  menu.handleKey({ name: "tab" });
+  expect(menu.scope).toBe("all");
+  expect(menu.visibleSessions()).toHaveLength(3);
+
+  expect(menu.handleKey({ name: "text", text: "missing-query" })).toBeNull();
+  expect(menu.visibleSessions()).toHaveLength(0);
+  expect(menu.renderPanel(76, plain).lines.join("\n")).toContain("(no matching sessions)");
+  menu.handleKey({ name: "esc" });
+  expect(menu.visibleSessions()).toHaveLength(3);
+});
+
+test("SessionMenu accepts an initial query and keyboard navigation stays within filtered rows", () => {
+  const menu = new SessionMenu({ query: "session", cwd: "/work" });
+  menu.setSessions(sessions);
+  const panel = menu.renderPanel(70, plain);
+  expect(panel.lines.join("\n")).toContain('filter: all · "session"');
+  expect(menu.visibleSessions().map((session) => session.id)).toEqual(["20261225-222222-bbb"]);
+  expect(menu.handleKey({ name: "down" })).toBeNull();
+  expect(menu.selected).toBe(0);
+  expect(menu.handleKey({ name: "enter" })).toEqual({
+    action: "resume",
+    id: "20261225-222222-bbb",
+  });
+});

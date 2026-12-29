@@ -5,6 +5,7 @@ import path from "node:path";
 import { addCustomProvider, loadCustomProviders, type ProviderChoice } from "../src/providers/index.ts";
 import { displayWidth } from "../src/terminal/ansi.ts";
 import {
+  createCurrentProviderMenu,
   createSetupProviderMenu,
   ProviderMenu,
   type ProviderMenuKey,
@@ -742,4 +743,41 @@ test("ProviderMenu panel rendering stays within narrow widths and shows errors/f
   const dirtyError = new ProviderMenu();
   dirtyError.setError("bad\tmessage\nnext");
   expect(dirtyError.error).toBe("bad message next");
+});
+
+test("provider menu preselects the current provider and filters by typed query", () => {
+  const current = createCurrentProviderMenu(choices, "old-current");
+  const panel = current.renderPanel(60, plain, choices, "old-current");
+  expect(panel.lines[panel.focus]).toContain("> old-current *");
+
+  const menu = createCurrentProviderMenu(choices, "old-current");
+  expect(menu.handleKey({ name: "text", text: "ac" }, choices, "old-current")).toBeNull();
+  expect(menu.listQuery).toBe("ac");
+  expect(menu.selected).toBe(0);
+  const filtered = menu.renderPanel(60, plain, choices, "old-current");
+  const text = filtered.lines.join("\n");
+  expect(text).toContain("filter: ac");
+  expect(text).toContain("acme");
+  expect(text).not.toContain("anthropic");
+  expect(text).not.toContain("old-current");
+  expect(text).toContain("+ Add provider");
+  expect(menu.handleKey({ name: "enter" }, choices, "old-current")).toEqual({
+    action: "switch",
+    name: "acme",
+  });
+
+  expect(menu.handleKey({ name: "backspace" }, choices, "old-current")).toBeNull();
+  expect(menu.listQuery).toBe("a");
+  expect(menu.handleKey({ name: "ctrl-u" }, choices, "old-current")).toBeNull();
+  expect(menu.listQuery).toBe("");
+  expect(menu.selected).toBe(0);
+
+  menu.handleKey({ name: "text", text: "old" }, choices, "old-current");
+  expect(menu.listQuery).toBe("old");
+  expect(menu.handleKey({ name: "esc" }, choices, "old-current")).toBeNull();
+  expect(menu.listQuery).toBe("");
+  expect(menu.handleKey({ name: "esc" }, choices, "old-current")).toEqual({ action: "close" });
+
+  expect(menu.handleKey({ name: "text", text: "k" }, choices, "old-current")).toBeNull();
+  expect(menu.mode).toBe("key");
 });

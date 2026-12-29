@@ -25,7 +25,11 @@ export interface SessionMenuPanel {
   errorLine?: number;
 }
 
+export type SessionFilterScope = "all" | "workspace" | "recent";
+
 const MAX_NAME_GRAPHEMES = 60;
+const MAX_QUERY_GRAPHEMES = 80;
+const RECENT_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
 
 function formatStamp(ms: number): string {
   if (!Number.isFinite(ms) || ms <= 0) return "";
@@ -34,7 +38,7 @@ function formatStamp(ms: number): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
-/** Keyboard overlay for listing, resuming, renaming and deleting saved sessions. */
+/** Keyboard overlay for listing, searching, resuming, renaming and deleting saved sessions. */
 export class SessionMenu {
   mode: "list" | "rename";
   selected = 0;
@@ -44,10 +48,32 @@ export class SessionMenu {
   currentId?: string;
   renameInput = "";
   confirmDeleteId?: string;
+  query = "";
+  searching = false;
+  scope: SessionFilterScope = "all";
+  private readonly cwd?: string;
+  private readonly now: () => number;
 
-  constructor(opts: { currentId?: string; loading?: boolean } = {}) {
+  constructor(
+    opts: {
+      currentId?: string;
+      loading?: boolean;
+      cwd?: string;
+      query?: string;
+      now?: () => number;
+    } = {},
+  ) {
     this.loading = Boolean(opts.loading);
     if (opts.currentId) this.currentId = opts.currentId;
+    if (opts.cwd) this.cwd = opts.cwd;
+    this.now = opts.now ?? (() => Date.now());
+    const initialQuery = opts.query?.trim();
+    if (initialQuery) {
+      this.query = graphemes(sanitizeTerminalText(initialQuery).replace(/[\r\n\t]+/g, " "))
+        .slice(0, MAX_QUERY_GRAPHEMES)
+        .join("");
+      this.searching = true;
+    }
     this.mode = "list";
   }
 
@@ -68,21 +94,73 @@ export class SessionMenu {
     this.loading = loading;
   }
 
+  private scopeOptions(): SessionFilterScope[] {
+    return this.cwd ? ["all", "workspace", "recent"] : ["all", "recent"];
+  }
+
+  /** Sessions matching the active scope and search query, in store order. */
+  visibleSessions(): SessionSummary[] {
+    const terms = this.query
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((term) => term.length > 0);
+    const cutoff = this.now() - RECENT_WINDOW_MS;
+    return this.sessions.filter((session) => {
+      if (this.scope === "workspace" && session.cwd !== this.cwd) return false;
+      if (this.scope === "recent" && session.updated < cutoff) return false;
+      if (terms.length === 0) return true;
+      const haystack = [
+        session.id,
+        session.name ?? "",
+        session.provider,
+        session.model,
+        session.cwd,
+        session.preview ?? "",
+        formatStamp(session.updated),
+        session.created,
+      ]
+        .join(" ")
+        .toLowerCase();
+      return terms.every((term) => haystack.includes(term));
+    });
+  }
+
   private clampSelection(): void {
-    if (this.sessions.length === 0) this.selected = 0;
-    else this.selected = Math.max(0, Math.min(this.selected, this.sessions.length - 1));
+    const count = this.visibleSessions().length;
+    if (count === 0) this.selected = 0;
+    else this.selected = Math.max(0, Math.min(this.selected, count - 1));
   }
 
   private selectedSession(): SessionSummary | undefined {
     this.clampSelection();
-    return this.sessions[this.selected];
+    return this.visibleSessions()[this.selected];
+  }
+
+  private clearSearch(): void {
+    this.query = "";
+    this.searching = false;
+    this.selected = 0;
+    this.error = undefined;
+    this.confirmDeleteId = undefined;
   }
 
   hint(): string {
     if (this.loading) return "loading sessions... esc close";
     if (this.mode === "rename") return "type name · enter save · esc back";
     if (this.confirmDeleteId) return "press d again to delete · esc cancel";
-    return "up/down move · enter resume · r rename · d delete · esc close";
+    if (this.searching || this.query) {
+      return `type to search · esc clear · tab filter: ${this.scope} · up/down enter resume`;
+    }
+    return `type or / search · tab filter: ${this.scope} · up/down move · enter resume · r rename · d delete · esc close`;
+  }
+
+  private cycleScope(): void {
+    const options = this.scopeOptions();
+    const current = options.indexOf(this.scope);
+    this.scope = options[(current + 1) % options.length] ?? "all";
+    this.selected = 0;
+    this.confirmDeleteId = undefined;
+    this.error = undefined;
   }
 
   handleKey(key: SessionMenuKey): SessionMenuAction {
@@ -142,16 +220,53 @@ export class SessionMenu {
         this.error = undefined;
         return null;
       }
+      if (this.searching || this.query) {
+        this.clearSearch();
+        return null;
+      }
       return { action: "close" };
     }
-    if (this.sessions.length === 0) return null;
+    if (key.name === "tab") {
+      this.cycleScope();
+      return null;
+    }
+    if (key.name === "backspace") {
+      if (this.query) {
+        const parts = graphemes(this.query);
+        parts.pop();
+        this.query = parts.join("");
+        this.selected = 0;
+        this.confirmDeleteId = undefined;
+        if (!this.query) this.searching = false;
+      } else if (this.searching) {
+        this.searching = false;
+      }
+      return null;
+    }
+    if (key.name === "ctrl-u") {
+      if (this.query || this.searching) this.clearSearch();
+      return null;
+    }
+
+    const visible = this.visibleSessions();
+    if (visible.length === 0) {
+      if (key.name === "text" || key.name === "paste") {
+        const clean = sanitizeTerminalText((key.text ?? "").replace(/[\r\n\t]+/g, " "));
+        if (clean) {
+          this.searching = true;
+          this.query = graphemes(this.query + clean).slice(0, MAX_QUERY_GRAPHEMES).join("");
+          this.selected = 0;
+        }
+      }
+      return null;
+    }
     if (key.name === "up") {
-      this.selected = (this.selected - 1 + this.sessions.length) % this.sessions.length;
+      this.selected = (this.selected - 1 + visible.length) % visible.length;
       this.confirmDeleteId = undefined;
       return null;
     }
     if (key.name === "down") {
-      this.selected = (this.selected + 1) % this.sessions.length;
+      this.selected = (this.selected + 1) % visible.length;
       this.confirmDeleteId = undefined;
       return null;
     }
@@ -161,27 +276,42 @@ export class SessionMenu {
       return null;
     }
     if (key.name === "end") {
-      this.selected = this.sessions.length - 1;
+      this.selected = visible.length - 1;
       this.confirmDeleteId = undefined;
       return null;
     }
     const session = this.selectedSession();
     if (!session) return null;
     if (key.name === "enter") return { action: "resume", id: session.id };
-    if (key.name === "text" && key.text === "r") {
+    if (!this.searching && !this.query && key.name === "text" && key.text === "r") {
       this.mode = "rename";
       this.renameInput = "";
       this.error = undefined;
       this.confirmDeleteId = undefined;
       return null;
     }
-    if (key.name === "text" && key.text === "d") {
+    if (!this.searching && !this.query && key.name === "text" && key.text === "d") {
       if (this.confirmDeleteId === session.id) {
         this.confirmDeleteId = undefined;
         this.error = undefined;
         return { action: "delete", id: session.id };
       }
       this.confirmDeleteId = session.id;
+      this.error = undefined;
+      return null;
+    }
+    if (key.name === "text" || key.name === "paste") {
+      const raw = key.text ?? "";
+      if (!this.searching && !this.query && key.name === "text" && raw === "/") {
+        this.searching = true;
+        return null;
+      }
+      const clean = sanitizeTerminalText(raw.replace(/[\r\n\t]+/g, " "));
+      if (!clean) return null;
+      this.searching = true;
+      this.query = graphemes(this.query + clean).slice(0, MAX_QUERY_GRAPHEMES).join("");
+      this.selected = 0;
+      this.confirmDeleteId = undefined;
       this.error = undefined;
       return null;
     }
@@ -237,15 +367,28 @@ export class SessionMenu {
       } else if (this.sessions.length === 0) {
         addRow("(no saved sessions)", "muted");
       } else {
-        this.clampSelection();
-        this.sessions.forEach((session, index) => {
-          const selected = index === this.selected;
-          const marks = `${selected ? ">" : " "}${session.id === this.currentId ? "*" : " "}`;
-          const name = session.name ? `  "${session.name}"` : "";
-          const stamp = formatStamp(session.updated);
-          const row = `${marks} ${session.id}${name}  ${session.provider || "?"}/${session.model || "?"}  ${session.messages} msg${stamp ? `  ${stamp}` : ""}`;
-          addRow(row, selected ? "selected" : "normal", selected);
-        });
+        const visible = this.visibleSessions();
+        if (this.query || this.scope !== "all" || this.searching) {
+          const label = `filter: ${this.scope}${this.query ? ` · "${this.query}"` : ""}`;
+          addRow(label, "muted");
+        }
+        if (visible.length === 0) {
+          addRow("(no matching sessions)", "muted");
+        } else {
+          this.clampSelection();
+          visible.forEach((session, index) => {
+            const selected = index === this.selected;
+            const marks = `${selected ? ">" : " "}${session.id === this.currentId ? "*" : " "}`;
+            const name = session.name ? `  "${session.name}"` : "";
+            const stamp = formatStamp(session.updated);
+            const row = `${marks} ${session.id}${name}  ${session.provider || "?"}/${session.model || "?"}  ${session.messages} msg${stamp ? `  ${stamp}` : ""}`;
+            addRow(row, selected ? "selected" : "normal", selected);
+          });
+          const selectedSession = this.selectedSession();
+          if (selectedSession?.preview) {
+            addRow(`preview: ${selectedSession.preview}`, "muted");
+          }
+        }
       }
       if (this.confirmDeleteId) {
         addRow(`delete ${this.confirmDeleteId}? press d again · esc cancels`, "warn");

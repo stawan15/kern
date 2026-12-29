@@ -27,7 +27,7 @@ import {
 } from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
-import { createSetupProviderMenu, ProviderMenu } from "./provider-menu.ts";
+import { createCurrentProviderMenu, createSetupProviderMenu, ProviderMenu } from "./provider-menu.ts";
 import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
@@ -49,7 +49,8 @@ import {
 import type { Receipt, ToolDisplay } from "./transcript.ts";
 import type { ToolDiff } from "../tools/diff.ts";
 import { renderSideBySideDiff } from "./diff-view.ts";
-import { completeCommand, TUI_COMMANDS } from "./commands.ts";
+import { commandCatalog, completeCommand, TUI_COMMANDS, type TuiCommand } from "./commands.ts";
+import { loadCustomCommands, resolveCustomCommand, customCommandRows, type CustomCommand } from "../custom-commands.ts";
 
 export interface TuiHeaderInfo {
   version: string;
@@ -749,6 +750,8 @@ export interface TuiFrameOptions {
   busyElapsedMs?: number;
   /** True while first-run provider setup is still pending. */
   setupRequired?: boolean;
+  /** Custom slash commands shown in the palette and footer completion hints. */
+  commands?: readonly TuiCommand[];
   menu?: {
     lines: string[];
     hint: string;
@@ -1119,7 +1122,7 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
     !opts.busy &&
     paletteInput.startsWith("/") &&
     !/\s/.test(paletteInput)
-      ? TUI_COMMANDS.filter((command) => command.name.startsWith(paletteInput))
+      ? commandCatalog(opts.commands).filter((command) => command.name.startsWith(paletteInput))
       : [];
   let offset = 0;
   let slice: string[];
@@ -1416,25 +1419,33 @@ export interface TuiOptions {
   setupProvider?: string;
 }
 
-function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
+function helpNotice(
+  customCommands: readonly TuiCommand[] = [],
+): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
+  const lines = [
+    "SETUP /provider [name] [model]",
+    "/model [id] · /effort [level]",
+    "/usage · /brain [q|recent|status]",
+    "/update [auto on|off]",
+    "CHAT /mode [auto|plan] · /status",
+    "/compact · /diff · /undo [n]",
+    "/export [path]",
+    "SESSION /sessions · /copy · /help",
+    "/clear · /sandbox [on|off]",
+    "/allow-sensitive [on|off] · /exit",
+    "KEYS ? help · tab complete",
+    "shift+tab auto/plan · enter send",
+    "ctrl+j newline · pgup/pgdn scroll",
+    "ctrl+c interrupt · ctrl+d exit",
+  ];
+  if (customCommands.length > 0) {
+    const shown = customCommands.slice(0, 8).map((command) => command.name);
+    const more = customCommands.length > 8 ? ` +${customCommands.length - 8} more` : "";
+    lines.splice(1, 0, `CUSTOM ${shown.join(" ")}${more}`);
+  }
   return {
     title: "Commands",
-    lines: [
-      "SETUP /provider [name] [model]",
-      "/model [id] · /effort [level]",
-      "/usage · /brain [q|recent|status]",
-      "/update [auto on|off]",
-      "CHAT /mode [auto|plan] · /status",
-      "/compact · /diff · /undo [n]",
-      "/export [path]",
-      "SESSION /sessions · /copy · /help",
-      "/clear · /sandbox [on|off]",
-      "/allow-sensitive [on|off] · /exit",
-      "KEYS ? help · tab complete",
-      "shift+tab auto/plan · enter send",
-      "ctrl+j newline · pgup/pgdn scroll",
-      "ctrl+c interrupt · ctrl+d exit",
-    ],
+    lines,
     footer: "esc to dismiss",
     tone: "brand",
   };
@@ -1481,9 +1492,10 @@ export interface TuiCommandContext {
   onProviderChanged?: (provider: string) => void;
   openProviderMenu?: (startInForm?: boolean) => void;
   openModelMenu?: () => void;
-  openSessionMenu?: () => void;
+  openSessionMenu?: (query?: string) => void;
   onUpdateProgress?: () => void;
   undo?: (count?: number) => Promise<{ restored: string[]; remaining: number }>;
+  commands?: readonly TuiCommand[];
   compactConversation?: () => Promise<{
     before: number;
     after: number;
@@ -1741,7 +1753,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       ctx.finish(0);
       return;
     case "/help":
-      model.addNotice(helpNotice());
+      model.addNotice(helpNotice(ctx.commands));
       return;
     case "/clear":
       await ctx.clearConversation();
@@ -2203,10 +2215,27 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
     }
     case "/sessions": {
       if (ctx.openSessionMenu) {
-        ctx.openSessionMenu();
+        ctx.openSessionMenu(arg || undefined);
         return;
       }
-      const sessions = await runtime.store.list(10, runtime.secrets);
+      const allSessions = await runtime.store.list(50, runtime.secrets);
+      const terms = arg.toLowerCase().split(/\s+/).filter(Boolean);
+      const sessions = terms.length
+        ? allSessions.filter((session) => {
+            const haystack = [
+              session.id,
+              session.name ?? "",
+              session.provider,
+              session.model,
+              session.cwd,
+              session.preview ?? "",
+              formatSessionStamp(session.updated),
+            ]
+              .join(" ")
+              .toLowerCase();
+            return terms.every((term) => haystack.includes(term));
+          })
+        : allSessions;
       const currentId = runtime.session?.id;
       model.addNotice({
         title: "Sessions",
@@ -2385,6 +2414,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let cols = stdout.columns ?? 80;
   let rows = stdout.rows ?? 24;
   const model = new TuiModel();
+  const customCommands = await loadCustomCommands(
+    opts.runtime.cwd,
+    opts.runtime.store.root,
+  ).catch(() => []);
+  const customCommandUi = customCommandRows(customCommands);
   const startupNotes = opts.notes ?? [];
   for (const note of startupNotes) {
     model.addNotice({ title: "Session", lines: [note], tone: "brand" });
@@ -2535,6 +2569,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         retryInfo: model.retryInfo,
         ...(turnStartedAt !== undefined ? { busyElapsedMs: Date.now() - turnStartedAt } : {}),
         setupRequired,
+        ...(customCommandUi.length > 0 ? { commands: customCommandUi } : {}),
         ...(questionPanel ? { question: questionPanel } : {}),
         ...(menuPanel && !questionPanel
           ? {
@@ -2704,12 +2739,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     }
   }
 
-  async function runTurn(text: string): Promise<void> {
+  async function runTurn(text: string, displayText = text): Promise<void> {
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
       safeRender();
       return;
     }
-    model.pushItem({ kind: "user", text });
+    model.pushItem({ kind: "user", text: displayText });
     model.busy = true;
     model.spinner = 0;
     model.scrollOffset = 0;
@@ -2823,14 +2858,22 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       ? new ProviderMenu("form")
       : setupRequired
         ? createSetupMenu()
-        : new ProviderMenu("list");
+        : createCurrentProviderMenu(
+            opts.runtime.listProviders?.() ?? [],
+            opts.runtime.provider,
+          );
     model.scrollOffset = 0;
     safeRender();
   }
 
-  function showSessionMenu(): void {
+  function showSessionMenu(query?: string): void {
     if (setupRequired || model.busy) return;
-    const menu = new SessionMenu({ currentId: opts.runtime.session?.id, loading: true });
+    const menu = new SessionMenu({
+      currentId: opts.runtime.session?.id,
+      loading: true,
+      cwd: opts.runtime.cwd,
+      ...(query ? { query } : {}),
+    });
     sessionMenu = menu;
     model.scrollOffset = 0;
     safeRender();
@@ -2948,6 +2991,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       openModelMenu: showModelMenu,
       openSessionMenu: showSessionMenu,
       undo: undoConversation,
+      commands: customCommandUi,
       compactConversation,
       onProviderChanged: (provider) => {
         if (provider.trim()) setupRequired = false;
@@ -2972,30 +3016,38 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function submit(text: string): void {
+    let promptText = text;
+    let displayText = text;
     if (text.startsWith("/")) {
-      const command = runTuiCommand(text, commandContext());
-      if (model.updating) startSpinner();
-      void command
-        .then(() => {
-          if (!model.updating && !model.busy) stopSpinner();
-          refreshContextLabel();
-          safeRender();
-        })
-        .catch((error: unknown) => {
-          if (!model.updating && !model.busy) stopSpinner();
-          if (finished) return;
-          model.addError(errorMessage(error));
-          safeRender();
-        });
-      if (model.updating) safeRender();
-      return;
+      const custom = resolveCustomCommand(text, customCommands);
+      if (custom) {
+        promptText = custom.prompt;
+        displayText = text.trim();
+      } else {
+        const command = runTuiCommand(text, commandContext());
+        if (model.updating) startSpinner();
+        void command
+          .then(() => {
+            if (!model.updating && !model.busy) stopSpinner();
+            refreshContextLabel();
+            safeRender();
+          })
+          .catch((error: unknown) => {
+            if (!model.updating && !model.busy) stopSpinner();
+            if (finished) return;
+            model.addError(errorMessage(error));
+            safeRender();
+          });
+        if (model.updating) safeRender();
+        return;
+      }
     }
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
       model.addError(setupBlockedMessage(setupRequired));
       safeRender();
       return;
     }
-    void runTurn(text).catch((error: unknown) => {
+    void runTurn(promptText, displayText).catch((error: unknown) => {
       model.busy = false;
       controller = undefined;
       stopSpinner();
@@ -3342,7 +3394,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         continue;
       }
       if (action?.action === "complete") {
-        const completed = completeCommand(model.inputText());
+        const completed = completeCommand(model.inputText(), customCommandUi);
         if (completed !== null && completed !== model.inputText()) model.setInput(completed);
         safeRender();
         continue;

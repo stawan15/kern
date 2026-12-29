@@ -944,12 +944,31 @@ test("slash command completion and hint helpers", () => {
   expect(completeCommand("/")).toBe("/help ");
   expect(completeCommand("hello")).toBeNull();
   expect(completeCommand("/zzz")).toBeNull();
+  const custom = [{ name: "/review", description: "Review changes" }];
+  expect(commandCompletions("/rev", custom)).toEqual(["/review"]);
+  expect(completeCommand("/rev", custom)).toBe("/review ");
+  expect(commandCompletions("/m", custom)).toEqual(["/model", "/mode"]);
 
   const model = new TuiModel();
   const parser = new TuiInputParser();
   feed(model, parser, "/m");
   expect(feed(model, parser, "\t")).toEqual([{ action: "complete" }]);
   expect(model.inputText()).toBe("/m");
+});
+
+test("renderTuiFrame palette includes custom slash commands", () => {
+  const model = new TuiModel();
+  const parser = new TuiInputParser();
+  feed(model, parser, "/rev");
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      commands: [{ name: "/review", description: "Review changed files" }],
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("/review");
+  expect(text).toContain("Review changed files");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
 });
 
 test("TuiModel tracks per-session usage stats and copies last answer", () => {
@@ -2203,9 +2222,19 @@ test("runTuiCommand shows context usage, compact command and sessions overlay", 
   expect(lastErrorMessage(failing.model)).toBe("compact failed: summary failed");
 
   let opened = 0;
-  const overlay = makeCommandContext({ openSessionMenu: () => opened++ });
+  let openedQuery: string | undefined;
+  const overlay = makeCommandContext({
+    openSessionMenu: (query) => {
+      opened++;
+      openedQuery = query;
+    },
+  });
   await runTuiCommand("/sessions", overlay.ctx);
   expect(opened).toBe(1);
+  expect(openedQuery).toBeUndefined();
+  await runTuiCommand("/sessions my session", overlay.ctx);
+  expect(opened).toBe(2);
+  expect(openedQuery).toBe("my session");
   expect(overlay.model.items).toEqual([]);
 });
 

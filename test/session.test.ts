@@ -291,5 +291,25 @@ describe("session store", () => {
     expect(listed[1]).toMatchObject({ id: first.id, cwd: "/first", messages: 2 });
     expect(listed[0]?.updated).toBeGreaterThanOrEqual(listed[1]?.updated ?? 0);
     expect((await store.list(1)).map((entry) => entry.id)).toEqual([second.id]);
+    expect(listed[0]?.preview).toBe("three");
+    expect(listed[1]?.preview).toBe("two");
+  });
+
+  test("session previews track compact snapshots and redact secrets", async () => {
+    const store = new SessionStore(root);
+    const writer = await store.create({ ...meta, cwd: "/preview" }, ["top-secret"]);
+    await writer.append({ role: "user", content: "first\nsecond" });
+    await writer.append({ role: "assistant", content: "answer with top-secret token" });
+    await writer.append({ role: "tool", toolCallId: "t1", toolName: "read", content: "tool output" });
+    let listed = (await store.list(10, ["top-secret"])).find((entry) => entry.id === writer.id);
+    expect(listed?.preview).toBe("answer with [REDACTED] token");
+
+    await writer.replace([
+      { role: "user", content: "summary prompt" },
+      { role: "assistant", content: "  compacted\nsummary  " },
+    ]);
+    listed = (await store.list(10, ["top-secret"])).find((entry) => entry.id === writer.id);
+    expect(listed?.messages).toBe(2);
+    expect(listed?.preview).toBe("compacted summary");
   });
 });

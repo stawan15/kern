@@ -296,15 +296,21 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
     `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
-    `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
-    active session protected), `/copy` (OSC 52), `/export [path]` (markdown
+    `/sessions [query]` (keyboard overlay: search id/name/provider/model/
+    workspace/date/preview, Tab scope all/workspace/recent-7d, selected preview,
+    resume, rename, delete saved sessions; active session protected), `/copy`
+    (OSC 52), custom project/user slash commands from `.kern/commands/*.md` and
+    `<config>/commands/*.md` (frontmatter description, `$ARGUMENTS` expansion,
+    both TUI and REPL), `/export [path]` (markdown
     transcript in workspace, redacted), `/undo [n]` (restore write/edit
     checkpoints), `/clear`, `/allow-sensitive`, `/sandbox [on|off]`,
     `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), showing
-    provider names with availability/current marker (default models are shown
-    on the Connect/Add screens and model picker); quick Connect provider screen with masked
+    provider names with availability/current marker, current provider
+    preselected when opening `/provider`, type-to-filter by name (Esc clears
+    filter before closing); default models are shown on the Connect/Add screens
+    and model picker; quick Connect provider screen with masked
     session-only API key and editable Model field (Tab/Up/Down toggles;
     supports custom providers without a default model, including already-keyed
     ones); connect itself makes

@@ -121,6 +121,8 @@ export interface SessionSummary {
   name?: string;
   messages: number;
   updated: number;
+  /** Short redacted preview of the last user/assistant text message. */
+  preview?: string;
 }
 
 const sessionNameSegmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
@@ -143,6 +145,18 @@ export function cleanSessionName(name: string): string {
 
 function isMessageObject(value: unknown): value is Message {
   return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+const MAX_PREVIEW_CHARS = 120;
+
+function previewFromMessage(message: Message, secrets: string[]): string | undefined {
+  if (message.role !== "user" && message.role !== "assistant") return undefined;
+  if (typeof message.content !== "string") return undefined;
+  const clean = redactString(message.content, secrets)
+    .replace(/[\x00-\x1f\x7f]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  return clean ? clean.slice(0, MAX_PREVIEW_CHARS) : undefined;
 }
 
 export class SessionStore {
@@ -194,6 +208,7 @@ export class SessionStore {
       }
       let meta: Record<string, unknown> | undefined;
       let messages = 0;
+      let preview: string | undefined;
       let renamed: string | undefined;
       for (const line of text.split("\n")) {
         if (!line.trim()) continue;
@@ -202,9 +217,18 @@ export class SessionStore {
           if (parsed === null || typeof parsed !== "object") continue;
           const record = parsed as Record<string, unknown>;
           if (record.type === "meta" && !meta) meta = record;
-          else if (record.type === "message" && isMessageObject(record.message)) messages++;
-          else if (record.type === "compact" && Array.isArray(record.messages)) {
-            messages = record.messages.filter(isMessageObject).length;
+          else if (record.type === "message" && isMessageObject(record.message)) {
+            messages++;
+            const nextPreview = previewFromMessage(record.message, secrets);
+            if (nextPreview) preview = nextPreview;
+          } else if (record.type === "compact" && Array.isArray(record.messages)) {
+            const compactMessages = record.messages.filter(isMessageObject);
+            messages = compactMessages.length;
+            preview = undefined;
+            for (const message of compactMessages) {
+              const nextPreview = previewFromMessage(message, secrets);
+              if (nextPreview) preview = nextPreview;
+            }
           } else if (record.type === "rename" && meta && typeof record.name === "string") {
             const valid = cleanSessionNameSafe(redactString(record.name, secrets));
             if (valid) renamed = valid;
@@ -227,6 +251,7 @@ export class SessionStore {
         ...(name ? { name } : {}),
         messages,
         updated: entry.mtime,
+        ...(preview ? { preview } : {}),
       });
     }
     return summaries;
