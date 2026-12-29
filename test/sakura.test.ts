@@ -1,0 +1,316 @@
+import { expect, test } from "bun:test";
+import { displayWidth } from "../src/terminal/ansi.ts";
+import { renderSideBySideDiff } from "../src/terminal/diff-view.ts";
+import { renderHeroLines } from "../src/terminal/hero.ts";
+import {
+  createStyle,
+  DEFAULT_THEME,
+  parseThemeName,
+  THEME_NAMES,
+  themeLabel,
+} from "../src/terminal/style.ts";
+import {
+  applyTurnEvent,
+  renderTuiFrame,
+  TuiModel,
+  type TuiFrameOptions,
+} from "../src/terminal/tui.ts";
+import { buildSideBySideDiff } from "../src/tools/diff.ts";
+
+const heroInfo = {
+  version: "0.3.0",
+  model: "opencode-go/deepseek-v4.1-flash",
+  mode: "auto",
+  cwd: "/Users/you/kern",
+  effort: "high" as const,
+};
+
+const sakuraInfo = {
+  ...heroInfo,
+  context: "ctx 30%",
+  contextUsed: 39_000,
+  contextLimit: 128_000,
+  cache: "cache 84%",
+};
+
+function sakuraOptions(
+  model: TuiModel,
+  style: TuiFrameOptions["style"],
+  overrides: Partial<TuiFrameOptions> = {},
+): TuiFrameOptions {
+  return {
+    width: 80,
+    height: 24,
+    style,
+    info: sakuraInfo,
+    items: model.items,
+    inputText: model.inputText(),
+    inputCursor: model.cursor,
+    busy: model.busy,
+    spinner: model.spinner,
+    scrollOffset: model.scrollOffset,
+    hintArmed: model.hintArmed,
+    ...(model.activeTool ? { activeTool: model.activeTool } : {}),
+    activeToolCount: model.activeToolCount,
+    ...overrides,
+  };
+}
+
+function stripAnsi(value: string | undefined): string {
+  return (value ?? "").replace(/\x1b\[[0-9;]*m/g, "");
+}
+
+test("theme parser, labels and palette switching", () => {
+  expect(DEFAULT_THEME).toBe("pink-night");
+  expect(THEME_NAMES).toEqual(["pink-night", "sky-day", "minimal"]);
+  expect(parseThemeName("pink-night")).toBe("pink-night");
+  expect(parseThemeName("PINK")).toBe("pink-night");
+  expect(parseThemeName("night")).toBe("pink-night");
+  expect(parseThemeName("sky-day")).toBe("sky-day");
+  expect(parseThemeName("light")).toBe("sky-day");
+  expect(parseThemeName("sage")).toBe("minimal");
+  expect(parseThemeName("bogus")).toBeNull();
+  expect(parseThemeName(" ")).toBeNull();
+  expect(themeLabel("pink-night")).toBe("SAKURA · NIGHT");
+  expect(themeLabel("sky-day")).toBe("SAKURA · DAY");
+  expect(themeLabel("minimal")).toBe("SAGE · MINIMAL");
+
+  const style = createStyle(true, true, "minimal");
+  expect(style.theme).toBe("minimal");
+  expect(style.brand("K")).toBe("\x1b[38;2;148;196;176mK\x1b[0m");
+  style.setTheme("pink-night");
+  expect(style.theme).toBe("pink-night");
+  expect(style.brand("K")).toBe("\x1b[38;2;255;121;188mK\x1b[0m");
+  expect(style.info("W")).toBe("\x1b[38;2;105;155;255mW\x1b[0m");
+  expect(style.diffAdded("A")).toContain("\x1b[38;2;161;235;192;48;2;27;58;43m");
+  style.setTheme("sky-day");
+  expect(style.brand("K")).toBe("\x1b[38;2;45;94;197mK\x1b[0m");
+  expect(style.err("E")).toBe("\x1b[38;2;196;58;88mE\x1b[0m");
+
+  const plainStyle = createStyle(false, false, "pink-night");
+  expect(plainStyle.brand("K")).toBe("K");
+  expect(plainStyle.paintLine("hello")).toBe("hello");
+
+  style.setTheme("pink-night");
+  const painted = style.paintLine("\x1b[38;2;255;121;188mK\x1b[0m tail");
+  expect(painted.startsWith("\x1b[38;2;239;222;232;48;2;21;15;24m")).toBe(true);
+  expect(painted).toContain("\x1b[0m\x1b[38;2;239;222;232;48;2;21;15;24m tail");
+  expect(painted).not.toContain("\x1b[48;2;21;15;24m\x1b[0m");
+
+  style.setTheme("sky-day");
+  const day = style.paintLine("x");
+  expect(day).toContain("48;2;249;249;253m");
+
+  const sixteen = createStyle(true, false, "pink-night");
+  expect(sixteen.brand("K")).toBe("\x1b[95mK\x1b[0m");
+  expect(sixteen.diffAdded("A")).toBe("\x1b[42;30mA\x1b[0m");
+  expect(sixteen.paintLine("x")).toBe("x");
+});
+
+test("hero renders responsive pixel whale and KERN HARNESS blocks without overflow", () => {
+  const style = createStyle(false, false, "pink-night");
+  const full = renderHeroLines(heroInfo, 100, style, 40);
+  const fullText = full.join("\n");
+  expect(fullText).toContain("KERN 0.3.0");
+  expect(fullText).toContain("Explore the uncharted!");
+  expect(fullText).toContain("opencode-go/deepseek-v4.1-flash · effort high");
+  expect(fullText).toContain("/Users/you/kern");
+  expect(fullText).toContain("Tip: type /help");
+  expect(full.filter((line) => line.includes("█")).length).toBeGreaterThan(10);
+
+  const medium = renderHeroLines(heroInfo, 80, style, 24);
+  expect(medium.join("\n")).toContain("KERN 0.3.0");
+  expect(medium.join("\n")).toContain("Explore the uncharted!");
+  expect(medium.filter((line) => line.includes("█")).length).toBeLessThan(
+    full.filter((line) => line.includes("█")).length,
+  );
+
+  const compact = renderHeroLines(heroInfo, 40, style, 12);
+  expect(compact.join("\n")).toContain("KERN 0.3.0");
+  expect(compact.join("\n")).toContain("Explore the uncharted!");
+  expect(compact.some((line) => line.includes("█"))).toBe(false);
+
+  for (const width of [20, 40, 52, 58, 62, 80, 120]) {
+    for (const height of [5, 12, 16, 24, 32]) {
+      for (const line of renderHeroLines(heroInfo, width, style, height)) {
+        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      }
+    }
+  }
+
+  const colored = renderHeroLines(heroInfo, 100, createStyle(true, true, "pink-night"), 40);
+  expect(colored.join("\n")).toContain("\x1b[38;2;105;155;255m█");
+  expect(colored.join("\n")).toContain("\x1b[38;2;255;121;188m█");
+});
+
+test("side-by-side diff rendering pairs removed and added lines and falls back narrowly", () => {
+  const diff = buildSideBySideDiff(
+    "src/a.ts",
+    "const alpha = 1;\nconst beta = 2;\nconst gamma = 3;\n",
+    "const alpha = 1;\nconst BETA = 20;\nconst gamma = 3;\nextra();\n",
+  );
+  expect(diff.added).toBe(2);
+  expect(diff.removed).toBe(1);
+  expect(diff.rows.some((row) => row.left?.text === "const beta = 2;" && row.right?.text === "const BETA = 20;")).toBe(true);
+
+  const plain = createStyle(false, false, "pink-night");
+  const wide = renderSideBySideDiff(diff, 76, plain);
+  expect(wide.join("\n")).toContain("│");
+  expect(wide.join("\n")).toContain("const beta = 2;");
+  expect(wide.join("\n")).toContain("const BETA = 20;");
+  expect(wide.join("\n")).toContain("2 - const beta = 2;");
+  expect(wide.join("\n")).toContain("2 + const BETA = 20;");
+  for (const line of wide) expect(displayWidth(line)).toBeLessThanOrEqual(76);
+
+  const narrow = renderSideBySideDiff(diff, 36, plain);
+  expect(narrow.join("\n")).not.toContain("│");
+  expect(narrow.join("\n")).toContain("2 - const beta = 2;");
+  expect(narrow.join("\n")).toContain("2 + const BETA = 20;");
+  for (const line of narrow) expect(displayWidth(line)).toBeLessThanOrEqual(36);
+
+  const colored = renderSideBySideDiff(diff, 76, createStyle(true, true, "sky-day"));
+  const coloredText = colored.join("\n");
+  expect(coloredText).toContain("\x1b[38;2;163;45;75;48;2;251;226;233m");
+  expect(coloredText).toContain("\x1b[38;2;26;112;66;48;2;223;244;232m");
+});
+
+test("diff builder handles new files, distant changes, gaps and output caps", () => {
+  const added = buildSideBySideDiff("new.ts", "", "one\ntwo\n");
+  expect(added).toMatchObject({ path: "new.ts", added: 2, removed: 0, truncated: false });
+  expect(added.rows.map((row) => row.right?.text)).toEqual(["one", "two"]);
+  expect(added.rows.every((row) => row.left === undefined)).toBe(true);
+
+  const unchanged = buildSideBySideDiff("same.ts", "one\ntwo\n", "one\ntwo\n");
+  expect(unchanged.rows).toEqual([]);
+  expect(unchanged).toMatchObject({ added: 0, removed: 0 });
+
+  const manyLines = Array.from({ length: 30 }, (_, index) => `line-${String(index + 1).padStart(2, "0")}`);
+  const after = [...manyLines];
+  after[1] = "changed-top";
+  after[28] = "changed-bottom";
+  const distant = buildSideBySideDiff("long.ts", manyLines.join("\n") + "\n", after.join("\n") + "\n");
+  expect(distant.rows.some((row) => row.gap === true)).toBe(true);
+  expect(distant.rows.some((row) => row.left?.text === "changed-top" || row.right?.text === "changed-top")).toBe(true);
+  expect(distant.rows.some((row) => row.right?.text === "changed-bottom")).toBe(true);
+
+  const hugeBefore = Array.from({ length: 120 }, (_, index) => `old-${index}`).join("\n");
+  const hugeAfter = Array.from({ length: 120 }, (_, index) => `new-${index}`).join("\n");
+  const huge = buildSideBySideDiff("huge.ts", hugeBefore, hugeAfter);
+  expect(huge.truncated).toBe(true);
+  expect(huge.rows.length).toBeLessThanOrEqual(81);
+  expect(huge.rows.at(-1)?.gap).toBe(true);
+});
+
+test("sakura frame paints pink-night hero, rounded input, progress bar and footer", () => {
+  const model = new TuiModel();
+  const style = createStyle(false, false, "pink-night");
+  const frame = renderTuiFrame(sakuraOptions(model, style));
+  expect(frame.lines).toHaveLength(24);
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+  const text = frame.lines.join("\n");
+  expect(frame.lines[0]).toContain(">_ kern 0.3.0");
+  expect(frame.lines[0]).toContain("● SAKURA · NIGHT");
+  expect(text).toContain("Explore the uncharted!");
+  expect(text).toContain("KERN 0.3.0");
+  expect(text).toContain("Tip: type /help");
+  expect(text).toContain("Try: explain this repo");
+  expect(text).toContain("╭");
+  expect(text).toContain("╰");
+  expect(text).toContain("Type a task, or / for commands...");
+  expect(text).toContain("█");
+  expect(text).toContain("░");
+  expect(text).toContain("39k/128k 30.5%");
+  expect(frame.lines[23]).toContain("opencode-go/deepseek-v4.1-flash");
+  expect(frame.lines[23]).toContain("effort high");
+  expect(frame.lines[23]).toContain("cache 84%");
+  expect(frame.lines[23]).toContain("ctx 30%");
+  expect(frame.cursorVisible).toBe(true);
+  expect(frame.cursorRow).toBeGreaterThan(15);
+  expect(frame.cursorCol).toBeLessThan(80);
+  expect(frame.transcriptHeight).toBeGreaterThan(0);
+});
+
+test("sakura sky-day uses its own palette and minimal remains switchable", () => {
+  const model = new TuiModel();
+  const style = createStyle(true, true, "sky-day");
+  const frame = renderTuiFrame(sakuraOptions(model, style));
+  const joined = frame.lines.join("\n");
+  expect(stripAnsi(frame.lines[0])).toContain("● SAKURA · DAY");
+  expect(joined).toContain("38;2;45;94;197m");
+  expect(joined).toContain("Explore the uncharted!");
+  expect(joined).not.toContain("SAKURA · NIGHT");
+
+  style.setTheme("minimal");
+  const minimal = renderTuiFrame(sakuraOptions(model, style));
+  expect(stripAnsi(minimal.lines[0])).toBe("  >_ kern 0.3.0");
+  expect(minimal.lines.join("\n")).not.toContain("Explore the uncharted!");
+  expect(stripAnsi(minimal.lines[20])).toBe("─".repeat(80));
+});
+
+test("sakura frame renders busy thinking status, retries, scrolling and compact input", () => {
+  const model = new TuiModel();
+  model.setInput("hello");
+  model.busy = true;
+  model.activeTool = { name: "bash", target: "bun test" };
+  const style = createStyle(false, false, "pink-night");
+  const busy = renderTuiFrame(sakuraOptions(model, style, { busy: true, busyElapsedMs: 2300 }));
+  const busyText = busy.lines.join("\n");
+  expect(busyText).toContain("Thinking");
+  expect(busyText).toContain("bash bun test");
+  expect(busyText).toContain("ctrl+c interrupt");
+  expect(busy.lines[23]).toContain("bash running...");
+  expect(busy.lines[23]).toContain("2.3s");
+  expect(busy.cursorVisible).toBe(false);
+
+  model.busy = false;
+  model.setInput("x".repeat(200));
+  const narrow = renderTuiFrame(sakuraOptions(model, style, { width: 40, height: 12 }));
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
+  expect(narrow.lines.join("\n")).toContain("KERN 0.3.0");
+  expect(narrow.lines.join("\n")).toContain("╭");
+  expect(narrow.cursorCol).toBeLessThan(40);
+});
+
+test("sakura tool cards render side-by-side edit diffs and carry TL event diffs", () => {
+  const diff = buildSideBySideDiff(
+    "src/a.ts",
+    "one\ntwo\nthree\n",
+    "one\nTWO\nthree\n",
+  );
+  const model = new TuiModel();
+  const state: { assistant?: Extract<(typeof model.items)[number], { kind: "assistant" }> } = {};
+  applyTurnEvent(
+    model,
+    {
+      type: "tool",
+      display: { name: "edit", target: "src/a.ts", detail: "+1 -1", ok: true, durationMs: 1000 },
+      diff,
+    },
+    state,
+  );
+  expect(model.items[0]).toMatchObject({ kind: "tool", diff });
+
+  const style = createStyle(false, false, "pink-night");
+  const frame = renderTuiFrame(sakuraOptions(model, style, { width: 90, height: 32 }));
+  const text = frame.lines.join("\n");
+  expect(text).toContain("src/a.ts");
+  expect(text).toContain("(+1 -1)");
+  expect(text).toContain("│");
+  expect(text).toContain("2 - two");
+  expect(text).toContain("2 + TWO");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(90);
+
+  const narrow = renderTuiFrame(sakuraOptions(model, style, { width: 48, height: 32 }));
+  const narrowText = narrow.lines.join("\n");
+  expect(narrowText).toContain("2 - two");
+  expect(narrowText).toContain("2 + TWO");
+  const narrowDiffLine = narrow.lines.find((line) => line.includes("2 - two")) ?? "";
+  expect(narrowDiffLine).not.toContain("│");
+  for (const line of narrow.lines) expect(displayWidth(line)).toBeLessThanOrEqual(48);
+
+  const colored = renderTuiFrame(
+    sakuraOptions(model, createStyle(true, true, "pink-night"), { width: 90, height: 32 }),
+  );
+  expect(colored.lines.join("\n")).toContain("48;2;64;31;44m");
+  expect(colored.lines.join("\n")).toContain("48;2;27;58;43m");
+});

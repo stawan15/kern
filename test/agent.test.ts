@@ -222,6 +222,9 @@ describe("agent loop", () => {
     const toolEvents = events.filter((e) => e.type === "tool");
     expect(toolEvents).toHaveLength(3);
     expect(toolEvents.map((e) => (e.type === "tool" ? e.display.name : ""))).toEqual(["read", "edit", "bash"]);
+    const editEvent = toolEvents[1];
+    expect(editEvent?.type === "tool" ? editEvent.diff?.path : undefined).toBe("a.txt");
+    expect(editEvent?.type === "tool" ? editEvent.diff?.rows.some((row) => row.right?.kind === "add" && row.right.text === "new") : false).toBe(true);
     const end = events.at(-1);
     expect(end?.type === "turn_end" ? end.tools : 0).toBe(3);
     expect(events.some((e) => e.type === "text" && e.text === "done")).toBe(true);

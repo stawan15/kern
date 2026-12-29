@@ -226,6 +226,40 @@ describe("read / write / edit tools", () => {
     expect(await fs.readFile(path.join(workspace, "mixed.txt"), "utf8")).toBe("x\r\nx\n");
   });
 
+  test("edit and write tools attach side-by-side diff metadata", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(
+      path.join(workspace, "retry.ts"),
+      "const delay = 1000;\nawait sleep(delay);\nreturn retry(fn, left - 1);\n",
+    );
+    const edited = await executeTool(
+      "edit",
+      {
+        path: "retry.ts",
+        old_string: "const delay = 1000;",
+        new_string: "const base = Math.min(cap, 200 << k);\nconst delay = base + jitter(120);",
+      },
+      ctx,
+    );
+    expect(edited.isError).toBeFalsy();
+    const editDiff = edited.meta?.diff as {
+      path: string;
+      added: number;
+      removed: number;
+      rows: Array<{ left?: { no: number; text: string; kind: string }; right?: { no: number; text: string; kind: string } }>;
+    };
+    expect(editDiff).toMatchObject({ path: "retry.ts", added: 2, removed: 1, truncated: false });
+    expect(editDiff.rows.some((row) => row.left?.kind === "del" && row.left.text.includes("const delay = 1000;"))).toBe(true);
+    expect(editDiff.rows.some((row) => row.right?.kind === "add" && row.right.text.includes("const base = Math.min"))).toBe(true);
+    expect(editDiff.rows.some((row) => row.left?.kind === "context" && row.left.text.includes("await sleep(delay);"))).toBe(true);
+
+    const written = await executeTool("write", { path: "fresh.ts", content: "alpha\nbeta\n" }, ctx);
+    expect(written.isError).toBeFalsy();
+    expect(written.meta?.diff).toMatchObject({ path: "fresh.ts", added: 2, removed: 0 });
+    const overwritten = await executeTool("write", { path: "fresh.ts", content: "alpha\nBETA\n" }, ctx);
+    expect(overwritten.meta?.diff).toMatchObject({ path: "fresh.ts", added: 1, removed: 1 });
+  });
+
   test("read lists directories sorted, paged and skips sensitive entries", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     await fs.writeFile(path.join(workspace, "b.txt"), "b");
