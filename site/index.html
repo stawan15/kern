@@ -224,9 +224,10 @@
             <p class="feature-meta"><span>04</span><span>Bring your own model</span></p>
             <h3>Your provider. Your key.</h3>
             <p>
-              19 provider presets plus custom OpenAI-compatible or Anthropic endpoints. An
-              explicit <code>/model</code> picker fetches live metadata on request, with
-              optional effort and OpenCode Go quota display.
+              19 provider presets plus custom OpenAI-compatible or Anthropic endpoints, with
+              an optional <code>--fallback</code> provider/model. An explicit
+              <code>/model</code> picker fetches live metadata on request, with optional effort
+              and OpenCode Go quota display.
             </p>
             <ul class="provider-cloud" aria-label="Supported provider presets">
               <li>openai</li><li>anthropic</li><li>opencode-go</li><li>openrouter</li><li>groq</li>
@@ -246,7 +247,7 @@
             <h3>Quiet by default.</h3>
             <p class="zero-line"><span class="zero-number">0</span> telemetry · hidden calls · background trackers</p>
             <p>
-              The outbound calls are to your provider, the OpenCode Go quota lookup (enabled by
+              The outbound calls are to your provider (or an explicit fallback), the OpenCode Go quota lookup (enabled by
               default for <code>opencode-go</code> in the TUI; disable with
               <code>--no-usage</code> or <code>KERN_USAGE=0</code>), explicit model fetches, the
               opt-in local Second Brain API (<code>--brain</code>, loopback by default), and
@@ -266,14 +267,15 @@
             <h3>Pick up exactly where you left off.</h3>
             <p>
               Each run saves a readable JSONL session by default (<code>--no-session</code> opts
-              out). Resume with <code>--continue</code> or <code>/sessions</code>, roll back files
-              with <code>/undo</code>, summarize history with <code>/compact</code>, review edits
-              with <code>/diff</code>, export a redacted Markdown transcript with
-              <code>/export</code>, and switch between <code>auto</code> and read-only
-              <code>plan</code> modes with <code>Shift+Tab</code>.
+              out). Resume with <code>--continue</code> or <code>/sessions</code>, roll back and
+              reapply files with <code>/undo</code> / <code>/redo</code>, summarize history with
+              <code>/compact</code>, review edits with <code>/diff</code>, export a redacted
+              Markdown transcript with <code>/export</code>, and cycle <code>auto</code>,
+              read-only <code>plan</code> and approval-based <code>ask</code> modes with
+              <code>Shift+Tab</code>.
             </p>
             <div class="command-row" role="group" aria-label="Useful Kern commands">
-              <code>/provider</code><code>/model</code><code>/mode plan</code><code>/sessions</code><code>/compact</code><code>/undo</code><code>/diff</code><code>/export</code><code>/status</code>
+              <code>/provider</code><code>/model</code><code>/mode ask</code><code>/sessions</code><code>/compact</code><code>/undo</code><code>/redo</code><code>/diff</code><code>/export</code><code>/status</code>
             </div>
           </article>
         </div>

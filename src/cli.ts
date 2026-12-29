@@ -22,6 +22,7 @@ import {
   resolveProviderSwitch,
 } from "./providers/index.ts";
 import { ConfigError } from "./providers/errors.ts";
+import { resolveFallback } from "./fallback.ts";
 import { SessionKeyStore } from "./session-keys.ts";
 import { configDir, ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
@@ -43,7 +44,7 @@ import {
 
 export interface CliRuntimeFactoryOptions {
   cfg: RuntimeConfig;
-  agent: Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId">;
+  agent: Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId" | "setFallback">;
   store: SessionStore;
   secrets: string[];
   sessionBox: { session?: SessionWriter };
@@ -150,7 +151,7 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
           secrets,
         );
       }
-      agent.setProvider(nextProvider);
+      agent.setProvider(nextProvider, resolved.name);
       agent.setModel(resolved.model);
       if (created) {
         sessionBox.session = created;
@@ -163,6 +164,33 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
       runtime.provider = resolved.name;
       runtime.model = resolved.model;
       return { provider: resolved.name, model: resolved.model };
+    },
+    setFallback: (spec) => {
+      if (spec === undefined || ["off", "none", ""].includes(spec.trim().toLowerCase())) {
+        agent.setFallback(undefined);
+        return undefined;
+      }
+      const resolved = resolveFallback(spec, {
+        env: effectiveEnv(),
+        customProviders: cfg.customProviders,
+        modelOverrides: cfg.modelOverrides,
+      });
+      if (!resolved) {
+        agent.setFallback(undefined);
+        return undefined;
+      }
+      if (resolved.name === runtime.provider && resolved.model === runtime.model) {
+        throw new Error(`fallback matches active provider/model ${resolved.name}/${resolved.model}`);
+      }
+      if (resolved.resolved.apiKey && !secrets.includes(resolved.resolved.apiKey)) {
+        secrets.push(resolved.resolved.apiKey);
+      }
+      agent.setFallback({
+        name: resolved.name,
+        model: resolved.model,
+        provider: resolved.provider,
+      });
+      return { name: resolved.name, model: resolved.model };
     },
     rememberModel: (providerName, model) => {
       const name = providerName.trim();
@@ -329,6 +357,13 @@ export async function main(argv: string[]): Promise<number> {
     }
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
     const provider = createProvider(cfg.provider);
+    const fallbackAgent = cfg.fallback
+      ? {
+          name: cfg.fallback.name,
+          model: cfg.fallback.model,
+          provider: cfg.fallback.provider,
+        }
+      : undefined;
     const store = new SessionStore(cfg.configDir);
     const secrets = secretsFromEnv(runtimeEnv);
     for (const value of keychainSecrets) {
@@ -340,6 +375,9 @@ export async function main(argv: string[]): Promise<number> {
     }
     for (const value of customProviderSecrets(cfg.customProviders, runtimeEnv)) {
       if (!secrets.includes(value)) secrets.push(value);
+    }
+    if (cfg.fallback?.resolved.apiKey && !secrets.includes(cfg.fallback.resolved.apiKey)) {
+      secrets.push(cfg.fallback.resolved.apiKey);
     }
 
     let messages: Message[] | undefined;
@@ -370,6 +408,7 @@ export async function main(argv: string[]): Promise<number> {
       ...(brainClient ? { brainClient } : {}),
       provider,
       model: cfg.provider.model,
+      ...(cfg.needsProviderSetup ? {} : { providerName: cfg.provider.name }),
       cwd: cfg.cwd,
       mode: cfg.mode,
       maxSteps: cfg.maxSteps,
@@ -378,6 +417,7 @@ export async function main(argv: string[]): Promise<number> {
       secrets,
       allowSensitive: cfg.allowSensitive,
       bashSandbox: cfg.bashSandbox,
+      ...(fallbackAgent ? { fallback: fallbackAgent } : {}),
       ...(cfg.effort ? { effort: cfg.effort } : {}),
       ...(messages ? { messages } : {}),
       ...(session ? { session } : {}),

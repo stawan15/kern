@@ -44,6 +44,7 @@ import {
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
 import { SessionMenu } from "../src/terminal/session-menu.ts";
+import { ApprovalPromptModel } from "../src/terminal/approval-prompt.ts";
 import type { Effort, Mode } from "../src/types.ts";
 import { buildSideBySideDiff } from "../src/tools/diff.ts";
 import type { UsageSnapshot } from "../src/usage.ts";
@@ -806,7 +807,7 @@ test("renderTuiFrame shows a slash-command palette with descriptions", () => {
   expect(paletteText).toContain("/model");
   expect(paletteText).toContain("pick or set model id");
   expect(paletteText).toContain("/mode");
-  expect(paletteText).toContain("show or set mode: auto or plan");
+  expect(paletteText).toContain("show or set mode: auto, plan or ask");
   expect(paletteText).toMatch(/\n {4}\/model\s+pick or set model id/);
   const modelRow = frame.lines.find((line) => line.includes("pick or set model id"));
   expect(modelRow).toBeDefined();
@@ -1150,6 +1151,7 @@ interface CommandContextOptions {
   openSessionMenu?: TuiCommandContext["openSessionMenu"];
   compactConversation?: TuiCommandContext["compactConversation"];
   undo?: TuiCommandContext["undo"];
+  redo?: TuiCommandContext["redo"];
   contextTokens?: number;
   getContextLimit?: ReplRuntime["getContextLimit"];
   autoCompact?: ReplRuntime["autoCompact"];
@@ -1257,6 +1259,7 @@ function makeCommandContext(options: CommandContextOptions = {}) {
     ...(options.openSessionMenu ? { openSessionMenu: options.openSessionMenu } : {}),
     ...(options.compactConversation ? { compactConversation: options.compactConversation } : {}),
     ...(options.undo ? { undo: options.undo } : {}),
+  ...(options.redo ? { redo: options.redo } : {}),
   };
   return {
     ctx,
@@ -1318,7 +1321,7 @@ test("TuiModel normalizes grapheme clusters across split composing input", () =>
   expect(model.inputText()).toBe("");
 });
 
-test("toggleTuiMode flips only auto/plan and updates agent, header and notice", () => {
+test("toggleTuiMode cycles auto/plan/ask and updates agent, header and notice", () => {
   const model = new TuiModel();
   const infoCopy = { ...info };
   const modeState: { mode: Mode } = { mode: "auto" };
@@ -1332,6 +1335,11 @@ test("toggleTuiMode flips only auto/plan and updates agent, header and notice", 
   expect(modeState.mode).toBe("plan");
   expect(infoCopy.mode).toBe("plan");
   expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: plan" });
+  expect(toggleTuiMode({ agent, info: infoCopy, model })).toBe("ask");
+  expect(modeState.mode).toBe("ask");
+  expect(infoCopy.mode).toBe("ask");
+  expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: ask" });
+  expect(lastNoticeLines(model).join("\n")).toContain("write, edit and bash ask for approval");
   expect(toggleTuiMode({ agent, info: infoCopy, model })).toBe("auto");
   expect(modeState.mode).toBe("auto");
   expect(infoCopy.mode).toBe("auto");
@@ -1341,10 +1349,12 @@ test("toggleTuiMode flips only auto/plan and updates agent, header and notice", 
   expect(modeState.mode).toBe("plan");
   expect(infoCopy.mode).toBe("plan");
   expect(model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: plan" });
+  expect(setTuiMode({ agent, info: infoCopy, model }, "ask")).toBe("ask");
   expect(setTuiMode({ agent, info: infoCopy, model }, "auto")).toBe("auto");
   expect(modeState.mode).toBe("auto");
   expect(parseTuiModeArg("")).toBeUndefined();
   expect(parseTuiModeArg("PLAN")).toBe("plan");
+  expect(parseTuiModeArg("ask")).toBe("ask");
   expect(parseTuiModeArg("auto")).toBe("auto");
   expect(parseTuiModeArg("other")).toBeNull();
 });
@@ -1467,7 +1477,7 @@ test("runTuiCommand handles /model, /status, /diff, /sessions and /copy", async 
   h.model.activeTool = { name: "grep", target: "alpha in src" };
   await runTuiCommand("/status", h.ctx);
   const status = lastNoticeLines(h.model).join("\n");
-  expect(status).toContain("mode: auto (shift+tab toggles auto/plan)");
+  expect(status).toContain("mode: auto (shift+tab cycles auto/plan/ask)");
   expect(status).toContain("model: openai/m2");
   expect(status).toContain("session: current-session");
   expect(status).toContain("messages: 1");
@@ -1549,17 +1559,21 @@ test("runTuiCommand validates security toggles, clear, help, exit and unknown co
 
   await runTuiCommand("/mode", h.ctx);
   expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Mode: auto" });
-  expect(lastNoticeLines(h.model).join("\n")).toContain("use /mode auto or /mode plan");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("use /mode auto, /mode plan or /mode ask");
   await runTuiCommand("/mode plan", h.ctx);
   expect(h.calls.modes).toEqual(["plan"]);
   expect(h.info.mode).toBe("plan");
   expect(lastNoticeLines(h.model).join("\n")).toContain("plan is read-only");
+  await runTuiCommand("/mode ask", h.ctx);
+  expect(h.calls.modes).toEqual(["plan", "ask"]);
+  expect(h.info.mode).toBe("ask");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("ask mode");
   await runTuiCommand("/mode AUTO", h.ctx);
-  expect(h.calls.modes).toEqual(["plan", "auto"]);
+  expect(h.calls.modes).toEqual(["plan", "ask", "auto"]);
   expect(h.info.mode).toBe("auto");
   await runTuiCommand("/mode other", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("usage: /mode [auto|plan]");
-  expect(h.calls.modes).toEqual(["plan", "auto"]);
+  expect(lastErrorMessage(h.model)).toBe("usage: /mode [auto|plan|ask]");
+  expect(h.calls.modes).toEqual(["plan", "ask", "auto"]);
 
   await runTuiCommand("/clear", h.ctx);
   expect(h.calls.cleared).toBe(1);
@@ -2501,6 +2515,140 @@ test("runTuiCommand restores files with /undo", async () => {
   const unavailable = makeCommandContext();
   await runTuiCommand("/undo", unavailable.ctx);
   expect(lastErrorMessage(unavailable.model)).toBe("undo is not available");
+});
+
+test("runTuiCommand handles /redo and /fallback with validation", async () => {
+  const calls: Array<number | undefined> = [];
+  const h = makeCommandContext();
+  h.ctx.redo = async (count) => {
+    calls.push(count);
+    return { restored: ["a.txt"], remaining: 1 };
+  };
+  await runTuiCommand("/redo", h.ctx);
+  expect(calls).toEqual([1]);
+  const notice = lastNoticeLines(h.model).join("\n");
+  expect(notice).toContain("redid 1 file: a.txt");
+  expect(notice).toContain("1 redoable change left in this session");
+  await runTuiCommand("/redo 2", h.ctx);
+  expect(calls).toEqual([1, 2]);
+  await runTuiCommand("/redo 0", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /redo [count 1..50]");
+  await runTuiCommand("/redo x", h.ctx);
+  expect(lastErrorMessage(h.model)).toBe("usage: /redo [count 1..50]");
+  const failing = makeCommandContext({
+    redo: async () => {
+      throw new Error("nothing to redo");
+    },
+  });
+  await runTuiCommand("/redo", failing.ctx);
+  expect(lastErrorMessage(failing.model)).toBe("redo failed: nothing to redo");
+  const unavailable = makeCommandContext();
+  await runTuiCommand("/redo", unavailable.ctx);
+  expect(lastErrorMessage(unavailable.model)).toBe("redo is not available");
+
+  const setCalls: Array<string | undefined> = [];
+  const f = makeCommandContext();
+  f.ctx.runtime.setFallback = (spec) => {
+    setCalls.push(spec);
+    if (!spec || spec === "off") {
+      f.ctx.agent.getFallback = () => undefined;
+      return undefined;
+    }
+    if (spec === "bad") throw new Error("unknown provider");
+    f.ctx.agent.getFallback = () => ({ name: "anthropic", model: "claude-x" });
+    return { name: "anthropic", model: "claude-x" };
+  };
+  await runTuiCommand("/fallback", f.ctx);
+  expect(lastNoticeLines(f.model).join("\n")).toContain("off (no fallback configured)");
+  await runTuiCommand("/fallback anthropic/claude-x", f.ctx);
+  expect(setCalls).toEqual(["anthropic/claude-x"]);
+  expect(lastNoticeLines(f.model).join("\n")).toContain("fallback set to anthropic/claude-x");
+  await runTuiCommand("/fallback", f.ctx);
+  expect(lastNoticeLines(f.model).join("\n")).toContain("current: anthropic/claude-x");
+  await runTuiCommand("/fallback off", f.ctx);
+  expect(setCalls).toEqual(["anthropic/claude-x", "off"]);
+  expect(lastNoticeLines(f.model).join("\n")).toContain("fallback disabled for this run");
+  await runTuiCommand("/fallback bad", f.ctx);
+  expect(lastErrorMessage(f.model)).toBe("fallback failed: unknown provider");
+  const noFallback = makeCommandContext();
+  await runTuiCommand("/fallback anthropic", noFallback.ctx);
+  expect(lastErrorMessage(noFallback.model)).toBe("fallback is not available");
+});
+
+test("renderTuiFrame approval hint keeps deny and ctrl+c at 40 columns", () => {
+  const panel = new ApprovalPromptModel({
+    name: "write",
+    target: "a.txt",
+    args: { path: "a.txt" },
+  }).renderPanel(40, plain);
+  const model = new TuiModel();
+  model.busy = true;
+  model.activeTool = { name: "write", target: "a.txt" };
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      width: 40,
+      height: 16,
+      menu: {
+        lines: panel.lines,
+        hint: panel.hint,
+        focus: panel.focus,
+        label: "approval",
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("Approve tool");
+  expect(text).toContain("> approval");
+  expect(text).toContain("n deny");
+  expect(text).toContain("ctrl+c");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(40);
+});
+
+test("renderTuiFrame shows approval menu label and key hint while busy", () => {
+  const model = new TuiModel();
+  model.busy = true;
+  model.activeTool = { name: "write", target: "a.txt" };
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      menu: {
+        lines: ["  Approve tool", "  write · a.txt"],
+        hint: "y/enter approve · a approve all this turn · n/esc deny",
+        focus: 1,
+        label: "approval",
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("Approve tool");
+  expect(frame.lines[21]).toContain("> approval");
+  expect(frame.lines[23]).toContain("approve all this turn");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+});
+
+test("applyTurnEvent shows a fallback notice and status includes checkpoints/fallback", async () => {
+  const model = new TuiModel();
+  expect(
+    applyTurnEvent(
+      model,
+      { type: "fallback", name: "backup", model: "b-model", reason: "HTTP 429\x1b[31m" },
+      {},
+    ),
+  ).toBe("immediate");
+  const notice = model.items.at(-1);
+  expect(notice).toMatchObject({ kind: "notice", title: "Fallback", tone: "warn" });
+  if (notice?.kind === "notice") {
+    expect(notice.lines.join("\n")).toContain("primary failed: HTTP 429");
+    expect(notice.lines.join("\n")).toContain("trying backup/b-model");
+    expect(notice.lines.join("\n")).not.toContain("\x1b");
+  }
+  const h = makeCommandContext();
+  h.ctx.agent.getUndoCount = () => 2;
+  h.ctx.agent.getRedoCount = () => 1;
+  h.ctx.agent.getFallback = () => ({ name: "backup", model: "b-model" });
+  await runTuiCommand("/status", h.ctx);
+  const status = lastNoticeLines(h.model).join("\n");
+  expect(status).toContain("checkpoints: 2 undo · 1 redo (write/edit only; bash not tracked)");
+  expect(status).toContain("fallback: backup/b-model");
 });
 
 test("runTuiCommand keeps the quota header when re-selecting opencode-go", async () => {

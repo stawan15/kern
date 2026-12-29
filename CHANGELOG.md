@@ -8,6 +8,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Fallback provider/model: `--fallback <provider[/model]>` / `KERN_FALLBACK` /
+  `/fallback [spec|off]`. Failover happens only when the primary fails before
+  streaming text or tool calls (after normal retries), uses the fallback for the
+  rest of that turn without duplicate output/tool calls, and reports both
+  reasons if the fallback also fails. Fallback keys join redaction; TUI/REPL
+  notices and `/status` surface fallback use/configuration.
+- Ask mode: `--mode ask`, `/mode ask` and `Shift+Tab` cycling `auto → plan → ask`.
+  Read-only tools run directly; `write`/`edit`/`bash` require approval via a
+  compact TUI approval overlay (`y`/Enter approve, `a` approve rest of turn,
+  `n`/Esc deny, `Ctrl-C` interrupt), a plain REPL line prompt (`y`/`a`/`N`), or
+  safe denial when no interactive approver is attached. Denied calls return a
+  tool error with no file change/checkpoint; headless `--mode ask` is rejected.
+- `/redo [n]` with post-edit snapshots and redo stack, `/status` checkpoint
+  counts, and `/undo` notices that mention available redo. New successful edits,
+  `/clear`, resume or load clear redo; undo/redo prevalidate sensitive paths and
+  are rejected in plan mode.
+
 - Custom slash commands from project `.kern/commands/*.md` and user
   `<config>/commands/*.md` prompt templates (optional `description:`
   frontmatter, `$ARGUMENTS` substitution/append, project overrides user,

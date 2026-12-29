@@ -7,6 +7,7 @@ import { createStyle } from "../src/terminal/style.ts";
 import {
   clearReplConversation,
   handleReplCommand,
+  parseReplApprovalChoice,
   replSigintAction,
   type ReplCommandContext,
   type ReplRuntime,
@@ -158,14 +159,17 @@ describe("handleReplCommand", () => {
   test("handles /mode with validation and current mode output", async () => {
     const h = makeCommandContext();
     expect(await handleReplCommand("/mode", h.ctx)).toBe("handled");
-    expect(h.text()).toContain("mode: auto (use /mode auto|plan)");
+    expect(h.text()).toContain("mode: auto (use /mode auto|plan|ask)");
     expect(await handleReplCommand("/mode plan", h.ctx)).toBe("handled");
     expect(h.calls.modes).toEqual(["plan"]);
     expect(h.text()).toContain("mode set to plan (read-only: read, grep and glob)");
     expect(await handleReplCommand("/mode AUTO", h.ctx)).toBe("handled");
     expect(h.calls.modes).toEqual(["plan", "auto"]);
+    expect(await handleReplCommand("/mode ask", h.ctx)).toBe("handled");
+    expect(h.calls.modes).toEqual(["plan", "auto", "ask"]);
+    expect(h.text()).toContain("write, edit and bash ask for approval");
     await handleReplCommand("/mode invalid", h.ctx);
-    expect(h.errors()).toContain("usage: /mode [auto|plan]");
+    expect(h.errors()).toContain("usage: /mode [auto|plan|ask]");
   });
 
   test("handles /status and /diff output", async () => {
@@ -175,7 +179,7 @@ describe("handleReplCommand", () => {
     });
     await handleReplCommand("/status", h.ctx);
     const status = h.text();
-    expect(status).toContain("mode: auto (use /mode auto|plan)");
+    expect(status).toContain("mode: auto (use /mode auto|plan|ask)");
     expect(status).toContain("model: openai/m1");
     expect(status).toContain("cwd: /work");
     expect(status).toContain("messages: 3");
@@ -425,4 +429,76 @@ test("formatReplHelp lists custom commands before exit", () => {
   expect(help).toContain("/review  Review changes");
   expect(help.indexOf("/review")).toBeLessThan(help.indexOf("/exit"));
   expect(help).toContain("/undo");
+});
+
+test("handleReplCommand handles /fallback and /redo including errors", async () => {
+  const h = makeCommandContext();
+  let current: { name: string; model: string } | undefined;
+  h.ctx.runtime.setFallback = (spec) => {
+    if (spec === "off") {
+      current = undefined;
+      return undefined;
+    }
+    if (spec === "bad") throw new Error("unknown provider");
+    current = { name: "anthropic", model: "claude-x" };
+    return current;
+  };
+  h.ctx.agent.getFallback = () => current;
+  await handleReplCommand("/fallback", h.ctx);
+  expect(h.text()).toContain("fallback: off");
+  await handleReplCommand("/fallback anthropic/claude-x", h.ctx);
+  expect(h.text()).toContain("fallback set to anthropic/claude-x");
+  await handleReplCommand("/fallback", h.ctx);
+  expect(h.text()).toContain("fallback: anthropic/claude-x");
+  await handleReplCommand("/fallback off", h.ctx);
+  expect(h.text()).toContain("fallback disabled for this run");
+  await handleReplCommand("/fallback bad", h.ctx);
+  expect(h.errors()).toContain("fallback failed: unknown provider");
+  const noFallback = makeCommandContext();
+  await handleReplCommand("/fallback anthropic", noFallback.ctx);
+  expect(noFallback.errors()).toContain("fallback is not available");
+
+  const redos: Array<number | undefined> = [];
+  h.ctx.agent.redo = async (count) => {
+    redos.push(count);
+    return { restored: ["a.txt"], remaining: 2 };
+  };
+  await handleReplCommand("/redo", h.ctx);
+  expect(redos).toEqual([1]);
+  expect(h.text()).toContain("redid 1 file: a.txt");
+  expect(h.text()).toContain("2 redoable changes left in this session");
+  await handleReplCommand("/redo 2", h.ctx);
+  expect(redos).toEqual([1, 2]);
+  await handleReplCommand("/redo 0", h.ctx);
+  expect(h.errors()).toContain("usage: /redo [count 1..50]");
+  const failing = makeCommandContext();
+  failing.ctx.agent.redo = async () => {
+    throw new Error("nothing to redo");
+  };
+  await handleReplCommand("/redo", failing.ctx);
+  expect(failing.errors()).toContain("redo failed: nothing to redo");
+  const unavailable = makeCommandContext();
+  await handleReplCommand("/redo", unavailable.ctx);
+  expect(unavailable.errors()).toContain("redo is not available");
+});
+
+test("handleReplCommand /status shows checkpoints and fallback when available", async () => {
+  const h = makeCommandContext();
+  h.ctx.agent.getUndoCount = () => 3;
+  h.ctx.agent.getRedoCount = () => 1;
+  h.ctx.agent.getFallback = () => ({ name: "backup", model: "b-model" });
+  await handleReplCommand("/status", h.ctx);
+  expect(h.text()).toContain("checkpoints: 3 undo | 1 redo (write/edit only; bash not tracked)");
+  expect(h.text()).toContain("fallback: backup/b-model");
+});
+
+test("parseReplApprovalChoice approves y/a and denies blanks or anything else", () => {
+  expect(parseReplApprovalChoice("y")).toBe("approve");
+  expect(parseReplApprovalChoice(" YES ")).toBe("approve");
+  expect(parseReplApprovalChoice("a")).toBe("all");
+  expect(parseReplApprovalChoice("all")).toBe("all");
+  expect(parseReplApprovalChoice("")).toBe("deny");
+  expect(parseReplApprovalChoice("n")).toBe("deny");
+  expect(parseReplApprovalChoice("no")).toBe("deny");
+  expect(parseReplApprovalChoice("maybe")).toBe("deny");
 });

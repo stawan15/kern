@@ -190,16 +190,31 @@ releases for `stawan15/kern` only via explicit `--update`/`/update` or opt-in
 HTTPS; PIN from env or `auth.pin`, never logged/written by Kern). No telemetry,
 no automatic model fetching and no hidden update checks.
 
+- **Fallback provider/model**: `--fallback <provider>[/<model>]` / `KERN_FALLBACK` /
+  `/fallback [spec|off]` configures a fallback resolved with its own default
+  model/base URL and env/session keys (primary CLI/env overrides stripped). It
+  is tried only when the primary fails before yielding any text or tool call
+  (after normal retries); once used it stays for the rest of the turn with no
+  duplicate output/tool calls, and the next turn retries the primary. TUI shows
+  a Fallback notice, REPL/headless stderr a warning, `/status` shows fallback;
+  both-failure errors include both reasons; fallback API keys join redaction.
+
 ## Modes and tools
-Only two modes, matching the user's preference.
+Three modes:
 - **auto** (default): tools run directly inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
   message; `read`, `grep` and `glob` (plus `brain_search` when `--brain` is
   enabled) still work.
-- In the TUI, `Shift+Tab` toggles auto/plan; no third mode or permission prompt
-  system. The concise system prompt follows user instructions: act when asked;
-  questions/reviews/advice get recommendations instead of unrequested edits or
-  mutating commands.
+- **ask**: read-only tools run directly; `write`, `edit` and `bash` require
+  explicit approval via the interactive approver (`y`/Enter approve, `a` approve
+  rest of turn, `n`/Esc deny, `Ctrl-C` interrupt in TUI; line prompt `y`/`a`/`N`
+  in REPL). Denied calls return a tool error and no checkpoint/change; calls
+  with no approver are denied safely; `--mode ask` is rejected for headless
+  `-p`. Sensitive-path/sandbox restrictions still apply after approval.
+- In the TUI, `Shift+Tab` cycles auto -> plan -> ask; `/mode [auto|plan|ask]`
+  sets directly (also in the REPL). The concise system prompt follows user
+  instructions: act when asked; questions/reviews/advice get recommendations
+  instead of unrequested edits or mutating commands.
 
 Tools (six core + optional brain_search + TUI question):
 1. **read** — read a workspace file with optional line `offset`/`limit` or list
@@ -279,8 +294,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     side-by-side diff cards (colored removed/added rows, line numbers, context,
     truncated gaps; unified fallback below 56 inner columns)
   - raw input editing (arrows/Home/End per line/Delete/Backspace, Ctrl-U/K/W,
-    history Up/Down, bracketed paste preserving newlines); Shift+Tab toggles
-    auto/plan; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
+    history Up/Down, bracketed paste preserving newlines); Shift+Tab cycles
+    auto/plan/ask; Tab completes slash commands; `\`+Enter, Ctrl+J or terminal
     Shift/Alt+Enter inserts a newline; Ctrl-C interrupts a busy turn or asks
     twice at an empty prompt to exit; Ctrl-D exits on empty input; ASCII
     spinner plus active-tool/retry-wait status (`+N more` during concurrent
@@ -290,11 +305,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - TUI commands: `/help`, `/provider` (interactive menu to switch or add a
     provider; `/provider add` form, `/provider <name> [model]` direct switch),
     `/model` (interactive picker for the active provider's fetched model list;
-    `/model <id>` sets directly), `/mode [auto|plan]` (show/set mode directly),
+    `/model <id>` sets directly), `/mode [auto|plan|ask]` (show/set mode directly),
+    `/fallback [provider[/model]|off]` (set/show fallback for this run),
     `/compact` (summarize older turns via the
     current model, compact snapshot persisted; auto-compacts at 85% of a known
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
-    `/status` (mode/session/context estimate/usage summary), `/usage`
+    `/status` (mode/session/context estimate/usage summary/checkpoints/fallback), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions [query]` (keyboard overlay: search id/name/provider/model/
     workspace/date/preview, Tab scope all/workspace/recent-7d, selected preview,
@@ -303,7 +319,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `<config>/commands/*.md` (frontmatter description, `$ARGUMENTS` expansion,
     both TUI and REPL), `/export [path]` (markdown
     transcript in workspace, redacted), `/undo [n]` (restore write/edit
-    checkpoints), `/clear`, `/allow-sensitive`, `/sandbox [on|off]`,
+    checkpoints), `/redo [n]` (reapply undone checkpoints; cleared by new edits),
+    `/clear`, `/allow-sensitive`, `/sandbox [on|off]`,
     `/exit`/`/quit`
   - provider menu overlay: list of built-in provider presets and custom
     providers (`custom` appears only when a base URL is configured), showing
@@ -343,6 +360,11 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
+  - ask-mode approval overlay: borderless `Approve tool` panel with tool target,
+    wrapped bash command preview (truncated) and `y/enter approve · a approve
+    all this turn · n/esc deny` hint; `a` lasts only for the current turn
+  - fallback notice block when failover happens; `/redo` notice with restored
+    files/remaining redo, `/undo` mentions available redo
   - palette: restrained truecolor palette (soft sage brand, slate accent,
     muted metadata, amber/red/green status tones) with 16-color fallback and
     `NO_COLOR` support
@@ -350,9 +372,10 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/status`,
-    `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
-    (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan|ask]`, `/status`,
+    `/diff`, `/export [path]`, `/fallback [spec]`, `/undo [n]`, `/redo [n]`,
+    `/compact` local commands (sanitized dynamic values, Ctrl-C aborts a running
+    compact/undo/redo); ask-mode line approval prompt (`y`/`a`/`N`); retry
     waits visible
   - assistant text streamed through a line renderer: sentence-case bold
     headings, clean paragraphs, `-` bullets, colored inline code, code blocks;
@@ -482,7 +505,7 @@ Role definitions live in `.opencode/agents/`:
 - [x] provider timeouts/retries with backoff; bash child env secret stripping;
   mouse wheel transcript scroll + scroll indicator; bounded malformed-markup
   parsing.
-- [x] Shift+Tab auto/plan toggle + `/mode [auto|plan]`; instruction-following
+- [x] Shift+Tab cycles auto/plan/ask + `/mode [auto|plan|ask]`; ask-mode approval overlay/REPL prompt; instruction-following
   prompt; grep/glob
   workspace search tools; TUI multiline input, slash autocomplete, /model,
   /status, /diff, /sessions, /compact, /undo, /copy, active tool/retry

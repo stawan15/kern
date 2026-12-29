@@ -13,7 +13,7 @@ import { ProviderMenu } from "../src/terminal/provider-menu.ts";
 import type { TuiCommandContext, TuiHeaderInfo, TuiModel } from "../src/terminal/tui.ts";
 import { connectProviderFromMenu } from "../src/terminal/tui.ts";
 
-type RuntimeAgent = Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId">;
+type RuntimeAgent = Pick<Agent, "setProvider" | "setModel" | "setSession" | "setSessionId" | "setFallback">;
 
 function fakeAgent() {
   const calls = {
@@ -21,10 +21,13 @@ function fakeAgent() {
     models: [] as string[],
     sessions: [] as Array<string | undefined>,
     sessionIds: [] as Array<string | undefined>,
+    providerNames: [] as Array<string | undefined>,
+    fallbacks: [] as Array<string | undefined>,
   };
   const agent = {
-    setProvider: () => {
+    setProvider: (_provider?: unknown, name?: string) => {
       calls.providers++;
+      calls.providerNames.push(name);
     },
     setModel: (model: string) => {
       calls.models.push(model);
@@ -34,6 +37,9 @@ function fakeAgent() {
     },
     setSessionId: (id?: string) => {
       calls.sessionIds.push(id);
+    },
+    setFallback: (fallback?: { name: string; model: string }) => {
+      calls.fallbacks.push(fallback ? `${fallback.name}/${fallback.model}` : undefined);
     },
   } as unknown as RuntimeAgent;
   return { agent, calls };
@@ -86,6 +92,7 @@ test("createCliRuntime connects with a session key, creates a session lazily and
     const switched = await runtime.switchProvider!("openai");
     expect(switched).toEqual({ provider: "openai", model: "forced-model" });
     expect(calls.providers).toBe(1);
+    expect(calls.providerNames).toEqual(["openai"]);
     expect(calls.models).toEqual(["forced-model"]);
     const session = sessionBox.session;
     expect(session).toBeDefined();
@@ -547,6 +554,47 @@ test("createCliRuntime applies pendingModel when the requested provider connects
       provider: "anthropic",
       model: "claude-x",
     });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("createCliRuntime resolves and clears fallback providers and adds secrets", async () => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-cli-runtime-fallback-"));
+  try {
+    const env = {
+      OPENAI_API_KEY: "openai-key",
+      ANTHROPIC_API_KEY: "anthropic-key",
+      KERN_CONFIG_DIR: dir,
+    };
+    const cfg = buildRuntimeConfig(
+      parseArgs(["--provider", "openai", "--model", "gpt-primary"]),
+      env,
+      dir,
+    );
+    const secrets: string[] = [];
+    const { agent, calls } = fakeAgent();
+    const { runtime } = createCliRuntime({
+      cfg,
+      agent,
+      store: new SessionStore(dir),
+      secrets,
+      sessionBox: {},
+      env,
+    });
+    expect(runtime.setFallback!("anthropic/claude-fallback")).toEqual({
+      name: "anthropic",
+      model: "claude-fallback",
+    });
+    expect(calls.fallbacks).toEqual(["anthropic/claude-fallback"]);
+    expect(secrets).toContain("anthropic-key");
+    expect(runtime.setFallback!("off")).toBeUndefined();
+    expect(calls.fallbacks).toEqual(["anthropic/claude-fallback", undefined]);
+    expect(runtime.setFallback!("none")).toBeUndefined();
+    expect(() => runtime.setFallback!("openai/gpt-primary")).toThrow(
+      "fallback matches active provider/model",
+    );
+    expect(() => runtime.setFallback!("unknown-provider")).toThrow("unknown provider");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

@@ -224,6 +224,7 @@ provider.
 Overrides:
 - `--provider <name>` / `KERN_PROVIDER`
 - `--model <id>` / `KERN_MODEL`
+- `--fallback <provider[/model]>` / `KERN_FALLBACK` (`off` disables; see Fallback provider below)
 - `--effort <low|medium|high|off>` / `KERN_EFFORT` (default off)
 - `--base-url <url>` / `KERN_BASE_URL`
 - `--no-usage` / `KERN_USAGE=0` — disable OpenCode Go quota lookup in the TUI
@@ -262,6 +263,28 @@ random per run with `--no-session`) as required by OpenCode Go. The default
 model is `deepseek-v4.1-flash`; override it with `--model` (for example
 `kimi-k3`, `qwen3.8-max`) or open `/model` in the TUI to pick from the live
 OpenCode Go model list.
+
+### Fallback provider
+
+Configure a fallback provider/model with `--fallback <provider>[/<model>]`,
+`KERN_FALLBACK`, or `/fallback` in the TUI/REPL (use `/fallback off` or
+`--fallback off` to disable for a run). The fallback resolves with its own
+provider default model/base URL (plus saved model overrides) and normal env or
+session keys; primary CLI/env model/base-url overrides do not leak into it.
+
+Failover happens only when the primary fails **before** streaming any text or
+tool call — for example rate limits, HTTP errors, header/chunk timeouts,
+network failures or an early stream error. Existing retry/backoff behavior runs
+first; once a fallback succeeds, the rest of that turn stays on the fallback to
+avoid repeated failed calls, and the next turn tries the primary again. If the
+primary has already emitted text or tool calls, the failure is reported instead
+of retrying on the fallback (no duplicated output or tool calls). A successful
+request never touches the fallback. Fallback use is shown as a `Fallback`
+notice in the TUI, a warning line in the REPL stdout or headless stderr, and `/status`
+shows the configured fallback. Additional provider keys used by a fallback are
+added to session/bash redaction. If both fail, the error includes both reasons.
+Fallback is not a hidden network call: it uses only the explicitly configured
+provider/model and key you provided.
 
 ### Custom providers
 
@@ -355,7 +378,8 @@ kern -p "prompt" [options]
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
 | `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
 | `--base-url <url>` | override provider API base URL |
-| `--mode <mode>` | `auto` (default) or `plan` (read-only) |
+| `--mode <mode>` | `auto` (default), `plan` (read-only) or `ask` (approve write/edit/bash) |
+| `--fallback <spec>` | fallback `provider[/model]` used if the primary fails before output (env `KERN_FALLBACK`; `off` disables) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |
 | `-c, --continue` | resume the latest session for this workspace |
 | `--session <id>` | resume a specific session id |
@@ -388,11 +412,14 @@ Interactive TUI commands:
   (fetches its model list on explicit request; type to filter, `r` refreshes
   bypassing cache, `S` saves the selected model as the provider default) or
   set a model id directly for this run
-- `/mode [auto|plan]` — show the current mode or set `auto`/`plan` directly
-  (same two modes as `Shift+Tab`)
+- `/mode [auto|plan|ask]` — show the current mode or set `auto`, `plan` (read-only)
+  or `ask` (approve `write`/`edit`/`bash`) directly; `Shift+Tab` cycles
+  auto → plan → ask
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
-- `/status` — mode, model, session, messages, context estimate and local usage
-  summary
+- `/fallback [provider[/model]|off]` — show or set the fallback provider/model
+  for this run; used only if the primary fails before output
+- `/status` — mode, model, session, messages, context estimate, checkpoint
+  counts, fallback and local usage summary
 - `/compact` — summarize older conversation turns via the current model and
   replace them with a compact summary (persisted as a compact snapshot)
 - `/brain [query|recent|status]` — opt-in Second Brain recall: search past
@@ -406,6 +433,8 @@ Interactive TUI commands:
 - `/diff` — files changed by `write`/`edit` in this session
 - `/undo [n]` — restore files to before the last `n` `write`/`edit` calls
   (session-only in-memory checkpoints; defaults to 1)
+- `/redo [n]` — reapply the last `n` undone `write`/`edit` checkpoints
+  (cleared by new edits/clear/resume; defaults to 1)
 - `/sessions [query]` — interactive overlay with last-message preview: type or
   press `/` to search id/name/provider/model/workspace/date/preview, Tab cycles
   scope (`all` → `workspace` → `recent` 7 days), Up/Down moves, Enter resumes,
@@ -435,16 +464,17 @@ sensitive paths are rejected). Custom commands run as
 normal prompts in both the TUI and scrollback REPL (so modes, setup checks and
 session persistence still apply) and appear in palette completion and `/help`.
 
-The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/export [path]`, `/brain [query|recent|status]`, `/undo [n]`,
-`/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
+The plain scrollback fallback supports `/help`, `/mode [auto|plan|ask]`, `/status`,
+`/diff`, `/export [path]`, `/brain [query|recent|status]`, `/fallback [spec]`,
+`/undo [n]`, `/redo [n]`, `/compact`, `/update [auto on|off]`, `/clear`, `/exit`
+and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
 Full-screen TUI keys:
 
-- `Shift+Tab` toggles between only two modes: `auto` and `plan`; `/mode
-  [auto|plan]` shows or sets the mode directly
+- `Shift+Tab` cycles `auto` → `plan` → `ask`; `/mode [auto|plan|ask]` shows
+  or sets the mode directly
 - custom commands under `.kern/commands/*.md` appear in the slash palette and
   Tab completion
 - `?` opens the grouped commands help from an empty prompt
@@ -568,20 +598,24 @@ without printing secret values. With `--keychain`, doctor also checks the opt-in
 keychain backend, loads missing provider keys for resolution/model-list auth and
 includes them in redaction (lookup failures are reported as a failed check).
 
-### Undo checkpoints
+### Undo/redo checkpoints
 
 Before each successful `write` or `edit` tool call Kern keeps an in-memory
 checkpoint of the workspace file (up to 2 MB; exact bytes and mode, or
-"did not exist"). `/undo [n]` restores the last `n` checkpoints (default 1),
-re-creates/removes files accordingly, removes the corresponding `/diff`
-entries, and reports how many undoable changes remain. Checkpoints live only
-for the current process/session, are cleared by `/clear`, resume, or
-`--continue`, and never record `bash` mutations. Sensitive paths still require
-`--allow-sensitive`/`/allow-sensitive` at both edit and undo time. Undo is
-rejected in `plan` mode (switch back to `auto`), prevalidates all selected
-entries before changing files, cancels on `Ctrl-C` during prevalidation, and
-rejects concurrent undo/clear races. The stack keeps the newest 50 checkpoints;
-files larger than 2 MB are not snapshotted.
+"did not exist") plus its post-edit snapshot for redo. `/undo [n]` restores the
+last `n` checkpoints (default 1), re-creates/removes files accordingly, removes
+the corresponding `/diff` entries, reports how many undoable changes remain,
+and makes those entries available to `/redo [n]` (default 1). Redo re-applies
+post-edit bytes/mode and `/diff` entries; a new successful edit, `/clear`,
+resume, or `--continue` clears redo. Checkpoints live only for the current
+process/session and never record `bash` mutations. Sensitive paths still require
+`--allow-sensitive`/`/allow-sensitive` at edit, undo and redo time. Undo and redo
+are rejected in `plan` mode, prevalidate all selected entries before changing
+files, cancel on `Ctrl-C` during prevalidation, and reject concurrent history
+operations. Each stack keeps the newest 50 checkpoints; files larger than 2 MB
+are not snapshotted (undo still works for earlier small snapshots, and redo is
+cleared if a needed post-edit snapshot is unavailable). `/status` shows undo/redo
+counts; the TUI/REPL notices list restored files and remaining counts.
 
 ### OS keychain (opt-in)
 
@@ -702,9 +736,10 @@ every turn ends with a quiet receipt:
   ok  3.2s  3 tools  2.4k in / 412 out
 ```
 
-Scrollback commands cover `/mode`, `/status`, `/diff`, `/export`, `/undo`,
-`/compact`, `/help`, `/clear` and `/exit`/`/quit`, with errors printed in plain ASCII and
-dynamic values sanitized; `Ctrl-C` aborts a running `/compact` or `/undo`.
+Scrollback commands cover `/mode`, `/status`, `/diff`, `/export`, `/fallback`,
+`/undo`, `/redo`, `/compact`, `/help`, `/clear` and `/exit`/`/quit`, with errors
+printed in plain ASCII and dynamic values sanitized; `Ctrl-C` aborts a running
+`/compact`, `/undo` or `/redo`.
 Scrollback marks stay plain ASCII and copy-friendly. Brand assets live in
 `assets/`:
 
@@ -728,18 +763,29 @@ limitations. `kern -p "..." --json` emits machine-readable headless results.
 
 ## Modes and tools
 
-Only two modes exist:
+Three modes exist:
 
 - **auto** (default): tools run without permission prompts inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
   message and the model is told to produce a plan instead. `read`, `grep`,
   `glob`, `brain_search` (when `--brain` is enabled) and (in the TUI) `question`
   still work.
+- **ask**: like auto for read-only tools (`read`, `grep`, `glob`, `brain_search`,
+  `question`), but every `write`, `edit` or `bash` call pauses for explicit
+  approval before executing. The TUI shows a compact borderless approval prompt:
+  `y`/Enter approves, `a` approves the rest of the current turn, `n`/Esc denies,
+  and `Ctrl-C` interrupts the turn. The plain scrollback REPL asks on the same
+  line (`y`, `a`, or `N`, default deny). A denied call returns a tool error to
+  the model (no file change/command run, no undo checkpoint) and the turn
+  continues; if no interactive approver is available the call is denied safely.
+  `--mode ask` is rejected in headless `-p` mode because it cannot prompt.
+  Sensitive-path and bash-sandbox rules still apply after approval.
 
-In the TUI, `Shift+Tab` (or `/mode [auto|plan]`) switches between them; the
-plain scrollback fallback uses `/mode [auto|plan]`. The system prompt follows the
-user's instructions: changes happen when asked; questions, reviews and advice
-get recommendations instead of unrequested edits or mutating commands.
+In the TUI, `Shift+Tab` cycles `auto` → `plan` → `ask` (or `/mode
+[auto|plan|ask]`); the plain scrollback fallback uses `/mode [auto|plan|ask]`.
+The system prompt follows the user's instructions: changes happen when asked;
+questions, reviews and advice get recommendations instead of unrequested edits
+or mutating commands.
 
 Tools:
 
@@ -874,7 +920,7 @@ written (regardless of key length).
   `auth.pin`/`.config/second-brain` blocked as sensitive paths).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt
-  (including `/undo`).
+  (including `/undo` and `/redo`).
 - Credential-like workspace paths are blocked for read/write/edit/grep/glob by
   default; explicit `--allow-sensitive`, `KERN_ALLOW_SENSITIVE=1` or
   `/allow-sensitive` opts in for the run/session.
