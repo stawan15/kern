@@ -1,6 +1,6 @@
 import { sanitizeTerminalText } from "../util/format.ts";
 import { displayWidth, truncateAnsiToWidth, truncateToWidth } from "./ansi.ts";
-import type { Style } from "./style.ts";
+import { themeColors, type Rgb, type Style } from "./style.ts";
 
 export interface HeroInfo {
   version: string;
@@ -12,82 +12,122 @@ export interface HeroInfo {
 
 const MARGIN = " ".repeat(2);
 
+// 5x7 square-pixel uppercase glyphs (rendered as half-block cells).
 const PIXEL_FONT: Record<string, readonly string[]> = {
-  A: [" ██ ", "█  █", "████", "█  █", "█  █"],
-  E: ["████", "█   ", "███ ", "█   ", "████"],
-  H: ["█  █", "█  █", "████", "█  █", "█  █"],
-  K: ["█  █", "█ █ ", "██  ", "█ █ ", "█  █"],
-  N: ["█  █", "██ █", "█ ██", "█  █", "█  █"],
-  R: ["████", "█  █", "████", "█ █ ", "█  █"],
-  S: [" ███", "█   ", " ██ ", "   █", "███ "],
+  A: ["01110", "10001", "10001", "11111", "10001", "10001", "10001"],
+  E: ["11111", "10000", "10000", "11110", "10000", "10000", "11111"],
+  H: ["10001", "10001", "10001", "11111", "10001", "10001", "10001"],
+  K: ["10001", "10010", "10100", "11000", "10100", "10010", "10001"],
+  N: ["10001", "11001", "10101", "10101", "10011", "10001", "10001"],
+  R: ["11110", "10001", "10001", "11110", "10100", "10010", "10001"],
+  S: ["01111", "10000", "10000", "01110", "00001", "00001", "11110"],
 };
 
-// A small pixel whale mascot (body #, belly o) rendered with themed blocks.
+// 24x14 square-pixel whale: # body, o belly, e eye, . transparent.
 const WHALE: readonly string[] = [
-  "            ##  ##  ",
-  "           ### ###  ",
-  "      ############  ",
-  "    ############### ",
-  "  ##########oooo### ",
-  " ##########oooooo## ",
-  "  ###########oooo## ",
-  "    #############   ",
+  "................##..##..",
+  "...............###.###..",
+  "....########...#######..",
+  "..############..######..",
+  ".#############..#####...",
+  "###e###########.#####...",
+  "#####################...",
+  "#####################...",
+  "#####oooooo###########..",
+  "####ooooooooo#########..",
+  ".###ooooooooo########...",
+  "..####ooooooo#######....",
+  "....###############.....",
+  "......###########.......",
 ];
+const WHALE_WIDTH = 24;
+const WHALE_BODY: Rgb = [91, 140, 255];
+const WHALE_BODY_TOP: Rgb = [126, 176, 255];
+const WHALE_BELLY: Rgb = [235, 244, 255];
+const WHALE_EYE: Rgb = [32, 52, 132];
 
-function pixelWord(word: string): string[] {
-  const rows = ["", "", "", "", ""];
+function clean(value: string): string {
+  return sanitizeTerminalText(value).replace(/\s+/g, " ").trim();
+}
+
+function mix(a: Rgb, b: Rgb, t: number): Rgb {
+  const clamped = Math.max(0, Math.min(1, t));
+  return [
+    Math.round(a[0] + (b[0] - a[0]) * clamped),
+    Math.round(a[1] + (b[1] - a[1]) * clamped),
+    Math.round(a[2] + (b[2] - a[2]) * clamped),
+  ];
+}
+
+function pixelWordGrid(word: string): string[] {
+  const rows = ["", "", "", "", "", "", ""];
   let first = true;
   for (const char of word) {
     const glyph = PIXEL_FONT[char];
     if (!glyph) continue;
-    for (let row = 0; row < 5; row++) {
-      rows[row] += `${first ? "" : " "}${glyph[row]}`;
+    for (let row = 0; row < 7; row++) {
+      rows[row] += `${first ? "" : "."}${glyph[row]}`;
     }
     first = false;
   }
   return rows;
 }
 
-function whaleRows(): string[] {
-  return WHALE.slice();
-}
-
-function whaleStyled(row: string, style: Style): string {
-  let out = "";
-  for (const char of row) {
-    if (char === "#") out += style.info("█");
-    else if (char === "o") out += style.accent("█");
-    else out += " ";
+function renderPixelGrid(
+  rows: readonly string[],
+  width: number,
+  style: Style,
+  colorAt: (char: string, y: number) => Rgb | undefined,
+): string[] {
+  const out: string[] = [];
+  for (let y = 0; y < rows.length; y += 2) {
+    let line = "";
+    for (let x = 0; x < width; x++) {
+      const topChar = rows[y]?.[x] ?? ".";
+      const bottomChar = rows[y + 1]?.[x] ?? ".";
+      line += style.pixel(colorAt(topChar, y), colorAt(bottomChar, y + 1));
+    }
+    out.push(line.replace(/ +$/, ""));
   }
   return out;
 }
 
-function clean(value: string): string {
-  return sanitizeTerminalText(value).replace(/\s+/g, " ").trim();
+function renderWhale(style: Style): string[] {
+  return renderPixelGrid(WHALE, WHALE_WIDTH, style, (char, y) => {
+    if (char === "#") return y <= 3 ? WHALE_BODY_TOP : WHALE_BODY;
+    if (char === "o") return WHALE_BELLY;
+    if (char === "e") return WHALE_EYE;
+    return undefined;
+  });
 }
 
-interface HeroRow {
-  text: string;
+function renderWord(word: string, style: Style, second = false): string[] {
+  const { brand, accent } = themeColors(style.theme);
+  const grid = pixelWordGrid(word);
+  const width = grid[0]?.length ?? 0;
+  return renderPixelGrid(grid, width, style, (char, y) => {
+    if (char !== "1") return undefined;
+    const t = second ? 0.55 + (y / 6) * 0.4 : 0.1 + (y / 6) * 0.35;
+    return mix(brand, accent, t);
+  });
+}
+
+interface HeroMeta {
+  plain: string;
   paint: (value: string) => string;
 }
 
-function plainRow(text: string, paint: (value: string) => string): HeroRow {
-  return {
-    text,
-    paint: (value) => paint(value),
-  };
-}
-
-/** Renders the startup hero for the sakura themes; minimal keeps the compact header. */
+/** Renders the startup hero; pixel art requires truecolor, otherwise compact text. */
 export function renderHeroLines(info: HeroInfo, width: number, style: Style, rows = 24): string[] {
-  const inner = Math.max(1, width - 2); // account for the two-column margin
+  const inner = Math.max(1, width - 2);
   const version = clean(info.version);
   const cwd = clean(info.cwd);
   const modelPlain = `${clean(info.model)}${info.effort ? ` · effort ${clean(info.effort)}` : ""}`;
   const tipPlain = "Tip: type /help for commands · ? opens help";
   const taglinePlain = "Explore the uncharted!";
 
-  if (width < 58 || rows < 16) {
+  const canPixel = style.enabled && style.truecolor && width >= 54 && rows >= 18;
+  if (!canPixel) {
     const first = truncateToWidth(`KERN ${version} · ${modelPlain}`, Math.max(1, inner - 2));
     return [
       `${MARGIN}${style.brand("✦")} ${style.bold(style.accent(first))}`,
@@ -98,54 +138,40 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
     ];
   }
 
-  const smallLabel = `${style.brand("✦")} ${style.bold(style.accent("KERN"))} ${style.muted(version)}`;
-  const kRows = pixelWord("KERN");
-  const hRows = pixelWord("HARNESS");
-  const colors = [style.brand, style.brand, style.brand, style.accent, style.accent];
-  const full = width >= 62 && rows >= 24;
-  const metaBase: HeroRow[] = [
-    plainRow(modelPlain, (value) => style.accent(value)),
-    plainRow(cwd, (value) => style.muted(value)),
-    plainRow(tipPlain, (value) => style.muted(value)),
-    plainRow(taglinePlain, (value) => style.brand(value)),
-  ];
-
-  // Build row descriptors: pixel rows carry their own paint color; metadata
-  // truncates plain text before styling so ANSI sequences are never cut.
-  const block: Array<{ styled?: string; plain?: string; paint?: (value: string) => string; prefix?: string }> = [];
-  block.push({ styled: smallLabel, prefix: "" });
-  kRows.forEach((row, index) => block.push({ plain: row, paint: colors[index] ?? style.brand }));
-  if (full) {
-    block.push({ plain: "" });
-    hRows.forEach((row, index) => block.push({ plain: row, paint: colors[index] ?? style.brand }));
-  }
-  for (const meta of metaBase) block.push({ plain: meta.text, paint: meta.paint });
-
-  const whale = whaleRows();
-  const whaleOffset = Math.max(0, Math.floor((block.length - whale.length) / 2));
+  const full = width >= 69 && rows >= 21;
+  const whale = renderWhale(style);
+  const kern = renderWord("KERN", style, false);
+  const harness = full ? renderWord("HARNESS", style, true) : [];
+  const rightRows = full ? [...kern, "", ...harness] : kern;
+  const blockHeight = Math.max(whale.length, rightRows.length);
+  const whaleOffset = Math.floor((blockHeight - whale.length) / 2);
+  const rightOffset = Math.floor((blockHeight - rightRows.length) / 2);
   const out: string[] = [];
-  for (let row = 0; row < block.length; row++) {
+  for (let row = 0; row < blockHeight; row++) {
     const whaleIndex = row - whaleOffset;
-    const whaleLine =
-      whaleIndex >= 0 && whaleIndex < whale.length ? whaleStyled(whale[whaleIndex]!, style) : "";
-    const leftWidth = whaleLine ? displayWidth(whale[whaleIndex]!) : 0;
-    const rightWidth = Math.max(1, width - 2 - (leftWidth > 0 ? leftWidth + 2 : 0));
-    const entry = block[row]!;
-    let right: string;
-    if (entry.styled !== undefined) {
-      right = truncateToWidthPlain(entry.styled, rightWidth);
-    } else if (entry.plain !== undefined && entry.paint) {
-      right = entry.paint(truncateToWidth(entry.plain, rightWidth));
+    const left = whaleIndex >= 0 && whaleIndex < whale.length ? whale[whaleIndex]! : "";
+    const rightIndex = row - rightOffset;
+    const right = rightIndex >= 0 && rightIndex < rightRows.length ? rightRows[rightIndex]! : "";
+    if (left && right) {
+      out.push(`${MARGIN}${left}  ${right}`);
+    } else if (left) {
+      out.push(`${MARGIN}${left}`);
+    } else if (right) {
+      out.push(`${MARGIN}${" ".repeat(WHALE_WIDTH)}  ${right}`);
     } else {
-      right = truncateToWidth(entry.plain ?? "", rightWidth);
+      out.push("");
     }
-    out.push(leftWidth > 0 ? `${MARGIN}${whaleLine}  ${right}` : `${MARGIN}${right}`);
+  }
+
+  const meta: HeroMeta[] = [
+    { plain: modelPlain, paint: (value) => style.accent(value) },
+    { plain: cwd, paint: (value) => style.muted(value) },
+    { plain: tipPlain, paint: (value) => style.muted(value) },
+    { plain: taglinePlain, paint: (value) => style.brand(value) },
+  ];
+  for (const item of meta) {
+    out.push(`${MARGIN}${item.paint(truncateToWidth(item.plain, inner))}`);
   }
   out.push("");
   return out;
-}
-
-/** Truncates an already styled fixed-width label only when it exceeds the cell budget. */
-function truncateToWidthPlain(styled: string, width: number): string {
-  return displayWidth(styled) <= width ? styled : truncateAnsiToWidth(styled, width);
 }

@@ -28,6 +28,8 @@ export interface Style {
   diffRemoved(s: string): string;
   /** Paints a full rendered frame line with the theme foreground/background. */
   paintLine(line: string): string;
+  /** Renders one square pixel cell using upper/lower half blocks. */
+  pixel(top: Rgb | undefined, bottom: Rgb | undefined): string;
 }
 
 export type Rgb = readonly [number, number, number];
@@ -180,6 +182,12 @@ export function themeLabel(theme: ThemeName): string {
   return THEMES[theme].label;
 }
 
+/** Current top-level palette colors for theme-aware art. */
+export function themeColors(theme: ThemeName): { brand: Rgb; accent: Rgb; info: Rgb } {
+  const palette = THEMES[theme].palette;
+  return { brand: palette.brand, accent: palette.accent, info: palette.info };
+}
+
 function rgbCode(rgb: Rgb, background = false): string {
   return `${background ? 48 : 38};2;${rgb[0]};${rgb[1]};${rgb[2]}`;
 }
@@ -249,6 +257,21 @@ export function createStyle(
       if (!enabled || !truecolor || !theme.background || !theme.foreground) return line;
       const open = `\x1b[${rgbCode(theme.foreground)};${rgbCode(theme.background, true)}m`;
       return `${open}${line.replace(/\x1b\[0m/g, `\x1b[0m${open}`)}`;
+    },
+    pixel(top: Rgb | undefined, bottom: Rgb | undefined) {
+      if (!top && !bottom) return " ";
+      if (!enabled) return "█";
+      if (!truecolor) return top || bottom ? "█" : " ";
+      const theme = current();
+      const empty = theme.background ?? [0, 0, 0];
+      if (top && bottom) {
+        if (top[0] === bottom[0] && top[1] === bottom[1] && top[2] === bottom[2]) {
+          return wrap(rgbCode(top), "█");
+        }
+        return wrap(`${rgbCode(top)};${rgbCode(bottom, true)}`, "▀");
+      }
+      if (top) return wrap(`${rgbCode(top)};${rgbCode(empty, true)}`, "▀");
+      return wrap(`${rgbCode(bottom!)};${rgbCode(empty, true)}`, "▄");
     },
   };
 }

@@ -110,39 +110,48 @@ test("theme parser, labels and palette switching", () => {
 });
 
 test("hero renders responsive pixel whale and KERN HARNESS blocks without overflow", () => {
-  const style = createStyle(false, false, "pink-night");
-  const full = renderHeroLines(heroInfo, 100, style, 40);
-  const fullText = full.join("\n");
-  expect(fullText).toContain(`KERN ${VERSION}`);
-  expect(fullText).toContain("Explore the uncharted!");
-  expect(fullText).toContain("opencode-go/deepseek-v4.1-flash · effort high");
-  expect(fullText).toContain("/Users/you/kern");
-  expect(fullText).toContain("Tip: type /help");
-  expect(full.filter((line) => line.includes("█")).length).toBeGreaterThan(10);
+  const pixelStyle = createStyle(true, true, "pink-night");
+  const full = renderHeroLines(heroInfo, 100, pixelStyle, 40);
+  const fullPlain = stripAnsi(full.join("\n"));
+  expect(fullPlain).toContain("Explore the uncharted!");
+  expect(fullPlain).toContain("opencode-go/deepseek-v4.1-flash · effort high");
+  expect(fullPlain).toContain("/Users/you/kern");
+  expect(fullPlain).toContain("Tip: type /help");
+  expect(fullPlain).toMatch(/[▀▄█]/);
+  expect(full.join("\n")).toContain("38;2;91;140;255");
+  expect(full.join("\n")).toContain("38;2;235;244;255");
+  expect(full.join("\n")).toContain("38;2;255;121;188");
+  for (const line of full) expect(displayWidth(line)).toBeLessThanOrEqual(100);
 
-  const medium = renderHeroLines(heroInfo, 80, style, 20);
-  expect(medium.join("\n")).toContain(`KERN ${VERSION}`);
-  expect(medium.join("\n")).toContain("Explore the uncharted!");
-  expect(medium.filter((line) => line.includes("█")).length).toBeLessThan(
-    full.filter((line) => line.includes("█")).length,
-  );
+  const medium = renderHeroLines(heroInfo, 80, pixelStyle, 20);
+  expect(medium.length).toBeLessThan(full.length);
+  expect(stripAnsi(medium.join("\n"))).toContain("Explore the uncharted!");
+  expect(stripAnsi(medium.join("\n"))).toMatch(/[▀▄█]/);
 
-  const compact = renderHeroLines(heroInfo, 40, style, 12);
-  expect(compact.join("\n")).toContain(`KERN ${VERSION}`);
-  expect(compact.join("\n")).toContain("Explore the uncharted!");
-  expect(compact.some((line) => line.includes("█"))).toBe(false);
+  const compact = renderHeroLines(heroInfo, 40, pixelStyle, 12);
+  const compactPlain = stripAnsi(compact.join("\n"));
+  expect(compactPlain).toContain(`KERN ${VERSION}`);
+  expect(compactPlain).toContain("Explore the uncharted!");
+  expect(compactPlain).not.toMatch(/[█▀▄]/);
+
+  const plainStyle = createStyle(false, false, "pink-night");
+  const plainCompact = renderHeroLines(heroInfo, 100, plainStyle, 40);
+  expect(plainCompact.join("\n")).toContain(`KERN ${VERSION}`);
+  expect(plainCompact.join("\n")).not.toContain("\x1b");
 
   for (const width of [20, 40, 52, 58, 62, 80, 120]) {
     for (const height of [5, 12, 16, 24, 32]) {
-      for (const line of renderHeroLines(heroInfo, width, style, height)) {
-        expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      for (const style of [pixelStyle, plainStyle, createStyle(true, false, "pink-night")]) {
+        for (const line of renderHeroLines(heroInfo, width, style, height)) {
+          expect(displayWidth(line)).toBeLessThanOrEqual(width);
+        }
       }
     }
   }
 
-  const colored = renderHeroLines(heroInfo, 100, createStyle(true, true, "pink-night"), 40);
-  expect(colored.join("\n")).toContain("\x1b[38;2;105;155;255m█");
-  expect(colored.join("\n")).toContain("\x1b[38;2;255;121;188m█");
+  const day = renderHeroLines(heroInfo, 100, createStyle(true, true, "sky-day"), 40)
+    .join("\n");
+  expect(day).toContain("38;2;45;94;197");
 });
 
 test("side-by-side diff rendering pairs removed and added lines and falls back narrowly", () => {

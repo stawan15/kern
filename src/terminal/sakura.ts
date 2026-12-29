@@ -559,20 +559,23 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
   if (used !== undefined && limit !== undefined && limit > 0) {
     progressRight = `${compactTokens(used)}/${compactTokens(limit)} ${percent?.toFixed(1) ?? "0.0"}%`;
   } else if (opts.info.context) {
-    progressRight = clean(opts.info.context);
+    progressRight = `${clean(opts.info.context)}${opts.info.contextLimit ? "" : " · estimated"}`;
   }
   const progressAvailable = Math.max(0, cols - MARGIN * 2);
   progressRight = truncateToWidth(progressRight, progressAvailable);
   const progressRightWidth = displayWidth(progressRight);
   let progressLine = "";
-  if (progressAvailable >= 12 && progressRightWidth < progressAvailable) {
+  if (
+    percent !== undefined &&
+    progressAvailable >= 12 &&
+    progressRightWidth < progressAvailable
+  ) {
     const gap = progressRight ? 2 : 0;
     const barWidth = Math.max(0, progressAvailable - progressRightWidth - gap);
-    const pct = percent ?? 0;
-    const filled = Math.round((barWidth * pct) / 100);
+    const filled = Math.round((barWidth * percent) / 100);
     const bar =
       barWidth > 0
-        ? `${style.brand("█".repeat(filled))}${style.muted("░".repeat(Math.max(0, barWidth - filled)))}`
+        ? `${style.brand("█".repeat(filled))}${style.border("░".repeat(Math.max(0, barWidth - filled)))}`
         : "";
     const tone = opts.info.contextTone;
     const rightStyled = !progressRight
