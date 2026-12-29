@@ -590,6 +590,12 @@ test("createCliRuntime exposes theme choice, appearance and persistence hooks", 
       dir,
     );
     expect(reloaded.theme).toBe("sky-day");
+
+    // A failed save still updates the in-memory choice so UI/resize stay in sync.
+    await fs.writeFile(path.join(dir, "config.json"), "{broken");
+    expect(() => runtime.setThemePreference!("auto")).toThrow("invalid JSON");
+    expect(runtime.getThemeChoice?.()).toBe("auto");
+    expect(cfg.theme).toBe("auto");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

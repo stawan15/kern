@@ -9,6 +9,7 @@ import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
   applyAutoTheme,
+  createAutoThemeScheduler,
   applySessionResume,
   applyTurnEvent,
   commandCompletions,
@@ -2420,6 +2421,60 @@ test("applyAutoTheme reconciles auto choice from appearance", () => {
   expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "dark" })).toBe(true);
   expect(style.theme).toBe("pink-night");
   expect(infoCopy.theme).toBe("pink-night");
+});
+
+test("auto theme scheduler debounces, re-reads latest choice and cancels", () => {
+  const style = createStyle(false, false, "pink-night");
+  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
+  let choice: "auto" | "minimal" | "pink-night" | "sky-day" | undefined = "auto";
+  let appearance: "dark" | "light" = "light";
+  let pending: (() => void) | undefined;
+  let cleared = 0;
+  let changes = 0;
+  const scheduler = createAutoThemeScheduler({
+    getChoice: () => choice,
+    getAppearance: () => appearance,
+    style,
+    info: infoCopy,
+    onChanged: () => changes++,
+    delayMs: 5,
+    setTimeoutFn: (fn) => {
+      pending = fn;
+      return "handle";
+    },
+    clearTimeoutFn: () => {
+      cleared++;
+    },
+  });
+
+  scheduler.schedule();
+  scheduler.schedule();
+  expect(cleared).toBe(1);
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+  expect(infoCopy.theme).toBe("sky-day");
+  expect(changes).toBe(1);
+
+  // Choice changed to explicit before the debounce fires: never override it.
+  choice = "auto";
+  scheduler.schedule();
+  choice = "minimal";
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+  expect(changes).toBe(1);
+
+  // Explicit choice skips scheduling callbacks entirely when already applied.
+  choice = "pink-night";
+  appearance = "dark";
+  scheduler.schedule();
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+
+  choice = "auto";
+  scheduler.schedule();
+  const clearedBeforeCancel = cleared;
+  scheduler.cancel();
+  expect(cleared).toBe(clearedBeforeCancel + 1);
 });
 
 test("runTuiCommand handles /theme listing, switching and validation", async () => {

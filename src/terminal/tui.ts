@@ -1006,6 +1006,50 @@ export function applyAutoTheme(input: {
   return true;
 }
 
+export interface AutoThemeScheduler {
+  schedule(): void;
+  cancel(): void;
+}
+
+/** Debounces auto-theme checks and always reads the latest theme choice. */
+export function createAutoThemeScheduler(input: {
+  getChoice: () => ThemeChoice | undefined;
+  getAppearance: () => SystemAppearance;
+  style: Style;
+  info: TuiHeaderInfo;
+  onChanged?: () => void;
+  delayMs?: number;
+  setTimeoutFn?: (fn: () => void, delayMs: number) => unknown;
+  clearTimeoutFn?: (handle: unknown) => void;
+}): AutoThemeScheduler {
+  const setTimer = input.setTimeoutFn ?? ((fn, delayMs) => setTimeout(fn, delayMs));
+  const clearTimer = input.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
+  let timer: unknown;
+  return {
+    schedule() {
+      if (timer !== undefined) clearTimer(timer);
+      timer = setTimer(() => {
+        timer = undefined;
+        const choice = input.getChoice();
+        if (choice !== "auto") return;
+        const changed = applyAutoTheme({
+          style: input.style,
+          info: input.info,
+          choice,
+          appearance: input.getAppearance(),
+        });
+        if (changed) input.onChanged?.();
+      }, input.delayMs ?? 200);
+    },
+    cancel() {
+      if (timer !== undefined) {
+        clearTimer(timer);
+        timer = undefined;
+      }
+    },
+  };
+}
+
 /** Visible transcript rows available to the question panel for a terminal height. */
 export function questionViewportHeight(
   totalRows: number,
@@ -2470,7 +2514,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let appearanceTimer: ReturnType<typeof setTimeout> | undefined;
+  let autoThemeScheduler: AutoThemeScheduler | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
   let sessionMenu: SessionMenu | undefined;
@@ -2497,6 +2541,13 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
+  autoThemeScheduler = createAutoThemeScheduler({
+    getChoice: () => opts.runtime.getThemeChoice?.() ?? opts.info.themeChoice,
+    getAppearance: () => opts.runtime.systemAppearance?.() ?? "dark",
+    style: opts.style,
+    info: opts.info,
+    onChanged: () => safeRender(),
+  });
 
   function refreshContextLabel(): void {
     const used = opts.agent.estimateContextTokens();
@@ -2540,10 +2591,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (retryTimer) {
       clearTimeout(retryTimer);
       retryTimer = undefined;
-    }
-    if (appearanceTimer) {
-      clearTimeout(appearanceTimer);
-      appearanceTimer = undefined;
     }
     model.retryInfo = undefined;
   }
@@ -2705,6 +2752,8 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
+    autoThemeScheduler?.cancel();
+    autoThemeScheduler = undefined;
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
@@ -3495,30 +3544,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     finish(0);
   }
 
-  function scheduleAutoThemeCheck(delayMs = 200): void {
-    if (finished) return;
-    const choice = opts.runtime.getThemeChoice?.() ?? opts.info.themeChoice;
-    if (choice !== "auto") return;
-    if (appearanceTimer) clearTimeout(appearanceTimer);
-    appearanceTimer = setTimeout(() => {
-      appearanceTimer = undefined;
-      if (finished) return;
-      const changed = applyAutoTheme({
-        style: opts.style,
-        info: opts.info,
-        choice,
-        appearance: opts.runtime.systemAppearance?.() ?? "dark",
-      });
-      if (changed) safeRender();
-    }, delayMs);
-  }
-
   function onResize(): void {
     try {
       cols = stdout.columns ?? cols;
       rows = stdout.rows ?? rows;
       safeRender();
-      scheduleAutoThemeCheck();
+      if (!finished) autoThemeScheduler?.schedule();
     } catch {
       finish(1);
     }

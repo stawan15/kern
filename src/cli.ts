@@ -229,8 +229,10 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
     getThemeChoice: () => cfg.theme,
     systemAppearance: () => detectSystemAppearance(runtimeEnv),
     setThemePreference: (theme) => {
-      saveTheme(cfg.configDir, theme);
+      // Keep the in-memory selection in sync even if persisting fails; the
+      // command applies the theme for this run and reports the save error.
       cfg.theme = theme;
+      saveTheme(cfg.configDir, theme);
     },
     getAutoUpdate: () => loadPreferences(cfg.configDir).autoUpdate === true,
     autoUpdateEnvOverride: () => autoUpdateEnvOverride(runtimeEnv),

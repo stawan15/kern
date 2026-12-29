@@ -6,6 +6,7 @@ import {
   parseGtkColorScheme,
   parseGtkTheme,
   parseWindowsTheme,
+  resolveGsettingsCommand,
   type SystemThemeRunner,
 } from "../src/terminal/system-theme.ts";
 import { resolveCliStartupTheme } from "../src/cli.ts";
@@ -63,7 +64,7 @@ test("detectSystemAppearance probes platform commands with sanitized env and fal
   ).toBe("light");
 
   expect(detectSystemAppearance({}, "linux", runner("'prefer-dark'"))).toBe("dark");
-  expect(calls.at(-1)?.command).toBe("/usr/bin/gsettings");
+  expect(calls.at(-1)?.command).toMatch(/(^|\/)gsettings$/);
   expect(detectSystemAppearance({}, "linux", runner("'prefer-light'"))).toBe("light");
   // Typical GNOME light: color-scheme 'default', gtk-theme 'Adwaita' -> light.
   const linuxSequence: SystemThemeRunner = (command, args, env) => {
@@ -111,6 +112,28 @@ test("detectSystemAppearance probes platform commands with sanitized env and fal
     HOME: "/h",
     PATH: "/usr/bin:/bin",
   });
+
+  expect(resolveGsettingsCommand((candidate) => candidate === "/usr/bin/gsettings")).toBe(
+    "/usr/bin/gsettings",
+  );
+  expect(
+    resolveGsettingsCommand((candidate) => candidate === "/run/current-system/sw/bin/gsettings"),
+  ).toBe("/run/current-system/sw/bin/gsettings");
+  expect(resolveGsettingsCommand((candidate) => candidate === "/usr/local/bin/gsettings")).toBe(
+    "/usr/local/bin/gsettings",
+  );
+  expect(resolveGsettingsCommand(() => false)).toBe("gsettings");
+
+  // Custom SystemRoot redirects the Windows probe to reg.exe under that root.
+  detectSystemAppearance(
+    { SystemRoot: "D:\\Win" },
+    "win32",
+    (command, args, env) => {
+      calls.push({ command, args, env });
+      return "AppsUseLightTheme    REG_DWORD    0x1";
+    },
+  );
+  expect(calls.at(-1)?.command).toBe("D:\\Win\\System32\\reg.exe");
 });
 
 test("KERN_SYSTEM_THEME overrides automatic detection", () => {

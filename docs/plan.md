@@ -355,7 +355,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [name]`,
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [auto|pink-night|sky-day|minimal]`,
     `/status`, `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
     (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
     waits visible

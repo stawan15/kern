@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
 import path from "node:path";
 import type { SystemAppearance } from "./style.ts";
 
@@ -43,8 +44,20 @@ export function buildProbeEnv(
   return env;
 }
 
-function systemCommand(name: "defaults" | "gsettings"): string {
+function systemCommand(name: "defaults"): string {
   return `/usr/bin/${name}`;
+}
+
+/** Picks an absolute gsettings path (supports NixOS/Guix) or sanitized-PATH fallback. */
+export function resolveGsettingsCommand(exists: (candidate: string) => boolean = fs.existsSync): string {
+  for (const candidate of [
+    "/usr/bin/gsettings",
+    "/run/current-system/sw/bin/gsettings",
+    "/usr/local/bin/gsettings",
+  ]) {
+    if (exists(candidate)) return candidate;
+  }
+  return "gsettings";
 }
 
 function windowsRegCommand(env: Record<string, string | undefined>): string {
@@ -146,7 +159,7 @@ export function detectSystemAppearance(
       );
     }
     if (platform === "linux") {
-      const gsettings = systemCommand("gsettings");
+      const gsettings = resolveGsettingsCommand();
       const scheme = parseGtkColorScheme(
         run(gsettings, ["get", "org.gnome.desktop.interface", "color-scheme"], probeEnv),
       );
