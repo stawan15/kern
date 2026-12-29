@@ -4,15 +4,27 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.3.2] - 2026-12-29
+
+Kern 0.3.2 replaces the hero mascot with a pixel cat and makes the KERN/HARNESS wordmark readable.
 
 ### Changed
 
-- Replaced the hero whale with an orange pixel cat (cream belly, pink nose,
-  dark eyes) and switched the wordmark to a bold 7x9 pixel font for readable
-  `KERN` / `HARNESS` lettering. Full wordmark shows at width >=79 cols and
-  transcript rows >=16; medium cat + `KERN` shows at width >=55 and rows >=13;
-  otherwise the clean compact header is used.
+- Replaced the hero whale with a symmetric orange pixel cat (cream belly, pink
+  nose, dark eyes) and switched the wordmark to a bold 7x9 pixel font for
+  readable `KERN` / `HARNESS` lettering. Full wordmark shows at width >=79 cols
+  and transcript rows >=16; medium cat + `KERN` shows at width >=55 and rows
+  >=13; otherwise the clean compact header is used.
+
+### Validation notes
+
+- Automated tests cover glyph/cat geometry and symmetry, exact width/row
+  breakpoints, pixel-art fallbacks, `paintLine` background continuity, and
+  unknown/non-finite context labels. Manual PTY smoke checks cover truecolor
+  `pink-night` cat/KERN/HARNESS rendering and `/theme sky-day` persistence.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.3.2 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.3.2 with SHA-256 verification.
 
 ## [0.3.1] - 2026-12-29
 
