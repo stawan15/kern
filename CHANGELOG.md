@@ -12,11 +12,12 @@ Kern 0.6.0 adds workflow and reliability upgrades: searchable providers, session
 
 - Provider fallback: `--fallback <provider[/model]>` / `KERN_FALLBACK` /
   `/fallback [spec|off]`. Failover happens only when the primary fails before
-  streaming text or tool calls (after normal retries, including empty
-  responses), uses the fallback for the rest of that turn without duplicate
-  output/tool calls, and reports both reasons if the fallback also fails (or
-  clears fallback when the active target matches). Fallback keys join
-  redaction; TUI/REPL notices and `/status` surface fallback use/configuration.
+  streaming text or tool calls (after normal retries; an empty primary
+  response also triggers failover), uses the fallback for the rest of that turn
+  without duplicate output/tool calls, and reports both reasons if the fallback
+  also fails. Selecting a model/provider that matches the configured fallback
+  clears it. Fallback keys join redaction; TUI/REPL notices and `/status`
+  surface fallback use/configuration.
 - Ask mode: `--mode ask`, `/mode ask` and `Shift+Tab` cycling
   `auto → plan → ask`. Read-only tools run directly; `write`/`edit`/`bash`
   require approval via a compact borderless TUI approval overlay
