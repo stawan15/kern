@@ -4,7 +4,9 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [0.5.2] - 2026-12-30
+
+Kern 0.5.2 cleans up the minimal provider list by dropping the default model column.
 
 ### Changed
 
@@ -12,6 +14,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
   provider marker); the default model column is removed for a cleaner,
   narrower list. Default models remain visible on the Connect provider and
   Add provider screens and in the `/model` picker.
+
+### Validation notes
+
+- Automated tests cover names-only provider rows (default model strings
+  absent), availability/selection styling in color, narrow-width marker
+  preservation, provider presets/navigation and existing TUI/diff behavior
+  (489 tests / 6428 expects).
+- Manual PTY smoke checks cover borderless provider list without model names,
+  selection movement, `--provider anthropic` preselection, Connect provider
+  screen showing the default model, current-provider `*` marker, and clean
+  exit.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.5.2 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.5.2 with SHA-256 verification.
 
 ## [0.5.1] - 2026-12-30
 
