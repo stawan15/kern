@@ -617,8 +617,8 @@ plain scrollback UI automatically; pass `--no-tui` to force it.
 ```
 
 The TUI opens with a compact brand header and a clean transcript (no welcome
-card or box borders). Notices are quiet text blocks with a bold title and muted
-footer. Typing `/` opens a quiet command palette with matching commands and
+card or box borders); an empty transcript shows one muted example-prompt hint.
+Notices are quiet text blocks with a bold title and muted footer. Typing `/` opens a quiet command palette with matching commands and
 descriptions above the input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
 in the transcript. While a turn is busy the input shows `working...` or the

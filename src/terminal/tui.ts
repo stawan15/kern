@@ -1391,9 +1391,12 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       const label = `tab complete · ${slashMatches.map((command) => command.name).join(" ")}`;
       leftPlain = label;
       leftStyled = `${style.accent("tab complete")}${style.muted(` · ${slashMatches.map((command) => command.name).join(" ")}`)}`;
-    } else {
+    } else if (opts.inputText.length === 0) {
       leftPlain = "? /help for commands";
       leftStyled = `${style.bold(style.accent("?"))} ${style.muted("/help for commands")}`;
+    } else {
+      leftPlain = "/help for commands";
+      leftStyled = style.muted("/help for commands");
     }
   }
   let leftWidth = displayWidth(leftPlain);
@@ -1444,38 +1447,21 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
   return {
     title: "Commands",
     lines: [
-      "SETUP",
-      "/provider [name] [model]  connect/switch provider (menu)",
-      "/provider add      add a custom provider",
-      "/model [id]       pick/search models, S default, r refresh",
-      "/effort [level]   low, medium, high or off",
-      "/usage            OpenCode Go quota windows",
-      "/brain [query|recent|status]  Second Brain recall/status",
-      "/update [auto on|off]  update kern or toggle auto-update",
-      "",
-      "CHAT",
-      "/mode [auto|plan] show or set mode (shift+tab toggles)",
-      "/status           mode, session, context and usage summary",
-      "/compact          summarize older messages to free context",
-      "/diff             files changed by write/edit this session",
-      "/undo [n]         restore files from checkpoints before write/edit",
-      "/export [path]    export the transcript as markdown",
-      "",
-      "SESSION",
-      "/sessions         resume, rename or delete saved sessions",
-      "/copy             copy the last answer (OSC 52)",
-      "/clear            clear conversation and start a new session",
-      "/allow-sensitive  allow credential-like paths",
-      "/sandbox [on|off] toggle bash filesystem sandbox",
-      "/exit             quit (also /quit)",
-      "",
-      "KEYS",
-      "shift+tab  toggle auto/plan modes",
-      "tab        complete slash commands",
-      "enter      send · \\ enter or ctrl+j newline",
-      "pgup/pgdn  or mouse wheel scroll transcript",
-      "ctrl+c     interrupt a turn; twice on empty prompt quits",
-      "?          open this help from an empty prompt",
+      "SETUP /provider [name] [model]",
+      "/provider add · /model [id]",
+      "/effort [level] · /usage",
+      "/brain [query|recent|status]",
+      "/update [auto on|off]",
+      "CHAT /mode [auto|plan] · /status",
+      "/compact · /diff · /undo [n]",
+      "/export [path]",
+      "SESSION /sessions · /copy · /help",
+      "/clear · /sandbox [on|off]",
+      "/allow-sensitive [on|off] · /exit",
+      "KEYS ? help · tab complete",
+      "shift+tab auto/plan · enter send",
+      "ctrl+j newline · pgup/pgdn scroll",
+      "ctrl+c interrupt · ctrl+d exit",
     ],
     footer: "esc to dismiss",
     tone: "brand",
@@ -1483,8 +1469,12 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
 }
 
 /** Maps a single-key TUI shortcut to a slash command (currently ? opens help). */
-export function tuiShortcutCommand(key: TuiKey, inputText: string): string | null {
-  if (key.name === "text" && key.text === "?" && inputText.length === 0) return "/help";
+export function applyTuiShortcut(model: TuiModel, key: TuiKey): string | null {
+  if (model.busy) return null;
+  if (key.name === "text" && key.text === "?" && model.inputText().length === 0) {
+    model.hintArmed = false;
+    return "/help";
+  }
   return null;
 }
 
@@ -3359,13 +3349,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         safeRender();
         continue;
       }
-      if (!model.busy) {
-        const shortcut = tuiShortcutCommand(key, model.inputText());
-        if (shortcut) {
-          void runTuiCommand(shortcut, commandContext());
-          safeRender();
-          continue;
-        }
+      const shortcut = applyTuiShortcut(model, key);
+      if (shortcut) {
+        void runTuiCommand(shortcut, commandContext());
+        safeRender();
+        continue;
       }
       const action = model.handleKey(key, lastFrame?.transcriptHeight ?? 10);
       if (action?.action === "exit") {
