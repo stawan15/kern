@@ -12,8 +12,8 @@ Kern 0.4.0 adds a system-following default theme and hardens local appearance pr
 
 - System-following default theme: `auto` (new default) detects OS dark/light
   appearance locally (macOS `/usr/bin/defaults`, Windows registry via
-  `System32/reg.exe`, GNOME `gsettings` supporting NixOS/Guix paths, and a
-  `COLORFGBG` 0-15 fallback; `KERN_SYSTEM_THEME=dark|light` override) and
+  `System32/reg.exe`, GNOME `gsettings` with a NixOS path and sanitized-`PATH`
+  fallback, and a `COLORFGBG` 0-15 fallback; `KERN_SYSTEM_THEME=dark|light` override) and
   resolves to `pink-night` for dark or `sky-day` for light. Probes use a
   minimal sanitized environment (no provider/secret env vars), `windowsHide`,
   are skipped for headless and uncolored unattended runs, and make no network
