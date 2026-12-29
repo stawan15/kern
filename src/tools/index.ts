@@ -82,7 +82,11 @@ export function describeTool(
   } else if (name === "brain_search") {
     detail = `${String(result.meta?.results ?? 0)} results`;
   } else if (name === "grep") {
-    detail = `${String(result.meta?.matches ?? 0)} matches`;
+    const mode = result.meta?.mode;
+    detail =
+      mode === "files" || mode === "count"
+        ? `${String(result.meta?.matches ?? 0)} files`
+        : `${String(result.meta?.matches ?? 0)} matches`;
   } else if (name === "glob") {
     detail = `${String(result.meta?.shown ?? 0)} files`;
   } else if (name === "bash" && result.meta?.timedOut) {

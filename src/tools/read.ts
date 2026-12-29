@@ -90,10 +90,12 @@ export const readTool: Tool = {
     if (!stat.isFile()) throw new Error(`not a file or directory: ${input}`);
     if (stat.size > MAX_BYTES) throw new Error(`file is too large (${stat.size} bytes): ${input}`);
 
-    const text = await fs.readFile(full, "utf8");
+    const rawText = await fs.readFile(full, "utf8");
     if (ctx.signal?.aborted) throw new Error("aborted");
-    if (text.includes("\u0000")) throw new Error(`binary file is not readable as text: ${input}`);
+    if (rawText.includes("\u0000")) throw new Error(`binary file is not readable as text: ${input}`);
 
+    // Normalize CRLF for display; edit() matches CRLF files transparently.
+    const text = rawText.replace(/\r\n/g, "\n");
     const lines = text.split("\n");
     if (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
     const start = offset - 1;

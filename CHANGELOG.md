@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Added
 
+- Harness efficiency upgrades: `grep` adds `mode: "files"` (matching paths) and
+  `mode: "count"` (matches per file) for lighter discovery, and scans files in
+  bounded concurrent batches with deterministic ordering; `read` normalizes
+  CRLF for display and `edit` matches CRLF/LF files transparently (preserving
+  the file's line endings); tool guidance points to the fast grep modes.
 - Self-update support for compiled binaries: `kern --update` and
   `/update` resolve the latest GitHub release, verify `SHA256SUMS`, smoke-test
   the staged binary and atomically replace the executable; opt-in startup

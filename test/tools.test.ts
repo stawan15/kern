@@ -138,6 +138,45 @@ describe("read / write / edit tools", () => {
     expect((await executeTool("read", { path: "dir" }, ctx)).content).toContain("(empty directory: dir)");
   });
 
+  test("read normalizes CRLF and edit matches CRLF files transparently", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    await fs.writeFile(path.join(workspace, "windows.txt"), "alpha\r\nbeta\r\ngamma\r\n");
+    const read = await executeTool("read", { path: "windows.txt" }, ctx);
+    expect(read.isError).toBeFalsy();
+    expect(read.content).toBe("1| alpha\n2| beta\n3| gamma");
+    expect(read.content).not.toContain("\r");
+
+    const edited = await executeTool(
+      "edit",
+      { path: "windows.txt", old_string: "alpha\nbeta", new_string: "alpha\nBETA" },
+      ctx,
+    );
+    expect(edited.isError).toBeFalsy();
+    expect(edited.content).toContain("Matched CRLF line endings");
+    expect(edited.meta).toMatchObject({ crlfAdjusted: true, replaced: 1 });
+    expect(await fs.readFile(path.join(workspace, "windows.txt"), "utf8")).toBe(
+      "alpha\r\nBETA\r\ngamma\r\n",
+    );
+
+    const missing = await executeTool(
+      "edit",
+      { path: "windows.txt", old_string: "nope", new_string: "x" },
+      ctx,
+    );
+    expect(missing.isError).toBe(true);
+    expect(missing.content).toContain("CRLF line endings");
+
+    await fs.writeFile(path.join(workspace, "unix.txt"), "one\ntwo\n");
+    const fromCrlf = await executeTool(
+      "edit",
+      { path: "unix.txt", old_string: "one\r\ntwo", new_string: "one\r\nTWO" },
+      ctx,
+    );
+    expect(fromCrlf.isError).toBeFalsy();
+    expect(fromCrlf.meta).toMatchObject({ crlfAdjusted: true });
+    expect(await fs.readFile(path.join(workspace, "unix.txt"), "utf8")).toBe("one\nTWO\n");
+  });
+
   test("read lists directories sorted, paged and skips sensitive entries", async () => {
     const ctx = { cwd: workspace, mode: "auto" as const };
     await fs.writeFile(path.join(workspace, "b.txt"), "b");
@@ -1118,6 +1157,67 @@ describe("grep and glob search tools", () => {
     await expect(
       grepTool.execute({ pattern: "alpha", max_results: 1 }, { cwd: workspace, mode: "auto", signal: aborted.signal }),
     ).rejects.toThrow("aborted");
+  });
+
+  test("grep supports files and count modes with caps, notes and tool display", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const files = await executeTool("grep", { pattern: "alpha", mode: "files" }, ctx);
+    expect(files.isError).toBeFalsy();
+    expect(files.content.split("\n")).toEqual([
+      "src/a.ts",
+      "src/b.js",
+      "src/nested.txt",
+      "... skipped 3 sensitive credential paths (pass --allow-sensitive to include them)",
+    ]);
+    expect(files.meta).toMatchObject({ mode: "files", matches: 3, truncated: false, skippedSensitive: 3 });
+    expect(describeTool("grep", { pattern: "alpha", mode: "files" }, files, 1).detail).toBe("3 files");
+
+    const count = await executeTool("grep", { pattern: "alpha", mode: "count" }, ctx);
+    expect(count.isError).toBeFalsy();
+    expect(count.content).toContain("src/a.ts: 2");
+    expect(count.content).toContain("src/b.js: 1");
+    expect(count.content).toContain("src/nested.txt: 1");
+    expect(count.meta).toMatchObject({ mode: "count", matches: 3, truncated: false });
+    expect(describeTool("grep", { pattern: "alpha", mode: "count" }, count, 1).detail).toBe("3 files");
+
+    const limited = await executeTool("grep", { pattern: "alpha", mode: "files", max_results: 2 }, ctx);
+    expect(limited.content).toContain("src/a.ts\nsrc/b.js");
+    expect(limited.content).not.toContain("src/nested.txt");
+    expect(limited.content).toContain("... stopped after 2 files");
+    expect(limited.meta).toMatchObject({ matches: 2, truncated: true });
+
+    const scoped = await executeTool(
+      "grep",
+      { pattern: "alpha", mode: "count", path: "src", glob: "*.ts" },
+      ctx,
+    );
+    expect(scoped.content).toBe("src/a.ts: 2");
+    expect((await executeTool("grep", { pattern: "alpha", mode: "bad" }, ctx)).isError).toBe(true);
+    expect((await executeTool("grep", { pattern: "alpha", mode: 1 }, ctx)).isError).toBe(true);
+  });
+
+  test("grep scans large batches in deterministic order", async () => {
+    const ctx = { cwd: workspace, mode: "auto" as const };
+    const dir = path.join(workspace, "many");
+    await fs.mkdir(dir);
+    for (let i = 0; i < 20; i++) {
+      await fs.writeFile(
+        path.join(dir, `${String(i).padStart(2, "0")}.txt`),
+        `needle ${i}\nother\n`,
+      );
+    }
+    const result = await executeTool("grep", { pattern: "needle", path: "many", mode: "files" }, ctx);
+    expect(result.content).toBe(
+      Array.from({ length: 20 }, (_, i) => `many/${String(i).padStart(2, "0")}.txt`).join("\n"),
+    );
+    const capped = await executeTool(
+      "grep",
+      { pattern: "needle", path: "many", mode: "count", max_results: 5 },
+      ctx,
+    );
+    expect(capped.content).toContain("many/00.txt: 1");
+    expect(capped.content).toContain("... stopped after 5 files");
+    expect(capped.meta).toMatchObject({ matches: 5, truncated: true });
   });
 
   test("formatSearchOutput and grep respect line/byte caps without notes", async () => {
