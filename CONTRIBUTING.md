@@ -23,13 +23,12 @@ welcome when they keep it small, readable and honest.
   symlink checks); plan mode is read-only; tool outputs are capped; sensitive
   credential paths are blocked unless explicitly allowed. Do not weaken these
   without tests.
-- **TUI:** full-screen alt-screen terminal UI with sakura `pink-night` and
-  `sky-day` themes (responsive pixel-cat/KERN HARNESS hero, rounded input box,
-  context bar, side-by-side edit/write diffs) plus the original `minimal`
-  theme; default theme selection `auto` follows system dark/light; functional ASCII spinner, truecolor palette with 16-color fallback,
-  and resize/tiling redraws. Headless, piped, `--no-tui` and `TERM=dumb` runs
-  keep the plain ASCII scrollback UI. No decorative emoji, glow or third-party
-  dashboard chrome.
+- **TUI:** full-screen alt-screen minimal-editor terminal UI (compact `>_`
+  header, thin hairline rules, side-by-side edit/write diff cards with narrow
+  unified fallback, functional ASCII spinner, restrained sage/slate truecolor
+  palette with 16-color fallback, resize/tiling redraws). Headless, piped,
+  `--no-tui` and `TERM=dumb` runs keep the plain ASCII scrollback UI. No
+  themes, decorative emoji, glow or third-party dashboard chrome.
 - **Website:** `site/` is self-contained with no build step, no external fonts
   or third-party runtime requests, and must stay accessible and responsive.
 

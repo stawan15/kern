@@ -1,13 +1,11 @@
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
-import { parseThemeChoice, type ThemeChoice } from "./terminal/style.ts";
 
 export interface CliOptions {
   help: boolean;
   version: boolean;
   update: boolean;
   autoUpdate?: boolean;
-  theme?: ThemeChoice;
   provider?: string;
   model?: string;
   baseUrl?: string;
@@ -91,16 +89,6 @@ export function parseArgs(argv: string[]): CliOptions {
         if (inline !== undefined) throw new ArgsError(`${flag} does not take a value`);
         opts.autoUpdate = false;
         break;
-      case "--theme": {
-        const { value, next } = takeValue(argv, i, flag, inline);
-        const parsed = parseThemeChoice(value);
-        if (!parsed) {
-          throw new ArgsError(`--theme must be auto, pink-night, sky-day or minimal (got "${value}")`);
-        }
-        opts.theme = parsed;
-        i = next;
-        break;
-      }
       case "--provider": {
         const { value, next } = takeValue(argv, i, flag, inline);
         opts.provider = value;
@@ -234,7 +222,6 @@ export function parseArgs(argv: string[]): CliOptions {
     (opts.help ||
       opts.version ||
       opts.provider !== undefined ||
-      opts.theme !== undefined ||
       opts.model !== undefined ||
       opts.baseUrl !== undefined ||
       opts.effort !== undefined ||
@@ -278,7 +265,6 @@ Examples:
 Options:
   --provider <name>    provider preset or custom provider name
   --model <id>         model id (default: provider default; env KERN_MODEL)
-  --theme <name>       TUI/REPL theme: auto (default, follow system), pink-night, sky-day or minimal
   --effort <level>     low, medium, high or off (default: off; env KERN_EFFORT)
   --base-url <url>     override provider API base URL (env KERN_BASE_URL)
   --mode <mode>        auto (default: tools run) or plan (read-only)
@@ -331,16 +317,15 @@ Runtime overrides:
   KERN_KEYCHAIN=1 uses OS keychain fallback/save for provider keys (opt-in)
   KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_AUTO_UPDATE=1/0 overrides automatic updates for this run
-  KERN_SYSTEM_THEME=dark|light overrides OS appearance detection for theme auto
   KERN_BRAIN=1 enables opt-in Second Brain recall (--brain); KERN_BRAIN_URL,
   KERN_BRAIN_PIN, KERN_BRAIN_PIN_FILE, KERN_BRAIN_ALLOW_REMOTE=1 configure it
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
-  /theme [auto|pink-night|sky-day|minimal], /status, /compact, /brain [query|recent|status],
+  /status, /compact, /brain [query|recent|status],
   /diff, /export [path], /undo [n], /sessions, /copy, /usage, /update [auto on|off],
   /allow-sensitive, /sandbox [on|off], /clear, /exit (also /quit)
-Scrollback commands: /help, /mode [auto|plan], /theme [auto|pink-night|sky-day|minimal], /status, /diff,
+Scrollback commands: /help, /mode [auto|plan], /status, /diff,
   /export [path], /brain [query|recent|status], /undo [n], /compact, /update [auto on|off],
   /clear, /exit (also /quit)
 End a line with \\ to continue on the next line.

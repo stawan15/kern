@@ -10,7 +10,6 @@ export const TUI_COMMANDS: readonly TuiCommand[] = [
   { name: "/model", description: "pick or set model id" },
   { name: "/mode", description: "show or set mode: auto or plan" },
   { name: "/effort", description: "show or set effort: low, medium, high or off" },
-  { name: "/theme", description: "switch theme: auto, pink-night, sky-day or minimal" },
   { name: "/status", description: "show mode, session and usage summary" },
   { name: "/usage", description: "show OpenCode Go quota windows" },
   { name: "/update", description: "update kern or toggle auto-update" },

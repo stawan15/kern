@@ -1,12 +1,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ConfigError } from "./providers/errors.ts";
-import { THEME_CHOICES, isThemeChoice, type ThemeChoice } from "./terminal/style.ts";
 
 export interface Preferences {
   modelOverrides: Record<string, string>;
   autoUpdate?: boolean;
-  theme?: ThemeChoice;
 }
 
 const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -54,7 +52,7 @@ export function loadPreferences(configDir: string): Preferences {
   }
   const value = parsed as Record<string, unknown>;
   const unknown = Object.keys(value).filter(
-    (key) => key !== "modelOverrides" && key !== "autoUpdate" && key !== "theme",
+    (key) => key !== "modelOverrides" && key !== "autoUpdate",
   );
   if (unknown.length > 0) {
     throw new ConfigError(`${file}: unknown field(s): ${unknown.join(", ")}`);
@@ -79,17 +77,9 @@ export function loadPreferences(configDir: string): Preferences {
     }
     autoUpdate = value.autoUpdate;
   }
-  let theme: ThemeChoice | undefined;
-  if (Object.hasOwn(value, "theme")) {
-    if (typeof value.theme !== "string" || !isThemeChoice(value.theme)) {
-      throw new ConfigError(`${file}: theme must be one of ${THEME_CHOICES.join(", ")}`);
-    }
-    theme = value.theme;
-  }
   return {
     modelOverrides,
     ...(autoUpdate !== undefined ? { autoUpdate } : {}),
-    ...(theme !== undefined ? { theme } : {}),
   };
 }
 
@@ -99,7 +89,6 @@ function writePreferences(configDir: string, prefs: Preferences): void {
   for (const [name, value] of Object.entries(prefs.modelOverrides)) modelOverrides[name] = value;
   const data: Record<string, unknown> = { modelOverrides };
   if (prefs.autoUpdate !== undefined) data.autoUpdate = prefs.autoUpdate;
-  if (prefs.theme !== undefined) data.theme = prefs.theme;
   const json = JSON.stringify(data, null, 2) + "\n";
   const temp = path.join(
     configDir,
@@ -139,7 +128,6 @@ export function saveDefaultModel(configDir: string, providerName: string, model:
   writePreferences(configDir, {
     modelOverrides,
     ...(existing.autoUpdate !== undefined ? { autoUpdate: existing.autoUpdate } : {}),
-    ...(existing.theme !== undefined ? { theme: existing.theme } : {}),
   });
   return clean;
 }
@@ -150,21 +138,6 @@ export function saveAutoUpdate(configDir: string, enabled: boolean): boolean {
   writePreferences(configDir, {
     modelOverrides: existing.modelOverrides,
     autoUpdate: enabled,
-    ...(existing.theme !== undefined ? { theme: existing.theme } : {}),
   });
   return enabled;
-}
-
-/** Saves the TUI theme preference (non-secret) in config.json. */
-export function saveTheme(configDir: string, theme: ThemeChoice): ThemeChoice {
-  if (!isThemeChoice(theme)) {
-    throw new ConfigError(`invalid theme: ${String(theme)}`);
-  }
-  const existing = loadPreferences(configDir);
-  writePreferences(configDir, {
-    modelOverrides: existing.modelOverrides,
-    ...(existing.autoUpdate !== undefined ? { autoUpdate: existing.autoUpdate } : {}),
-    theme,
-  });
-  return theme;
 }

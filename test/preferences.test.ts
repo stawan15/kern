@@ -9,7 +9,6 @@ import {
   preferencesPath,
   saveAutoUpdate,
   saveDefaultModel,
-  saveTheme,
 } from "../src/preferences.ts";
 import { resolveProvider } from "../src/providers/index.ts";
 
@@ -117,41 +116,6 @@ test("saved model overrides resolve after KERN_MODEL and before preset defaults"
         modelOverrides: { openai: "override-model" },
       }).model,
     ).toBe("override-model");
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("preferences persist the TUI theme and preserve other preferences", async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "kern-prefs-theme-"));
-  try {
-    expect(loadPreferences(dir).theme).toBeUndefined();
-    saveDefaultModel(dir, "openai", "gpt");
-    saveAutoUpdate(dir, true);
-    expect(saveTheme(dir, "sky-day")).toBe("sky-day");
-    expect(saveTheme(dir, "auto")).toBe("auto");
-    expect(saveTheme(dir, "sky-day")).toBe("sky-day");
-    expect(loadPreferences(dir)).toEqual({
-      modelOverrides: { openai: "gpt" },
-      autoUpdate: true,
-      theme: "sky-day",
-    });
-    const file = preferencesPath(dir);
-    expect(JSON.parse(await fs.readFile(file, "utf8"))).toEqual({
-      modelOverrides: { openai: "gpt" },
-      autoUpdate: true,
-      theme: "sky-day",
-    });
-    saveDefaultModel(dir, "openai", "gpt-2");
-    saveAutoUpdate(dir, false);
-    expect(loadPreferences(dir)).toEqual({
-      modelOverrides: { openai: "gpt-2" },
-      autoUpdate: false,
-      theme: "sky-day",
-    });
-    expect(() => saveTheme(dir, "bogus" as never)).toThrow("invalid theme");
-    await fs.writeFile(file, JSON.stringify({ modelOverrides: {}, theme: "neon" }));
-    expect(() => loadPreferences(dir)).toThrow("theme must be one of");
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }

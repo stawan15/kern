@@ -236,7 +236,6 @@ Overrides:
   `--bash-sandbox`)
 - `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
 - `KERN_AUTO_UPDATE=1|0` — override the saved startup auto-update setting for this run
-- `KERN_SYSTEM_THEME=dark|light` — override OS appearance detection for theme `auto`
 - `KERN_BRAIN=1` — enable opt-in Second Brain recall (same as `--brain`); `KERN_BRAIN_URL` (default `http://127.0.0.1:4777`), `KERN_BRAIN_PIN`, `KERN_BRAIN_PIN_FILE`, `KERN_BRAIN_ALLOW_REMOTE=1` configure the client
 
 Provider requests use a header timeout and bounded retries for transient
@@ -352,7 +351,6 @@ kern -p "prompt" [options]
 | `--provider <name>` | provider preset or custom provider name |
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
 | `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
-| `--theme <name>` | TUI/REPL theme: `auto` (default; follows system dark/light), `pink-night`, `sky-day` or `minimal` |
 | `--base-url <url>` | override provider API base URL |
 | `--mode <mode>` | `auto` (default) or `plan` (read-only) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |
@@ -389,9 +387,6 @@ Interactive TUI commands:
 - `/mode [auto|plan]` — show the current mode or set `auto`/`plan` directly
   (same two modes as `Shift+Tab`)
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
-- `/theme [auto|pink-night|sky-day|minimal]` — show or switch the TUI/REPL
-  theme; `auto` follows system dark/light appearance (saved as non-secret
-  `theme` in `config.json`)
 - `/status` — mode, model, session, messages, context estimate and local usage
   summary
 - `/compact` — summarize older conversation turns via the current model and
@@ -418,8 +413,8 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/theme [auto|pink-night|sky-day|minimal]`, `/diff`, `/export [path]`, `/brain [query|recent|status]`,
-`/undo [n]`, `/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
+`/diff`, `/export [path]`, `/brain [query|recent|status]`, `/undo [n]`,
+`/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
@@ -449,16 +444,16 @@ line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 ## Interface
 
-On an interactive TTY, Kern opens a full-screen alt-screen TUI. The default
-`pink-night` and light `sky-day` sakura themes render a one-line top bar
-(`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive pixel-cat
-and block `KERN HARNESS` hero, rounded input box, context progress bar and
-footer with model/effort/cache/mode/context; the original `minimal` theme keeps
-the compact `>_` header, quiet metadata line and thin-ruled input (sample
-below). When OpenCode Go quota is available, a compact usage line appears under
-the top bar (`Go 5h 2% · 7d 38% · 30d 55%`).
-The transcript viewport streams markdown, tool lines and receipts (with
-side-by-side edit/write diff cards in sakura themes). When the model calls
+On an interactive TTY, Kern opens a full-screen alt-screen TUI designed as a
+minimal editor. The header pairs a block `>_` mark with the version, followed
+by a quiet metadata line with model (plus effort when set), mode and cwd; when
+OpenCode Go quota is available, a compact usage line sits under the header
+(`Go 5h 2% · 7d 38% · 30d 55%`).
+The transcript viewport streams markdown, tool lines and receipts; successful
+`edit` and `write` tool calls show a side-by-side diff card (old lines left,
+new lines right, colored removed/added rows with line numbers; compact unified
+fallback below 56 inner columns), anchored by a thin-ruled input area and
+status footer. When the model calls
 the `question` tool, the transcript area shows a bordered question panel with
 the question header, prompt, choices and a `Type your own answer` row; custom
 answers are typed in the input box. Esc dismisses the question and Ctrl-C
@@ -527,13 +522,12 @@ switching providers and back keeps your last choice. Pressing `S` in the picker
 also saves a non-secret override in `$KERN_CONFIG_DIR/config.json`:
 
 ```json
-{ "modelOverrides": { "opencode-go": "kimi-k3" }, "theme": "auto" }
+{ "modelOverrides": { "opencode-go": "kimi-k3" } }
 ```
 
 Resolution order is `--model`, `KERN_MODEL`, saved override, then the
-provider's `defaultModel`. `config.json` stores only model IDs, the opt-in
-`autoUpdate` flag and the non-secret `theme` choice (never keys) and is written
-atomically with mode `0600`.
+provider's `defaultModel`. `config.json` stores only model IDs and the opt-in
+`autoUpdate` flag (never keys) and is written atomically with mode `0600`.
 
 Run `kern --doctor` to check the provider/key resolution, `providers.json` and
 `config.json`, config permissions, one bounded model-list request, opt-in
@@ -596,24 +590,14 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-The default theme selection is `auto`: Kern detects system dark/light
-appearance locally (macOS `defaults`, Windows registry, GNOME `gsettings`, or
-`COLORFGBG` fallback; `KERN_SYSTEM_THEME=dark|light` overrides it) and uses
-`pink-night` (pink/plum dark palette with orange pixel cat accents) for dark
-mode or `sky-day` (bright blue/paper palette) for light mode. Explicit
-`pink-night`, `sky-day` and `minimal` (original sage/slate editor) remain
-available. Switch with `/theme <name>` to save the non-secret `theme` in
-`config.json`, or `--theme <name>` to override for that run only (without
-overwriting the saved choice). `auto` re-resolves when applied and on terminal
-resize; restart/reapply `/theme auto` after changing OS appearance otherwise.
-Themes use truecolor when supported (`COLORTERM=truecolor`/`24bit`, Ghostty,
-iTerm, WezTerm, VS Code, Warp, Windows Terminal) with a 16-color foreground
-fallback, and full-line theme backgrounds are applied only in truecolor.
-`NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT legacy Windows
-consoles and non-TTY runs fall back to the plain scrollback UI automatically;
-pass `--no-tui` to force it.
+Colors use a restrained truecolor palette (soft sage brand, slate accent, muted
+metadata, amber/red/green status tones) with 16-color fallback when supported
+(`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code, Warp, Windows
+Terminal). `NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT
+legacy Windows consoles and non-TTY runs fall back to the plain scrollback UI
+automatically; pass `--no-tui` to force it.
 
-With the `minimal` theme the compact editor layout looks like this:
+The compact editor layout looks like this:
 
 ```text
   >_ kern 0.4.0
@@ -637,25 +621,16 @@ With the `minimal` theme the compact editor layout looks like this:
   ? /help for commands    auto · opencode-go/deepseek-v4.1-flash · ctx 4%
 ```
 
-In the sakura themes (`pink-night`, `sky-day`) the TUI opens with a one-line
-top bar (`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive hero
-with a pixel cat, bold block `KERN HARNESS` lettering, model/effort, cwd, help
-tip and tagline, then the transcript. The full wordmark shows at width >=79
-cols and transcript rows >=16; medium terminals show the cat + `KERN` at width
->=55 and rows >=13; narrower/shorter terminals use the compact text header. The bottom has a rounded input box, a
-context progress bar (used/limit tokens and percent when known) and a footer
-with model, effort, cache rate, mode and `ctx` percentage. Successful `edit` and
-`write` tool calls show a side-by-side diff card (old lines left, new lines
-right, colored removed/added rows with line numbers); below 56 inner columns it
-falls back to compact unified lines. The `minimal` theme keeps the original
-compact brand header, thin rules and box-free transcript. Notices are quiet
-text blocks with a bold title and muted footer in all themes. Typing `/` opens
-a quiet command palette with matching commands and descriptions above the
+The TUI opens with a compact brand header and a clean transcript (no welcome
+card or box borders); an empty transcript shows one muted example-prompt hint.
+Notices are quiet text blocks with a bold title and muted footer. Typing `/`
+opens a quiet command palette with matching commands and descriptions above the
 input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
-in the transcript. While a turn is busy the transcript shows a thinking line
-with elapsed time and active tool, the input/footer show an ASCII spinner plus
-status (`working...`/tool name, `+N more` during concurrent reads, retry wait),
+in the transcript. While a turn is busy the input shows `working...` or the
+active tool name (plus `+N more` during a concurrent read-only batch), the
+footer shows an ASCII spinner plus status (`grep running...`,
+`grep +2 more running...`, `retry 1/2 in 2.0s (HTTP 429 rate limited)`),
 `ctrl+c interrupt` and elapsed turn time; tool activity streams into the
 transcript. `/help` adds
 a dismissible commands notice block; `/status` shows the local per-session

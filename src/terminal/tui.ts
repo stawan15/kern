@@ -35,16 +35,7 @@ import { displayWidth, graphemes, tailToWidth, truncateToWidth, wrapAnsiLine } f
 import { updateResultLines, type UpdateActionOptions } from "../update.ts";
 import type { ReplRuntime } from "./repl.ts";
 import type { AskUser, QuestionSpec } from "../tools/question.ts";
-import {
-  parseThemeChoice,
-  resolveThemeChoice,
-  THEME_CHOICES,
-  themeLabel,
-  type Style,
-  type SystemAppearance,
-  type ThemeChoice,
-  type ThemeName,
-} from "./style.ts";
+import type { Style } from "./style.ts";
 import { parseMarkdownTable, renderMarkdownTable } from "./table.ts";
 import {
   createLineState,
@@ -57,29 +48,19 @@ import {
 } from "./transcript.ts";
 import type { Receipt, ToolDisplay } from "./transcript.ts";
 import type { ToolDiff } from "../tools/diff.ts";
-import { renderSakuraFrame } from "./sakura.ts";
+import { renderSideBySideDiff } from "./diff-view.ts";
 import { completeCommand, TUI_COMMANDS } from "./commands.ts";
-import { menuWindowStart, sakuraChrome } from "./layout.ts";
 
 export interface TuiHeaderInfo {
   version: string;
   model: string;
   mode: string;
   cwd: string;
-  /** Resolved visual theme currently applied. */
-  theme?: ThemeName;
-  /** Selected theme preference (auto or explicit). */
-  themeChoice?: ThemeChoice;
   effort?: Effort;
   /** Preformatted compact provider usage line, e.g. "Go 5h 98% · 7d 62% · 30d 45%". */
   usage?: string;
   /** Preformatted compact context usage label, e.g. "ctx 12%". */
   context?: string;
-  /** Estimated context tokens used and the model limit when known. */
-  contextUsed?: number;
-  contextLimit?: number;
-  /** Optional cache usage label, e.g. "cache 84%". */
-  cache?: string;
   /** Optional warning tone for the context label near the limit. */
   contextTone?: ContextUsageTone;
 }
@@ -909,9 +890,16 @@ function renderItemUncached(item: TuiItem, cols: number, style: Style, initialIn
       }
       break;
     }
-    case "tool":
+    case "tool": {
       push(formatToolLine(item.display, style));
+      if (item.diff && item.diff.rows.length > 0 && item.display.ok) {
+        const diffWidth = Math.max(1, contentWidth - 2);
+        for (const line of renderSideBySideDiff(item.diff, diffWidth, style)) {
+          lines.push(`${margin}  ${line}`);
+        }
+      }
       break;
+    }
     case "receipt":
       push(formatReceipt(item.receipt, style));
       break;
@@ -991,78 +979,31 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
 
 const MAX_INPUT_ROWS = 4;
 
-/** Reconciles an auto theme with the current appearance; returns true when changed. */
-export function applyAutoTheme(input: {
-  style: Style;
-  info: TuiHeaderInfo;
-  choice?: ThemeChoice;
-  appearance?: SystemAppearance;
-}): boolean {
-  if (input.choice !== "auto") return false;
-  const resolved = resolveThemeChoice("auto", input.appearance ?? "dark");
-  if (input.style.theme === resolved) return false;
-  input.style.setTheme(resolved);
-  input.info.theme = resolved;
-  return true;
-}
-
-export interface AutoThemeScheduler {
-  schedule(): void;
-  cancel(): void;
-}
-
-/** Debounces auto-theme checks and always reads the latest theme choice. */
-export function createAutoThemeScheduler(input: {
-  getChoice: () => ThemeChoice | undefined;
-  getAppearance: () => SystemAppearance;
-  style: Style;
-  info: TuiHeaderInfo;
-  onChanged?: () => void;
-  delayMs?: number;
-  setTimeoutFn?: (fn: () => void, delayMs: number) => unknown;
-  clearTimeoutFn?: (handle: unknown) => void;
-}): AutoThemeScheduler {
-  const setTimer = input.setTimeoutFn ?? ((fn, delayMs) => setTimeout(fn, delayMs));
-  const clearTimer = input.clearTimeoutFn ?? ((handle) => clearTimeout(handle as ReturnType<typeof setTimeout>));
-  let timer: unknown;
-  return {
-    schedule() {
-      if (timer !== undefined) clearTimer(timer);
-      timer = setTimer(() => {
-        timer = undefined;
-        const choice = input.getChoice();
-        if (choice !== "auto") return;
-        const changed = applyAutoTheme({
-          style: input.style,
-          info: input.info,
-          choice,
-          appearance: input.getAppearance(),
-        });
-        if (changed) input.onChanged?.();
-      }, input.delayMs ?? 200);
-    },
-    cancel() {
-      if (timer !== undefined) {
-        clearTimer(timer);
-        timer = undefined;
-      }
-    },
-  };
-}
-
 /** Visible transcript rows available to the question panel for a terminal height. */
-export function questionViewportHeight(
-  totalRows: number,
-  hasUsage = false,
-  theme: ThemeName = "minimal",
-): number {
+export function questionViewportHeight(totalRows: number, hasUsage = false): number {
   const rows = Math.max(5, Math.min(Math.floor(totalRows), 5000));
-  if (theme !== "minimal") {
-    return sakuraChrome(rows, hasUsage, 1).transcriptHeight;
-  }
   const ruleTopRow = rows - 4; // question input is always one row, plus rules/footer
   const headerRows = Math.min(hasUsage ? 4 : 3, Math.max(0, ruleTopRow - 1));
   return Math.max(0, ruleTopRow - headerRows);
+}
+
+/** Chooses a menu viewport window, keeping focus and any error row visible when possible. */
+function menuWindowStart(
+  total: number,
+  height: number,
+  focus: number,
+  errorLine?: number,
+): number {
+  const maxStart = Math.max(0, total - height);
+  const clampStart = (value: number) => Math.max(0, Math.min(value, maxStart));
+  if (errorLine === undefined) return clampStart(focus - Math.floor(height / 2));
+  if (height <= 1) return clampStart(errorLine);
+  const low = Math.max(0, Math.max(focus, errorLine) - height + 1);
+  const high = Math.min(Math.min(focus, errorLine), maxStart);
+  if (low <= high) {
+    return clampStart(Math.max(low, Math.min(high, focus - Math.floor(height / 2))));
+  }
+  return clampStart(errorLine - Math.floor(height / 2));
 }
 
 function splitInputLines(chars: string[]): string[][] {
@@ -1104,7 +1045,6 @@ function fitInputWindow(
 }
 
 export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): TuiFrame {
-  if (opts.style.theme !== "minimal") return renderSakuraFrame(opts, cache);
   const cols = Math.max(10, Math.min(Math.floor(opts.width), 10000));
   const rows = Math.max(5, Math.min(Math.floor(opts.height), 5000));
   const style = opts.style;
@@ -1474,7 +1414,7 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
     title: "Commands",
     lines: [
       "SETUP /provider [name] [model]",
-      "/model [id] · /effort · /theme",
+      "/model [id] · /effort [level]",
       "/usage · /brain [q|recent|status]",
       "/update [auto on|off]",
       "CHAT /mode [auto|plan] · /status",
@@ -1526,10 +1466,6 @@ export interface TuiCommandContext {
   info: TuiHeaderInfo;
   runtime: ReplRuntime;
   model: TuiModel;
-  style?: Style;
-  getThemeChoice?: () => ThemeChoice;
-  systemAppearance?: () => SystemAppearance;
-  setThemePreference?: (theme: ThemeChoice) => void;
   write: (data: string) => void;
   finish: (code: number) => void;
   clearConversation: () => Promise<void> | void;
@@ -1926,67 +1862,6 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           ? "mapping: OpenAI reasoning_effort · Anthropic output_config.effort"
           : "esc to dismiss",
         tone: "brand",
-      });
-      return;
-    }
-    case "/theme": {
-      const resolvedCurrent = ctx.style?.theme ?? info.theme ?? "pink-night";
-      const choice = ctx.getThemeChoice?.() ?? info.themeChoice ?? resolvedCurrent;
-      const persists = typeof ctx.setThemePreference === "function";
-      if (!arg) {
-        const current =
-          choice === "auto"
-            ? `auto → ${resolvedCurrent} (${themeLabel(resolvedCurrent)})`
-            : `${choice} (${themeLabel(resolvedCurrent)})`;
-        model.addNotice({
-          title: "Theme",
-          lines: [
-            `current: ${current}`,
-            `available: ${THEME_CHOICES.join(", ")}`,
-            "use /theme auto, /theme pink-night, /theme sky-day or /theme minimal",
-          ],
-          footer: persists ? "saved in config.json" : "not persisted (no config hook)",
-          tone: "brand",
-        });
-        return;
-      }
-      if (/\s/.test(arg)) {
-        model.addError("usage: /theme [auto|pink-night|sky-day|minimal]");
-        return;
-      }
-      const parsed = parseThemeChoice(arg);
-      if (!parsed) {
-        model.addError(
-          `unknown theme: ${sanitizeTerminalText(arg)} (use auto, pink-night, sky-day or minimal)`,
-        );
-        return;
-      }
-      const resolved =
-        parsed === "auto"
-          ? resolveThemeChoice("auto", ctx.systemAppearance?.() ?? "dark")
-          : parsed;
-      let saveError: string | undefined;
-      try {
-        ctx.setThemePreference?.(parsed);
-      } catch (error) {
-        saveError = errorMessage(error);
-      }
-      ctx.style?.setTheme(resolved);
-      info.theme = resolved;
-      info.themeChoice = parsed;
-      const label =
-        parsed === "auto"
-          ? `auto → ${resolved} (${themeLabel(resolved)})`
-          : `${parsed} (${themeLabel(parsed)})`;
-      model.addNotice({
-        title: "Theme",
-        lines: [`theme set to ${label}`],
-        footer: saveError
-          ? `not saved: ${saveError}`
-          : persists
-            ? "saved in config.json"
-            : "this run only (not persisted)",
-        tone: saveError ? "warn" : "brand",
       });
       return;
     }
@@ -2514,7 +2389,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   let escTimer: ReturnType<typeof setTimeout> | undefined;
   let renderTimer: ReturnType<typeof setTimeout> | undefined;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
-  let autoThemeScheduler: AutoThemeScheduler | undefined;
   let usagePoller: UsagePoller | undefined;
   let providerMenu: ProviderMenu | undefined;
   let sessionMenu: SessionMenu | undefined;
@@ -2541,28 +2415,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   });
 
   opts.info.mode = opts.agent.getMode();
-  autoThemeScheduler = createAutoThemeScheduler({
-    getChoice: () => opts.runtime.getThemeChoice?.() ?? opts.info.themeChoice,
-    getAppearance: () => opts.runtime.systemAppearance?.() ?? "dark",
-    style: opts.style,
-    info: opts.info,
-    onChanged: () => safeRender(),
-  });
 
   function refreshContextLabel(): void {
     const used = opts.agent.estimateContextTokens();
     const limit = opts.runtime.getContextLimit?.(opts.runtime.provider, opts.runtime.model);
     opts.info.context = formatContextCompact(used, limit);
-    opts.info.contextUsed = used;
-    if (limit !== undefined) opts.info.contextLimit = limit;
-    else delete opts.info.contextLimit;
     opts.info.contextTone = contextUsageTone(used, limit);
-    if (model.stats.inputTokens > 0 && model.stats.cacheReadTokens > 0) {
-      const cachePercent = Math.min(100, Math.round((model.stats.cacheReadTokens / model.stats.inputTokens) * 100));
-      opts.info.cache = `cache ${cachePercent}%`;
-    } else {
-      delete opts.info.cache;
-    }
   }
 
   if (setupRequired) {
@@ -2627,7 +2485,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           const panel = questionHost.prompt!.renderPanel(
             cols,
             opts.style,
-            questionViewportHeight(rows, Boolean(opts.info.usage), opts.style.theme),
+            questionViewportHeight(rows, Boolean(opts.info.usage)),
           );
           const input = questionHost.prompt!.customInput();
           return input ? { ...panel, input } : panel;
@@ -2688,8 +2546,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     );
     lastFrame = frame;
     model.scrollOffset = frame.scrollOffset;
-    const reset = opts.style.enabled ? "\x1b[0m" : "";
-    let output = `\x1b[?2026h\x1b[H${frame.lines.map((line) => `${opts.style.paintLine(line)}\x1b[K${reset}`).join("\r\n")}\x1b[?2026l`;
+    let output = `\x1b[?2026h\x1b[H${frame.lines.map((line) => `${line}\x1b[K`).join("\r\n")}\x1b[?2026l`;
     if (frame.cursorVisible) {
       output += `\x1b[${frame.cursorRow + 1};${frame.cursorCol + 1}H\x1b[?25h`;
     } else {
@@ -2752,8 +2609,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       clearTimeout(retryTimer);
       retryTimer = undefined;
     }
-    autoThemeScheduler?.cancel();
-    autoThemeScheduler = undefined;
     modelFetchController?.abort();
     modelFetchController = undefined;
     fetchingModels = false;
@@ -3083,16 +2938,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       info: opts.info,
       runtime: opts.runtime,
       model,
-      style: opts.style,
-      ...(opts.runtime.getThemeChoice
-        ? { getThemeChoice: () => opts.runtime.getThemeChoice!() }
-        : {}),
-      ...(opts.runtime.systemAppearance
-        ? { systemAppearance: () => opts.runtime.systemAppearance!() }
-        : {}),
-      ...(opts.runtime.setThemePreference
-        ? { setThemePreference: (theme: ThemeChoice) => opts.runtime.setThemePreference?.(theme) }
-        : {}),
       write: (data: string) => stdout.write(data),
       finish: (code: number) => finish(code),
       clearConversation,
@@ -3549,7 +3394,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       cols = stdout.columns ?? cols;
       rows = stdout.rows ?? rows;
       safeRender();
-      if (!finished) autoThemeScheduler?.schedule();
     } catch {
       finish(1);
     }
