@@ -48,7 +48,7 @@ function systemCommand(name: "defaults"): string {
   return `/usr/bin/${name}`;
 }
 
-/** Picks an absolute gsettings path (supports NixOS/Guix) or sanitized-PATH fallback. */
+/** Picks an absolute gsettings path (supports NixOS) or sanitized-PATH fallback. */
 export function resolveGsettingsCommand(exists: (candidate: string) => boolean = fs.existsSync): string {
   for (const candidate of [
     "/usr/bin/gsettings",
