@@ -1,6 +1,6 @@
 {
   "name": "kern",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "A small, clean coding harness for the terminal.",
   "type": "module",
   "private": true,
