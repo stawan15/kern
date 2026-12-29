@@ -390,11 +390,13 @@ posixTest("install script normalizes launcher opt-out and unknown values", () =>
   expect(unknown.stdout).toContain("Unknown KERN_OMARCHY_LAUNCHER value; using auto");
   expect(unknown.stdout).toContain("Added Omarchy launcher: Kern");
 
+  const blankLog = path.join(root, "blank.log");
   const blankPath = runInstaller({
-    OMARCHY_LOG: path.join(root, "blank.log"),
+    OMARCHY_LOG: blankLog,
     OMARCHY_PATH: "   ",
     KERN_OMARCHY_LAUNCHER: "auto",
   });
   // Linux + omarchy binary on PATH still counts as Omarchy.
   expect(blankPath.status).toBe(0);
+  expect(readFileSync(blankLog, "utf8")).toContain("tui install Kern");
 });
