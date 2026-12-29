@@ -24,7 +24,7 @@ Kern 0.5.1 simplifies first-run provider setup and cleans up the minimal provide
 
 - Automated tests cover setup provider preselection/fallback, borderless list
   layout/name truncation, setup prompt/messages, provider commands and
-  existing TUI/diff behavior (488 tests / 6400 expects).
+  existing TUI/diff behavior (488 tests / 6415 expects).
 - Manual PTY smoke checks cover clean no-provider startup, Enter/Esc/Ctrl-C
   setup list behavior, `/provider` opening, `--provider` preselection,
   keyless `/provider ollama` clearing setup mode, and clean exit.

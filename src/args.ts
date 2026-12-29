@@ -293,8 +293,9 @@ Options:
 Provider API keys:
   Use environment variables, or run the interactive TUI, open /provider,
   select a provider and enter its key (kept in memory for this session only;
-  never written to disk). Interactive TUI starts the provider menu when no
-  provider key is configured.
+  never written to disk). Interactive TUI shows a setup prompt when no
+  provider key is configured; press Enter or /provider to open the provider
+  list.
   OPENAI_API_KEY, ANTHROPIC_API_KEY, OPENROUTER_API_KEY, GROQ_API_KEY,
   DEEPSEEK_API_KEY, XAI_API_KEY, MISTRAL_API_KEY, GEMINI_API_KEY,
   MOONSHOT_API_KEY, ZAI_API_KEY, MINIMAX_API_KEY, TOGETHER_API_KEY,
