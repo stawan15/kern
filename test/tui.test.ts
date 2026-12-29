@@ -32,6 +32,7 @@ import {
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
+  applyTuiShortcut,
   TUI_COMMANDS,
   TuiInputParser,
   TuiModel,
@@ -317,8 +318,9 @@ test("renderTuiFrame lays out clean header, empty transcript, input and footer",
   expect(frame.lines[1]).toContain("auto");
   expect(frame.lines[1]).toContain("/Users/you/kern");
   expect(frame.lines[2]).toBe("");
-  // No welcome card, box borders or bars crowd the starting transcript.
-  expect(frame.lines.slice(3, 20).every((line) => line === "")).toBe(true);
+  // A single muted example hint replaces any welcome card; no borders or bars.
+  expect(frame.lines[3]).toContain("Try: explain this repo");
+  expect(frame.lines.slice(4, 20).every((line) => line === "")).toBe(true);
   expect(text).not.toContain("╭");
   expect(text).not.toContain("│");
   expect(text).not.toContain("Getting started");
@@ -1024,7 +1026,8 @@ test("renderTuiFrame shows active tool and retry wait status while busy", () => 
   expect(hint.lines[15]).toContain("/model /mode");
   model.setInput("/zzz");
   const noHint = renderTuiFrame(frameOptions(model, { width: 80, height: 16 }));
-  expect(noHint.lines[15]).toContain("? /help for commands");
+  expect(noHint.lines[15]).toContain("/help for commands");
+  expect(noHint.lines[15]).not.toContain("? /help");
 });
 
 interface CommandContextOptions {
@@ -2247,10 +2250,52 @@ test("TUI commands are unique and /help lists /compact once", async () => {
   await runTuiCommand("/help", h.ctx);
   const lines = lastNoticeLines(h.model);
   expect(lines.filter((line) => line.includes("/compact"))).toHaveLength(1);
-  expect(lines.filter((line) => line.startsWith("/mode "))).toHaveLength(1);
-  expect(lines.filter((line) => line.startsWith("/update"))).toHaveLength(1);
-  expect(lines.filter((line) => line.startsWith("/brain"))).toHaveLength(1);
-  expect(lines.filter((line) => line.startsWith("/compact"))).toHaveLength(1);
+  const helpText = lines.join("\n");
+  expect(helpText).toContain("SETUP /provider");
+  expect(helpText).toContain("CHAT /mode");
+  expect(helpText).toContain("SESSION /sessions");
+  expect(helpText).toContain("KEYS ? help");
+  expect(helpText).toContain("/allow-sensitive [on|off]");
+  for (const command of TUI_COMMANDS) expect(helpText).toContain(command.name);
+});
+
+test("grouped /help fits 80x24 and 40-column viewports and lists every command", async () => {
+  for (const width of [80, 40]) {
+    for (const withUsage of [false, true]) {
+      const h = makeCommandContext();
+      await runTuiCommand("/help", h.ctx);
+      const frame = renderTuiFrame(
+        frameOptions(h.model, {
+          width,
+          height: 24,
+          ...(withUsage ? { info: { ...info, usage: "Go 5h 2% · 7d 38% · 30d 55%" } } : {}),
+        }),
+      );
+      for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(width);
+      const start = withUsage ? 4 : 3;
+      const transcript = frame.lines.slice(start, 20).join("\n");
+      expect(transcript).toContain("Commands");
+      for (const heading of ["SETUP", "CHAT", "SESSION", "KEYS"]) {
+        expect(transcript).toContain(heading);
+      }
+      for (const command of TUI_COMMANDS) expect(transcript).toContain(command.name);
+    }
+  }
+});
+
+test("applyTuiShortcut maps ? to /help only on an empty prompt and clears hint state", () => {
+  const model = new TuiModel();
+  expect(applyTuiShortcut(model, { name: "text", text: "?" })).toBe("/help");
+  model.setInput("hello");
+  expect(applyTuiShortcut(model, { name: "text", text: "?" })).toBeNull();
+  model.setInput("");
+  expect(applyTuiShortcut(model, { name: "text", text: "x" })).toBeNull();
+  expect(applyTuiShortcut(model, { name: "enter" })).toBeNull();
+  model.hintArmed = true;
+  expect(applyTuiShortcut(model, { name: "text", text: "?" })).toBe("/help");
+  expect(model.hintArmed).toBe(false);
+  model.busy = true;
+  expect(applyTuiShortcut(model, { name: "text", text: "?" })).toBeNull();
 });
 
 test("runTuiCommand /brain handles disabled, status, search, recent and errors", async () => {

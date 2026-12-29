@@ -817,6 +817,7 @@ export interface TuiFrame {
 const MARGIN = 2;
 const SPINNER = ["-", "\\", "|", "/"];
 const INPUT_PLACEHOLDER = "Type a task, or / for commands...";
+const EMPTY_HINT = "Try: explain this repo · fix failing tests · review my changes";
 
 interface StyledPart {
   text: string;
@@ -982,6 +983,14 @@ function buildTranscriptLines(opts: TuiFrameOptions, cols: number, cache?: TuiRe
     const grouped = (kind === "tool" || kind === "receipt") && (prevKind === "tool" || prevKind === "receipt");
     if (!grouped && lines[lines.length - 1] !== "") lines.push("");
   };
+
+  if (opts.items.length === 0) {
+    const width = Math.max(1, cols - MARGIN * 2);
+    for (const line of wrapAnsiLine(opts.style.muted(EMPTY_HINT), width)) {
+      lines.push(`${" ".repeat(MARGIN)}${line}`);
+    }
+    return lines;
+  }
 
   let openFence = false;
   for (const item of opts.items) {
@@ -1382,9 +1391,12 @@ export function renderTuiFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): T
       const label = `tab complete · ${slashMatches.map((command) => command.name).join(" ")}`;
       leftPlain = label;
       leftStyled = `${style.accent("tab complete")}${style.muted(` · ${slashMatches.map((command) => command.name).join(" ")}`)}`;
-    } else {
+    } else if (opts.inputText.length === 0) {
       leftPlain = "? /help for commands";
       leftStyled = `${style.bold(style.accent("?"))} ${style.muted("/help for commands")}`;
+    } else {
+      leftPlain = "/help for commands";
+      leftStyled = style.muted("/help for commands");
     }
   }
   let leftWidth = displayWidth(leftPlain);
@@ -1435,36 +1447,34 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
   return {
     title: "Commands",
     lines: [
-      "/help             show this panel",
-      "/provider [name] [model]  connect/switch provider (menu)",
-      "/provider add      open add-provider form",
-      "/model [id]       pick/search models, S default, r refresh",
-      "/mode [auto|plan] show or set mode directly (shift+tab toggles)",
-      "/effort [level]   low, medium, high or off",
-      "/usage            show OpenCode Go quota windows",
-      "/brain [query|recent|status]  search Second Brain or show status",
-      "/update [auto on|off]  check GitHub releases; toggle auto-update",
-      "/compact          summarize older messages to free context",
-      "/status           mode, session, context and usage summary",
-      "/diff             files changed by write/edit this session",
-      "/undo [n]         restore files from checkpoints before write/edit",
-      "/sessions         resume, rename or delete saved sessions",
-      "/copy             copy the last answer (OSC 52)",
-      "/export [path]    export the transcript as markdown",
-      "/clear            clear conversation and start a new session",
-      "/allow-sensitive  allow credential-like paths",
-      "/sandbox [on|off] toggle bash filesystem sandbox",
-      "/exit             quit (also /quit)",
-      "",
-      "shift+tab  toggle auto/plan modes",
-      "tab        complete slash commands",
-      "enter      send · \\ enter or ctrl+j newline",
-      "pgup/pgdn  or mouse wheel scroll transcript",
-      "ctrl+c     interrupt a turn; twice on empty prompt quits",
+      "SETUP /provider [name] [model]",
+      "/model [id] · /effort [level]",
+      "/usage · /brain [q|recent|status]",
+      "/update [auto on|off]",
+      "CHAT /mode [auto|plan] · /status",
+      "/compact · /diff · /undo [n]",
+      "/export [path]",
+      "SESSION /sessions · /copy · /help",
+      "/clear · /sandbox [on|off]",
+      "/allow-sensitive [on|off] · /exit",
+      "KEYS ? help · tab complete",
+      "shift+tab auto/plan · enter send",
+      "ctrl+j newline · pgup/pgdn scroll",
+      "ctrl+c interrupt · ctrl+d exit",
     ],
     footer: "esc to dismiss",
     tone: "brand",
   };
+}
+
+/** Maps a single-key TUI shortcut to a slash command (currently ? opens help). */
+export function applyTuiShortcut(model: TuiModel, key: TuiKey): string | null {
+  if (model.busy) return null;
+  if (key.name === "text" && key.text === "?" && model.inputText().length === 0) {
+    model.hintArmed = false;
+    return "/help";
+  }
+  return null;
 }
 
 export interface TuiCommandAgent {
@@ -3335,6 +3345,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
           safeRender();
           continue;
         }
+        safeRender();
+        continue;
+      }
+      const shortcut = applyTuiShortcut(model, key);
+      if (shortcut) {
+        void runTuiCommand(shortcut, commandContext());
         safeRender();
         continue;
       }

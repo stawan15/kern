@@ -422,6 +422,7 @@ Full-screen TUI keys:
 
 - `Shift+Tab` toggles between only two modes: `auto` and `plan`; `/mode
   [auto|plan]` shows or sets the mode directly
+- `?` opens the grouped commands help from an empty prompt
 - `Tab` completes slash commands; matching command hints show in the footer
 - `Enter` send · `\` + `Enter`, `Ctrl+J` or terminal `Shift/Alt+Enter` newline
 - question panel: `Up`/`Down` move, `Enter` choose/confirm, `Space` toggle
@@ -616,8 +617,8 @@ plain scrollback UI automatically; pass `--no-tui` to force it.
 ```
 
 The TUI opens with a compact brand header and a clean transcript (no welcome
-card or box borders). Notices are quiet text blocks with a bold title and muted
-footer. Typing `/` opens a quiet command palette with matching commands and
+card or box borders); an empty transcript shows one muted example-prompt hint.
+Notices are quiet text blocks with a bold title and muted footer. Typing `/` opens a quiet command palette with matching commands and
 descriptions above the input; `Tab` completes, `Enter` runs.
 Fenced code blocks marked `diff` color additions, removals, hunks and context
 in the transcript. While a turn is busy the input shows `working...` or the
