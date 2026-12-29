@@ -1,5 +1,5 @@
 import { sanitizeTerminalText } from "../util/format.ts";
-import { truncateToWidth } from "./ansi.ts";
+import { displayWidth, truncateToWidth } from "./ansi.ts";
 import { themeColors, themeHasBackground, type Rgb, type Style } from "./style.ts";
 
 export interface HeroInfo {
@@ -162,7 +162,8 @@ export function renderHeroLines(info: HeroInfo, width: number, style: Style, row
     const rightIndex = row - rightOffset;
     const right = rightIndex >= 0 && rightIndex < rightRows.length ? rightRows[rightIndex]! : "";
     if (left && right) {
-      out.push(`${MARGIN}${left}  ${right}`);
+      const pad = " ".repeat(Math.max(0, CAT_WIDTH - displayWidth(left)));
+      out.push(`${MARGIN}${left}${pad}  ${right}`);
     } else if (left) {
       out.push(`${MARGIN}${left}`);
     } else if (right) {
