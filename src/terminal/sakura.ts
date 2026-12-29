@@ -250,11 +250,11 @@ function buildTranscript(
   opts: TuiFrameOptions,
   cols: number,
   style: TuiFrameOptions["style"],
-  rows: number,
+  transcriptHeight: number,
   cache?: TuiRenderCache,
 ): string[] {
   const lines: string[] = [];
-  const hero = renderHeroLines(opts.info, cols, style, rows);
+  const hero = renderHeroLines(opts.info, cols, style, transcriptHeight);
   lines.push(...hero);
   if (opts.items.length === 0) {
     const width = Math.max(1, cols - MARGIN * 2);
@@ -360,13 +360,6 @@ function splitInputLines(chars: string[]): string[][] {
   return lines;
 }
 
-function parseContextPercent(label: string | undefined): number | undefined {
-  const match = label?.match(/(\d+)\s*%/);
-  if (!match) return undefined;
-  const value = Number(match[1]);
-  return Number.isFinite(value) ? Math.max(0, Math.min(100, value)) : undefined;
-}
-
 export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache): TuiFrame {
   const cols = Math.max(10, Math.min(Math.floor(opts.width), 10000));
   const rows = Math.max(5, Math.min(Math.floor(opts.height), 5000));
@@ -426,7 +419,7 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
     }
     slice = menuLines.slice(start, start + transcriptHeight);
   } else {
-    const allLines = buildTranscript(opts, cols, style, rows, cache);
+    const allLines = buildTranscript(opts, cols, style, transcriptHeight, cache);
     if (opts.items.length === 0 && opts.scrollOffset === 0) {
       slice = allLines.slice(0, transcriptHeight);
     } else {
@@ -551,28 +544,36 @@ export function renderSakuraFrame(opts: TuiFrameOptions, cache?: TuiRenderCache)
   const footerRow = ruleTopRow + inputRows + 3;
   const used = opts.info.contextUsed;
   const limit = opts.info.contextLimit;
-  const percent =
-    used !== undefined && limit !== undefined && Number.isFinite(used) && Number.isFinite(limit) && limit > 0
-      ? Math.max(0, Math.min(100, (used / limit) * 100))
-      : parseContextPercent(opts.info.context);
+  const knownLimit =
+    used !== undefined &&
+    limit !== undefined &&
+    Number.isFinite(used) &&
+    Number.isFinite(limit) &&
+    used >= 0 &&
+    limit > 0;
+  const percent = knownLimit ? Math.max(0, Math.min(100, (used! / limit!) * 100)) : undefined;
   let progressRight = "";
-  if (used !== undefined && limit !== undefined && limit > 0) {
-    progressRight = `${compactTokens(used)}/${compactTokens(limit)} ${percent?.toFixed(1) ?? "0.0"}%`;
+  if (knownLimit) {
+    progressRight = `${compactTokens(used!)}/${compactTokens(limit!)} ${percent!.toFixed(1)}%`;
   } else if (opts.info.context) {
-    progressRight = clean(opts.info.context);
+    const label = clean(opts.info.context).replace(/^ctx\s*/i, "");
+    progressRight = `Context: ${label} · estimated`;
   }
   const progressAvailable = Math.max(0, cols - MARGIN * 2);
   progressRight = truncateToWidth(progressRight, progressAvailable);
   const progressRightWidth = displayWidth(progressRight);
   let progressLine = "";
-  if (progressAvailable >= 12 && progressRightWidth < progressAvailable) {
+  if (
+    percent !== undefined &&
+    progressAvailable >= 12 &&
+    progressRightWidth < progressAvailable
+  ) {
     const gap = progressRight ? 2 : 0;
     const barWidth = Math.max(0, progressAvailable - progressRightWidth - gap);
-    const pct = percent ?? 0;
-    const filled = Math.round((barWidth * pct) / 100);
+    const filled = Math.round((barWidth * percent) / 100);
     const bar =
       barWidth > 0
-        ? `${style.brand("█".repeat(filled))}${style.muted("░".repeat(Math.max(0, barWidth - filled)))}`
+        ? `${style.brand("█".repeat(filled))}${style.border("░".repeat(Math.max(0, barWidth - filled)))}`
         : "";
     const tone = opts.info.contextTone;
     const rightStyled = !progressRight
