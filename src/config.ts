@@ -13,6 +13,7 @@ import { configDir } from "./session.ts";
 import { resolveBrainConfig, type BrainConfig } from "./brain.ts";
 import type { Effort, Mode } from "./types.ts";
 import { parseEffort } from "./util/effort.ts";
+import { DEFAULT_THEME, type ThemeName } from "./terminal/style.ts";
 
 export interface RuntimeConfig {
   provider: ResolvedProvider;
@@ -42,6 +43,8 @@ export interface RuntimeConfig {
   autoCompact: boolean;
   /** Opt-in startup self-update (config autoUpdate or KERN_AUTO_UPDATE override). */
   autoUpdate: boolean;
+  /** TUI color theme (CLI --theme, config.json theme, or default). */
+  theme: ThemeName;
   maxSteps: number;
   print?: string;
 }
@@ -111,6 +114,7 @@ export function buildRuntimeConfig(
   const preferences = loadPreferences(resolvedConfigDir);
   const modelOverrides = preferences.modelOverrides;
   const autoUpdate = autoUpdateEnvOverride(env) ?? preferences.autoUpdate === true;
+  const theme = options.theme ?? preferences.theme ?? DEFAULT_THEME;
   const requestedProvider = (options.provider ?? env.KERN_PROVIDER ?? "").trim();
   let provider: ResolvedProvider;
   let needsProviderSetup = false;
@@ -174,6 +178,7 @@ export function buildRuntimeConfig(
       (env.KERN_BASH_SANDBOX === "1" || env.KERN_BASH_SANDBOX?.toLowerCase() === "true"),
     autoCompact: !(env.KERN_AUTO_COMPACT === "0" || env.KERN_AUTO_COMPACT?.toLowerCase() === "false"),
     autoUpdate,
+    theme,
     maxSteps: maxSteps ?? 100,
     ...(options.print !== undefined ? { print: options.print } : {}),
   };

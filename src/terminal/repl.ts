@@ -13,7 +13,7 @@ import { ephemeralProviderSessionId, providerSessionId, type SessionStore, type 
 import { errorMessage, formatRetryNotice, plural, sanitizeTerminalText } from "../util/format.ts";
 import type { Effort, Mode } from "../types.ts";
 import { updateResultLines, type UpdateActionOptions, type UpdateResult } from "../update.ts";
-import type { Style } from "./style.ts";
+import { parseThemeName, THEME_NAMES, themeLabel, type Style } from "./style.ts";
 import {
   formatError,
   formatPrompt,
@@ -61,6 +61,8 @@ export interface ReplRuntime {
   setAutoUpdate?: (enabled: boolean) => void;
   /** Opt-in Second Brain client (enabled with --brain / KERN_BRAIN=1). */
   brain?: BrainClient;
+  /** Persist a TUI/REPL theme choice to config.json. */
+  setThemePreference?: (theme: import("./style.ts").ThemeName) => void;
 }
 
 export interface ReplOptions {
@@ -169,6 +171,31 @@ export async function handleReplCommand(
             : "mode set to auto (read, write, edit, bash, grep and glob)",
         ) + "\n",
       );
+      return "handled";
+    }
+    case "/theme": {
+      const current = style.theme;
+      if (!arg) {
+        out(style.muted(`theme: ${current} (${themeLabel(current)}) · available: ${THEME_NAMES.join(", ")} · use /theme <name>`) + "\n");
+        return "handled";
+      }
+      if (/\s/.test(arg)) {
+        reportError("usage: /theme [pink-night|sky-day|minimal]");
+        return "handled";
+      }
+      const parsed = parseThemeName(arg);
+      if (!parsed) {
+        reportError(`unknown theme: ${clean(arg)} (use pink-night, sky-day or minimal)`);
+        return "handled";
+      }
+      try {
+        runtime.setThemePreference?.(parsed);
+        style.setTheme(parsed);
+        ctx.errorStyle?.setTheme(parsed);
+        out(style.muted(`theme set to ${parsed} (${themeLabel(parsed)})`) + "\n");
+      } catch (error) {
+        reportError(`could not save theme: ${errorMessage(error)}`);
+      }
       return "handled";
     }
     case "/status": {

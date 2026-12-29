@@ -10,6 +10,7 @@ import type { BrainClient } from "../brain.ts";
 import type { ToolDisplay } from "../tools/index.ts";
 import type { AskUser } from "../tools/question.ts";
 import type { ToolContext, ToolResult } from "../tools/types.ts";
+import type { ToolDiff } from "../tools/diff.ts";
 import { buildSystemPrompt } from "./prompt.ts";
 import type { SessionWriter } from "../session.ts";
 import type {
@@ -76,7 +77,7 @@ export interface AgentOptions {
 export type AgentEvent =
   | { type: "text"; text: string }
   | { type: "tool_start"; name: string; target: string }
-  | { type: "tool"; display: ToolDisplay }
+  | { type: "tool"; display: ToolDisplay; diff?: ToolDiff }
   | {
       type: "turn_end";
       durationMs: number;
@@ -86,6 +87,14 @@ export type AgentEvent =
       text: string;
     }
   | { type: "error"; message: string };
+
+function toolDiffFromResult(result: ToolResult): ToolDiff | undefined {
+  const candidate = result.meta?.diff;
+  if (!candidate || typeof candidate !== "object" || Array.isArray(candidate)) return undefined;
+  const diff = candidate as Partial<ToolDiff>;
+  if (!Array.isArray(diff.rows) || typeof diff.path !== "string") return undefined;
+  return candidate as ToolDiff;
+}
 
 function mergeUsage(target: Usage, next: Usage): void {
   if (next.inputTokens !== undefined) target.inputTokens = (target.inputTokens ?? 0) + next.inputTokens;
@@ -635,9 +644,11 @@ export class Agent {
             };
             this.messages.push(toolMessage);
             await this.persist(toolMessage);
+            const diff = toolDiffFromResult(result);
             yield {
               type: "tool",
               display: describeTool(entry.call.name, entry.args, result, durationMs),
+              ...(diff ? { diff } : {}),
             };
           }
           if (signal?.aborted) {
@@ -699,7 +710,12 @@ export class Agent {
         };
         this.messages.push(toolMessage);
         await this.persist(toolMessage);
-        yield { type: "tool", display: describeTool(call.name, args, result, durationMs) };
+        const diff = toolDiffFromResult(result);
+        yield {
+          type: "tool",
+          display: describeTool(call.name, args, result, durationMs),
+          ...(diff ? { diff } : {}),
+        };
 
         if (signal?.aborted) {
           if (index + 1 < calls.length) await this.persistSkipped(calls.slice(index + 1));

@@ -2,6 +2,7 @@ import fs from "node:fs/promises";
 import { resolveWorkspacePath } from "../util/paths.ts";
 import { assertWorkspaceFileAllowed } from "../util/sensitive.ts";
 import { requireString, type Tool, type ToolResult } from "./types.ts";
+import { buildSideBySideDiff } from "./diff.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 
@@ -135,12 +136,14 @@ export const editTool: Tool = {
         ? ` Matched ${label} line endings.`
         : " Normalized mixed line endings."
       : "";
+    const diff = buildSideBySideDiff(input, original, updated);
     return {
       content: `Edited ${input}: replaced ${replaced} ${replaced === 1 ? "occurrence" : "occurrences"} (+${added} -${removed}).${suffix}`,
       meta: {
         added,
         removed,
         replaced,
+        diff,
         ...(adjusted ? { crlfAdjusted: true } : {}),
         ...(adjusted && label ? { lineEndings: label } : {}),
       },

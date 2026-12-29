@@ -460,6 +460,7 @@ export function formatReplHelp(style: Style): string {
       style.bold(style.brand("Commands:")),
       row("/help", "show this help"),
       row("/mode", "show or set mode: auto or plan"),
+      row("/theme", "switch theme: pink-night, sky-day or minimal"),
       row("/status", "show mode, model, session, messages and context estimate"),
       row("/diff", "show files changed by write/edit this session"),
       row("/export", "export the transcript as markdown inside the workspace"),
