@@ -232,6 +232,7 @@ export function parseArgs(argv: string[]): CliOptions {
       opts.noSession ||
       opts.noTui ||
       opts.noUsage ||
+      opts.brain !== undefined ||
       opts.json ||
       opts.allowSensitive ||
       opts.bashSandbox !== undefined ||
@@ -252,7 +253,7 @@ Usage:
 
 Modes:
   auto    tools run directly inside the workspace (default)
-  plan    read-only; only read, grep and glob (plus question in TUI) are available
+  plan    read-only; read, grep and glob (+ brain_search when --brain is on, question in TUI)
   TUI: shift+tab cycles between auto and plan
 
 Examples:
@@ -285,7 +286,7 @@ Options:
   --update             download and install the latest release (SHA-256 verified)
   --auto-update        enable automatic updates on startup (saved in config.json; use alone)
   --no-auto-update     disable automatic updates on startup (saved in config.json; use alone)
-  --doctor             check provider/config/permissions/model list/sandbox/redaction
+  --doctor             check provider/config/permissions/model list/brain/sandbox/redaction
   -h, --help           show this help
   -v, --version        show version
 
@@ -316,12 +317,16 @@ Runtime overrides:
   KERN_KEYCHAIN=1 uses OS keychain fallback/save for provider keys (opt-in)
   KERN_AUTO_COMPACT=0 disables automatic context compaction
   KERN_AUTO_UPDATE=1/0 overrides automatic updates for this run
+  KERN_BRAIN=1 enables opt-in Second Brain recall (--brain); KERN_BRAIN_URL,
+  KERN_BRAIN_PIN, KERN_BRAIN_PIN_FILE, KERN_BRAIN_ALLOW_REMOTE=1 configure it
   KERN_USAGE=0 disables OpenCode Go quota fetch in the TUI header
 
 TUI commands: /help, /provider, /model, /mode [auto|plan], /effort [level],
   /status, /compact, /brain [query|recent], /diff, /export [path], /undo [n],
   /sessions, /copy, /usage, /update [auto on|off], /allow-sensitive,
-  /sandbox [on|off], /clear, /exit (also /quit)Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
+  /sandbox [on|off], /clear, /exit (also /quit)
+Scrollback commands: /help, /mode [auto|plan], /status, /diff, /export [path],
   /brain [query|recent], /undo [n], /compact, /update [auto on|off], /clear,
-  /exit (also /quit)End a line with \\ to continue on the next line.
+  /exit (also /quit)
+End a line with \\ to continue on the next line.
 `;

@@ -48,6 +48,7 @@ test("parseArgs defaults and flags", () => {
   expect(() => parseArgs(["--update=1"])).toThrow(ArgsError);
   expect(() => parseArgs(["--auto-update", "--update"])).toThrow("--update cannot be combined");
   expect(() => parseArgs(["--auto-update", "--no-tui"])).toThrow("must be used alone");
+  expect(() => parseArgs(["--auto-update", "--brain"])).toThrow("must be used alone");
   expect(() => parseArgs(["--no-auto-update", "--update"])).toThrow("--update cannot be combined");
   expect(() => parseArgs(["--auto-update", "-p", "hi"])).toThrow("must be used alone");
 });

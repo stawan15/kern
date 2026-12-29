@@ -688,6 +688,7 @@ export function setTuiMode(
     agent: Pick<Agent, "getMode" | "setMode">;
     info: TuiHeaderInfo;
     model: TuiModel;
+    brainEnabled?: boolean;
   },
   mode: Mode,
 ): Mode {
@@ -697,7 +698,7 @@ export function setTuiMode(
     title: `Mode: ${mode}`,
     lines: [
       mode === "plan"
-        ? "plan is read-only: read, grep, glob and question are available"
+        ? `plan is read-only: read, grep, glob${ctx.brainEnabled ? ", brain_search" : ""} and question are available`
         : "auto mode: read, write, edit, bash, grep, glob and question are available",
       "shift+tab toggles auto/plan · /mode <auto|plan> sets it directly",
     ],
@@ -711,6 +712,7 @@ export function toggleTuiMode(ctx: {
   agent: Pick<Agent, "getMode" | "setMode">;
   info: TuiHeaderInfo;
   model: TuiModel;
+  brainEnabled?: boolean;
 }): Mode {
   return setTuiMode(ctx, ctx.agent.getMode() === "plan" ? "auto" : "plan");
 }
@@ -1441,7 +1443,8 @@ function helpNotice(): Omit<Extract<TuiItem, { kind: "notice" }>, "kind"> {
       "/effort [level]   low, medium, high or off",
       "/usage            show OpenCode Go quota windows",
       "/brain [query|recent]  search Second Brain or show status",
-      "/update [auto on|off]  check GitHub releases; toggle auto-update",      "/compact          summarize older messages to free context",
+      "/update [auto on|off]  check GitHub releases; toggle auto-update",
+      "/compact          summarize older messages to free context",
       "/status           mode, session, context and usage summary",
       "/diff             files changed by write/edit this session",
       "/undo [n]         restore files from checkpoints before write/edit",
@@ -1834,7 +1837,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
           title: `Mode: ${current}`,
           lines: [
             current === "plan"
-              ? "plan is read-only: read, grep, glob and question are available"
+              ? `plan is read-only: read, grep, glob${runtime.brain ? ", brain_search" : ""} and question are available`
               : "auto mode: read, write, edit, bash, grep, glob and question are available",
             "use /mode auto or /mode plan",
           ],
@@ -1843,7 +1846,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
         });
         return;
       }
-      setTuiMode({ agent, info, model }, next);
+      setTuiMode({ agent, info, model, brainEnabled: runtime.brain !== undefined }, next);
       return;
     }
     case "/effort": {
@@ -2079,7 +2082,7 @@ export async function runTuiCommand(text: string, ctx: TuiCommandContext): Promi
       try {
         let lines: string[];
         let footer = "esc to dismiss";
-        if (!arg) {
+        if (!arg || arg === "status") {
           const health = await runtime.brain.health();
           lines = [
             `enabled · ${runtime.brain.config.url}`,
@@ -3350,7 +3353,12 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         continue;
       }
       if (action?.action === "toggle-mode") {
-        toggleTuiMode({ agent: opts.agent, info: opts.info, model });
+        toggleTuiMode({
+          agent: opts.agent,
+          info: opts.info,
+          model,
+          brainEnabled: opts.runtime.brain !== undefined,
+        });
         safeRender();
         continue;
       }

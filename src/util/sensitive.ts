@@ -16,6 +16,7 @@ const SENSITIVE_NAMES = new Set([
   "credentials",
   "credentials.json",
   "application_default_credentials.json",
+  "auth.pin",
 ]);
 const PUBLIC_EXAMPLES = new Set([".env.example", ".env.sample", ".env.template"]);
 const SENSITIVE_DIRS = new Set([
@@ -34,6 +35,10 @@ export function isSensitivePath(relPath: string): boolean {
   const segments = normalized.split("/").filter(Boolean);
   if (segments.length === 0) return false;
   if (segments.some((segment) => SENSITIVE_DIRS.has(segment.toLowerCase()))) return true;
+  const lowerSegments = segments.map((segment) => segment.toLowerCase());
+  if (lowerSegments.some((segment, index) => segment === ".config" && lowerSegments[index + 1] === "second-brain")) {
+    return true;
+  }
   if (
     segments
       .slice(0, -1)

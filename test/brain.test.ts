@@ -10,6 +10,9 @@ import {
   formatBrainSearchLines,
   resolveBrainConfig,
 } from "../src/brain.ts";
+import { collectDoctorChecks } from "../src/doctor.ts";
+import { isSecretEnvName, secretsFromEnv } from "../src/session.ts";
+import { isSensitivePath } from "../src/util/sensitive.ts";
 import { buildSystemPrompt } from "../src/agent/prompt.ts";
 import { Agent } from "../src/agent/loop.ts";
 import { executeTool, describeToolTarget } from "../src/tools/index.ts";
@@ -121,6 +124,36 @@ describe("brain config", () => {
       )?.url,
     ).toBe("https://example.com");
     expect(() => resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "not a url" })).toThrow(/valid URL/);
+    expect(() =>
+      resolveBrainConfig(
+        { brain: true },
+        { KERN_BRAIN_URL: "http://example.com", KERN_BRAIN_ALLOW_REMOTE: "1" },
+      ),
+    ).toThrow(/https/);
+  });
+
+  test("validates brain URLs and flag/env precedence", () => {
+    expect(resolveBrainConfig({ brain: true }, { KERN_BRAIN: "0" })?.url).toBe("http://127.0.0.1:4777");
+    expect(resolveBrainConfig({ brain: false }, { KERN_BRAIN: "1" })).toBeUndefined();
+    expect(resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "http://localhost:4777" })?.url).toBe(
+      "http://localhost:4777",
+    );
+    expect(resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "http://[::1]:4777" })?.url).toBe(
+      "http://[::1]:4777",
+    );
+    expect(resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: base + "/prefix/path/" })?.url).toBe(
+      `${base}/prefix/path`,
+    );
+    expect(() => resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "ftp://127.0.0.1" })).toThrow(/http/);
+    expect(() =>
+      resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "http://user:pass@127.0.0.1:4777" }),
+    ).toThrow(/credentials/);
+    expect(() =>
+      resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "http://127.0.0.1:4777/?token=1" }),
+    ).toThrow(/query/);
+    expect(() =>
+      resolveBrainConfig({ brain: true }, { KERN_BRAIN_URL: "http://127.0.0.1:4777/#frag" }),
+    ).toThrow(/fragment/);
   });
 });
 
@@ -182,6 +215,127 @@ describe("brain client", () => {
       await fs.rm(pin.dir, { recursive: true, force: true });
     }
   });
+
+  test("rejects redirects on every request and retries once after 401", async () => {
+    let logins = 0;
+    let searches = 0;
+    const redirects: Array<string | undefined> = [];
+    const fetchImpl = (async (url: string, init?: RequestInit) => {
+      redirects.push(init?.redirect);
+      if (url.endsWith("/api/health")) return Response.json({ ok: true });
+      if (url.endsWith("/api/auth/login")) {
+        logins++;
+        return new Response("{}", {
+          status: 200,
+          headers: { "set-cookie": `sb_auth=cookie-${logins}; Path=/` },
+        });
+      }
+      if (url.includes("/api/search")) {
+        searches++;
+        if (searches === 1) return Response.json({ error: "expired" }, { status: 401 });
+        return Response.json({ query: "q", results: [] });
+      }
+      return new Response("missing", { status: 404 });
+    }) as unknown as typeof fetch;
+    const client = createBrainClient(
+      { url: "http://127.0.0.1:4777", pin: "1234", pinFile: "/nope", allowRemote: false },
+      fetchImpl,
+    );
+    await client.health();
+    await expect(client.search("q")).resolves.toEqual({ query: "q", results: [] });
+    expect(logins).toBe(2);
+    expect(searches).toBe(2);
+    expect(redirects.length).toBeGreaterThanOrEqual(4);
+    expect(redirects.every((value) => value === "error")).toBe(true);
+  });
+
+  test("caps oversized success, error and health responses and handles 429", async () => {
+    const huge = new Uint8Array(600 * 1024).fill(65);
+    const fetchImpl = (async (url: string) => {
+      if (url.endsWith("/api/auth/login")) {
+        return new Response("{}", {
+          status: 200,
+          headers: { "set-cookie": "sb_auth=c; Path=/" },
+        });
+      }
+      if (url.endsWith("/api/health")) return new Response(huge, { status: 200 });
+      if (url.includes("/api/search")) return new Response(huge, { status: 200 });
+      return new Response("x", { status: 200 });
+    }) as unknown as typeof fetch;
+    const client = createBrainClient(
+      { url: "http://127.0.0.1:4777", pin: "1234", pinFile: "/nope", allowRemote: false },
+      fetchImpl,
+    );
+    await expect(client.health()).rejects.toThrow(/too large/);
+    await expect(client.search("q")).rejects.toThrow(/too large/);
+
+    const errorFetch = (async (url: string) => {
+      if (url.endsWith("/api/auth/login")) {
+        return new Response("{}", { status: 200, headers: { "set-cookie": "sb_auth=c; Path=/" } });
+      }
+      return new Response(`error ${"x".repeat(20_000)}`, { status: 500 });
+    }) as unknown as typeof fetch;
+    const errorClient = createBrainClient(
+      { url: "http://127.0.0.1:4777", pin: "1234", pinFile: "/nope", allowRemote: false },
+      errorFetch,
+    );
+    await expect(errorClient.search("q")).rejects.toThrow(/request failed \(500\)/);
+
+    const rateLimited = (async () => new Response("slow down", { status: 429 })) as unknown as typeof fetch;
+    const limited = createBrainClient(
+      { url: "http://127.0.0.1:4777", pin: "1234", pinFile: "/nope", allowRemote: false },
+      rateLimited,
+    );
+    await expect(limited.search("q")).rejects.toThrow(/rate-limited/);
+  });
+
+  test("clips untrusted fields, sanitizes control codes and bounds output", () => {
+    const huge = "x".repeat(1000);
+    const lines = formatBrainSearchLines("http://127.0.0.1:4777", {
+      query: "q\x1b[31m" + huge,
+      results: [
+        {
+          kind: "message\x1b[31m",
+          sessionId: "s".repeat(500),
+          sessionTitle: "\x1b[31mTitle\x1b[0m" + huge,
+          directory: "/dir/" + huge,
+          toolName: "t".repeat(500),
+          snippet: "\x1b[32msnippet\x1b[0m" + huge,
+          timeUpdated: 1e20,
+        },
+        ...Array.from({ length: 20 }, (_, index) => ({
+          kind: "message",
+          sessionId: "s".repeat(500) + String(index),
+          sessionTitle: "T".repeat(500),
+          directory: "/d/" + "D".repeat(500),
+          snippet: "S".repeat(500),
+          toolName: "t".repeat(500),
+        })),
+      ],
+    });
+    const joined = lines.join("\n");
+    expect(joined).not.toContain("\x1b");
+    expect(joined.length).toBeLessThanOrEqual(4_000);
+    expect(joined).toContain("unknown date");
+    expect(joined).toContain("output truncated");
+    expect(lines[0]).toContain("q");
+    const recent = formatBrainRecentLines("http://127.0.0.1:4777", {
+      total: 2,
+      sessions: [
+        {
+          id: "id".repeat(200),
+          title: "T".repeat(500),
+          directory: "D".repeat(500),
+          agent: "A".repeat(500),
+          model_id: "M".repeat(500),
+          time_updated: -1,
+          tool_calls: Number.NaN,
+        },
+      ],
+    });
+    expect(recent.join("\n").length).toBeLessThan(2000);
+    expect(recent.join("\n")).toContain("unknown date");
+  });
 });
 
 describe("brain_search tool and prompt", () => {
@@ -210,6 +364,75 @@ describe("brain_search tool and prompt", () => {
   test("system prompt mentions brain_search only when enabled", () => {
     expect(buildSystemPrompt({ cwd: "/w", mode: "auto", brainEnabled: true })).toContain("brain_search");
     expect(buildSystemPrompt({ cwd: "/w", mode: "auto" })).not.toContain("brain_search");
+    expect(buildSystemPrompt({ cwd: "/w", mode: "plan", brainEnabled: true })).toContain(
+      "read, grep and glob, plus brain_search",
+    );
+  });
+
+  test("brain_search enforces query length and passes the turn signal", async () => {
+    let seenQuery = "";
+    let seenLimit = 0;
+    let seenSignal: AbortSignal | undefined;
+    const brain = {
+      config: { url: base, pinFile: "/nope", allowRemote: false },
+      health: async () => ({ ok: true }),
+      search: async (query: string, limit?: number, signal?: AbortSignal) => {
+        seenQuery = query;
+        seenLimit = limit ?? 0;
+        seenSignal = signal;
+        return { query, results: [] };
+      },
+      recent: async () => ({ total: 0, sessions: [] }),
+    };
+    const controller = new AbortController();
+    await executeTool(
+      "brain_search",
+      { query: "ok", limit: 3 },
+      { cwd: "/work", mode: "plan", brain, signal: controller.signal },
+    );
+    expect(seenQuery).toBe("ok");
+    expect(seenLimit).toBe(3);
+    expect(seenSignal).toBe(controller.signal);
+    const tooLong = await executeTool(
+      "brain_search",
+      { query: "x".repeat(513) },
+      { cwd: "/work", mode: "auto", brain },
+    );
+    expect(tooLong.isError).toBe(true);
+    expect(tooLong.content).toContain("at most 512");
+  });
+
+  test("brain secrets are stripped/redacted and PIN paths are sensitive", () => {
+    expect(isSecretEnvName("KERN_BRAIN_PIN")).toBe(true);
+    expect(isSecretEnvName("KERN_BRAIN_PIN_FILE")).toBe(false);
+    expect(secretsFromEnv({ KERN_BRAIN_PIN: "  pin-secret-123  " })).toContain("pin-secret-123");
+    expect(isSensitivePath("auth.pin")).toBe(true);
+    expect(isSensitivePath(".config/second-brain/auth.pin")).toBe(true);
+    expect(isSensitivePath("projects/second-brain/readme.md")).toBe(false);
+  });
+
+  test("doctor checks brain connectivity, PIN permissions and redacts the PIN", async () => {
+    const pin = await tempPinFile(PIN);
+    try {
+      await fs.chmod(pin.file, 0o644).catch(() => {});
+      const checks = await collectDoctorChecks({
+        options: parseArgs(["--doctor", "--brain"]),
+        env: { KERN_BRAIN_URL: base, KERN_BRAIN_PIN_FILE: pin.file, KERN_CONFIG_DIR: pin.dir },
+        cwd: pin.dir,
+        fetchImpl: (async () =>
+          Response.json({ ok: true, appVersion: "0.10.0" })) as unknown as typeof fetch,
+      });
+      const byLabel = Object.fromEntries(checks.map((check) => [check.label, check]));
+      expect(byLabel.brain?.status).toBe("ok");
+      expect(byLabel.brain?.detail).toContain("reachable");
+      if (process.platform !== "win32") {
+        expect(byLabel["brain PIN permissions"]?.status).toBe("warn");
+      }
+      expect(byLabel.redaction?.detail).toContain("tracked");
+      expect(JSON.stringify(checks)).not.toContain(PIN);
+    } finally {
+      await fs.rm(pin.dir, { recursive: true, force: true });
+    }
   });
 
   test("agent exposes brain_search only with a brain client", async () => {
@@ -298,6 +521,9 @@ describe("REPL /brain command", () => {
       const status = makeCtx(brain);
       await handleReplCommand("/brain", status.ctx);
       expect(status.text()).toContain("Second Brain enabled");
+      const statusArg = makeCtx(brain);
+      await handleReplCommand("/brain status", statusArg.ctx);
+      expect(statusArg.text()).toContain("Second Brain enabled");
       const recent = makeCtx(brain);
       await handleReplCommand("/brain recent", recent.ctx);
       expect(recent.text()).toContain("Galaxy compact clusters");

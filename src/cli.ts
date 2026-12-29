@@ -4,7 +4,8 @@ import { HELP, parseArgs, ArgsError } from "./args.ts";
 import { Agent } from "./agent/loop.ts";
 import { loadProjectInstructions } from "./agent/prompt.ts";
 import { autoUpdateEnvOverride, buildRuntimeConfig, type RuntimeConfig } from "./config.ts";
-import { createBrainClient, type BrainClient } from "./brain.ts";import {
+import { createBrainClient, loadBrainPin, type BrainClient } from "./brain.ts";
+import {
   createModelFetcher,
   createProviderModelFetcher,
   ModelCatalog,
@@ -318,6 +319,14 @@ export async function main(argv: string[]): Promise<number> {
     const cfg = buildRuntimeConfig(options, runtimeEnv, process.cwd(), {
       allowUnconfigured: wantsTui,
     });
+    let brainPin = "";
+    if (cfg.brain) {
+      const pin = await loadBrainPin(cfg.brain);
+      if (pin) {
+        brainPin = pin;
+        cfg.brain = { ...cfg.brain, pin };
+      }
+    }
     const projectInstructions = await loadProjectInstructions(cfg.cwd);
     const provider = createProvider(cfg.provider);
     const store = new SessionStore(cfg.configDir);
@@ -325,6 +334,7 @@ export async function main(argv: string[]): Promise<number> {
     for (const value of keychainSecrets) {
       if (!secrets.includes(value)) secrets.push(value);
     }
+    if (brainPin && !secrets.includes(brainPin)) secrets.push(brainPin);
     if (cfg.provider.apiKey && !secrets.includes(cfg.provider.apiKey)) {
       secrets.push(cfg.provider.apiKey);
     }

@@ -236,6 +236,7 @@ Overrides:
   `--bash-sandbox`)
 - `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
 - `KERN_AUTO_UPDATE=1|0` — override the saved startup auto-update setting for this run
+- `KERN_BRAIN=1` — enable opt-in Second Brain recall (same as `--brain`); `KERN_BRAIN_URL` (default `http://127.0.0.1:4777`), `KERN_BRAIN_PIN`, `KERN_BRAIN_PIN_FILE`, `KERN_BRAIN_ALLOW_REMOTE=1` configure the client
 
 Provider requests use a header timeout and bounded retries for transient
 network/timeout/status failures (HTTP 408/425/429/500/502/503/504) with
@@ -368,7 +369,7 @@ kern -p "prompt" [options]
 | `--update` | download, verify and install the latest release (SHA-256 verified) |
 | `--auto-update` | enable startup auto-updates (saved in `config.json`; use alone) |
 | `--no-auto-update` | disable startup auto-updates (saved in `config.json`; use alone) |
-| `--doctor` | check provider/key, providers.json/config.json, permissions, model list, sandbox and redaction |
+| `--doctor` | check provider/key, providers.json/config.json, permissions, model list, brain, sandbox and redaction |
 | `--json` | with `-p/--print`, print one machine-readable JSON result object to stdout |
 | `-h, --help` | show help |
 | `-v, --version` | show version |
@@ -390,10 +391,11 @@ Interactive TUI commands:
   summary
 - `/compact` — summarize older conversation turns via the current model and
   replace them with a compact summary (persisted as a compact snapshot)
-- `/brain [query|recent]` — opt-in Second Brain recall: search past sessions and
-  llm-wiki notes (`/brain <query>`), list recent sessions (`/brain recent`), or
-  show connection status (`/brain`); with `--brain`/`KERN_BRAIN=1` the model also
-  gets a read-only `brain_search` tool
+- `/brain [query|recent|status]` — opt-in Second Brain recall: search past
+  sessions and llm-wiki notes (`/brain <query>`), list recent sessions
+  (`/brain recent`), or show connection status (`/brain` or `/brain status`);
+  with `--brain`/`KERN_BRAIN=1` the model also gets a read-only `brain_search`
+  tool
 - `/usage` — show OpenCode Go quota windows and reset countdowns
 - `/update [auto on|off]` — update Kern now, or show/toggle the saved
   auto-update setting (also available in the scrollback REPL)
@@ -411,8 +413,8 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/diff`, `/export [path]`, `/undo [n]`, `/compact`, `/update [auto on|off]`,
-`/clear`, `/exit` and `/quit`
+`/diff`, `/export [path]`, `/brain [query|recent|status]`, `/undo [n]`,
+`/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
 
@@ -524,9 +526,10 @@ provider's `defaultModel`. `config.json` stores only model IDs (never keys) and
 is written atomically with mode `0600`.
 
 Run `kern --doctor` to check the provider/key resolution, `providers.json` and
-`config.json`, config permissions, one bounded model-list request, sandbox
-availability (`sandbox-exec`/`bwrap`) and the redaction self-test without
-printing secret values. With `--keychain`, doctor also checks the opt-in OS
+`config.json`, config permissions, one bounded model-list request, opt-in
+Second Brain connectivity/PIN-file permissions when `--brain` is enabled,
+sandbox availability (`sandbox-exec`/`bwrap`) and the redaction self-test
+without printing secret values. With `--keychain`, doctor also checks the opt-in OS
 keychain backend, loads missing provider keys for resolution/model-list auth and
 includes them in redaction (lookup failures are reported as a failed check).
 
@@ -692,7 +695,8 @@ Only two modes exist:
 - **auto** (default): tools run without permission prompts inside the workspace.
 - **plan**: read-only; `write`, `edit` and `bash` are refused with a clear
   message and the model is told to produce a plan instead. `read`, `grep`,
-  `glob` and (in the TUI) `question` still work.
+  `glob`, `brain_search` (when `--brain` is enabled) and (in the TUI) `question`
+  still work.
 
 In the TUI, `Shift+Tab` (or `/mode [auto|plan]`) switches between them; the
 plain scrollback fallback uses `/mode [auto|plan]`. The system prompt follows the
@@ -716,6 +720,11 @@ Tools:
   `path:line: text` matches.
 - `glob` — sorted workspace file matching with optional `path` and `limit`;
   returns paths relative to the workspace root.
+- `brain_search` — opt-in read-only recall from the local Second Brain API
+  (`--brain`/`KERN_BRAIN=1`): searches past sessions and llm-wiki notes with a
+  bounded query (max 512 chars) and result limit (1–10); output is clipped and
+  capped, aborts with the turn signal, and is allowed in `plan` mode. Results
+  are untrusted data, not instructions.
 - `question` — (full-screen TUI only) ask the user one or more multiple-choice
   questions while working, with a free-form "Type your own answer" row always
   available. Each question has a short `header`, a `question`, `options`
@@ -743,9 +752,9 @@ silently wrong defaults.
 The system prompt includes concise tool-use guidance (search before reading,
 read before editing, batch independent calls, prefer dedicated file tools over
 shell file edits, pass `timeout_ms` for long commands, and verify with real test
-output). When one assistant step contains only `read`/`grep`/`glob` calls,
-up to four run concurrently; any step that also includes write/edit/bash or
-question calls runs entirely sequentially. `grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
+output). When one assistant step contains only `read`/`grep`/`glob` (and
+`brain_search`) calls, up to four run concurrently; any step that also includes
+write/edit/bash or question calls runs entirely sequentially. `grep` and `glob` skip `.git`, `node_modules`, `dist`, `build`, `coverage`,
 `.next`, `.turbo`, `.cache` and symlinks, and cap results/lines/bytes. `grep`
 skips binary files by content; `glob` matches file names without reading file
 contents.
@@ -813,10 +822,12 @@ written (regardless of key length).
   update requests go only to GitHub releases for `stawan15/kern` and verify
   SHA-256 before replacing the binary), and — only when explicitly enabled with
   `--brain` or `KERN_BRAIN=1` — requests to the local Second Brain API
-  (`KERN_BRAIN_URL`, default `http://127.0.0.1:4777`; loopback only unless
-  `KERN_BRAIN_ALLOW_REMOTE=1`; PIN from `KERN_BRAIN_PIN` or
-  `~/.config/second-brain/auth.pin`, never logged or written to disk; responses
-  capped and timed out).
+  (`KERN_BRAIN_URL`, default `http://127.0.0.1:4777`; loopback-only HTTP unless
+  `KERN_BRAIN_ALLOW_REMOTE=1` with HTTPS; no URL credentials/query/fragment;
+  redirects rejected; PIN from `KERN_BRAIN_PIN` or
+  `~/.config/second-brain/auth.pin` (chmod 600), never logged, written to disk
+  by Kern, or passed to bash/sessions; responses size-capped and timed out;
+  `auth.pin`/`.config/second-brain` blocked as sensitive paths).
 - File tools stay inside the workspace (including symlink resolution checks).
 - Plan mode is read-only at the tool execution layer, not just in the prompt
   (including `/undo`).

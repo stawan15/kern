@@ -12,7 +12,8 @@ export const brainSearchTool: Tool = {
       properties: {
         query: {
           type: "string",
-          description: "Search query (keywords; Thai or English)",
+          maxLength: 512,
+          description: "Search query (keywords; Thai or English, max 512 chars)",
         },
         limit: {
           type: "integer",
@@ -34,8 +35,9 @@ export const brainSearchTool: Tool = {
     }
     const query = requireString(args, "query").trim();
     if (!query) throw new Error("query must not be empty");
+    if (query.length > 512) throw new Error("query must be at most 512 characters");
     const limit = optionalInteger(args, "limit", 1, 10) ?? 5;
-    const result = await ctx.brain.search(query, limit);
+    const result = await ctx.brain.search(query, limit, ctx.signal);
     return {
       content: formatBrainSearchLines(ctx.brain.config.url, result).join("\n"),
       meta: { results: result.results.length },

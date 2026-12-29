@@ -362,6 +362,7 @@ export function ephemeralProviderSessionId(): string {
 export function isSecretEnvName(key: string): boolean {
   const name = key.toUpperCase();
   if (name === "KERN_KEYCHAIN") return false;
+  if (name === "KERN_BRAIN_PIN") return true;
   return (
     name === "KERN_API_KEY" ||
     /^(?:OPENAI|ANTHROPIC|OPENROUTER|GROQ|DEEPSEEK|XAI|MISTRAL|GEMINI|OPENCODE|OPENCODE_GO)_API_KEY$/.test(name) ||

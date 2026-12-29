@@ -60,7 +60,8 @@ export interface ReplRuntime {
   autoUpdateEnvOverride?: () => boolean | undefined;
   setAutoUpdate?: (enabled: boolean) => void;
   /** Opt-in Second Brain client (enabled with --brain / KERN_BRAIN=1). */
-  brain?: BrainClient;}
+  brain?: BrainClient;
+}
 
 export interface ReplOptions {
   agent: Agent;
@@ -158,10 +159,13 @@ export async function handleReplCommand(
         return "handled";
       }
       agent.setMode(value as Mode);
+      const readOnly = runtime.brain
+        ? "read, grep, glob and brain_search"
+        : "read, grep and glob";
       out(
         style.muted(
           value === "plan"
-            ? "mode set to plan (read-only: read, grep and glob)"
+            ? `mode set to plan (read-only: ${readOnly})`
             : "mode set to auto (read, write, edit, bash, grep and glob)",
         ) + "\n",
       );
@@ -307,16 +311,22 @@ export async function handleReplCommand(
       }
       try {
         let lines: string[];
-        if (!arg) {
-          const health = await runtime.brain.health();
+        if (!arg || arg === "status") {
+          const health = await runtime.brain.health(ctx.signal);
           lines = [
             `Second Brain enabled · ${runtime.brain.config.url} · reachable${health.version ? ` · v${health.version}` : ""}`,
             "use /brain <query> to search or /brain recent to list sessions",
           ];
         } else if (arg === "recent") {
-          lines = formatBrainRecentLines(runtime.brain.config.url, await runtime.brain.recent(8));
+          lines = formatBrainRecentLines(
+            runtime.brain.config.url,
+            await runtime.brain.recent(8, ctx.signal),
+          );
         } else {
-          lines = formatBrainSearchLines(runtime.brain.config.url, await runtime.brain.search(arg, 5));
+          lines = formatBrainSearchLines(
+            runtime.brain.config.url,
+            await runtime.brain.search(arg, 5, ctx.signal),
+          );
         }
         out(lines.map((line) => sanitizeTerminalText(line)).join("\n") + "\n");
       } catch (error) {

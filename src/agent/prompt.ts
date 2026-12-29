@@ -47,7 +47,7 @@ export function buildSystemPrompt(opts: {
   const interactive = opts.interactiveQuestions === true;
   const modeText =
     opts.mode === "plan"
-      ? `plan: read-only. Only read, grep and glob are available${interactive ? ", plus question to clarify requirements" : ""}. Explain a concrete plan; do not claim to edit files or run commands.`
+      ? `plan: read-only. Only read, grep and glob${opts.brainEnabled ? ", plus brain_search" : ""} are available${interactive ? ", plus question to clarify requirements" : ""}. Explain a concrete plan; do not claim to edit files or run commands.`
       : `auto: read, write, edit, bash, grep and glob are available${interactive ? ", plus question to ask the user" : ""} and run without permission prompts.`;
   const lines = [
     "You are Kern, a small coding agent running in a terminal.",
