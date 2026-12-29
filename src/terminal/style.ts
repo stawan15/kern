@@ -77,5 +77,16 @@ export function truecolorEnabled(env: Record<string, string | undefined> = proce
   if (colorterm.includes("truecolor") || colorterm.includes("24bit")) return true;
   if (env.WT_SESSION) return true;
   const program = env.TERM_PROGRAM?.toLowerCase() ?? "";
-  return ["iterm.app", "wezterm", "ghostty", "vscode", "warpterminal"].includes(program);
+  if (["iterm.app", "wezterm", "ghostty", "vscode", "warpterminal", "foot", "alacritty", "kitty"].includes(program)) {
+    return true;
+  }
+  const term = env.TERM?.toLowerCase() ?? "";
+  return (
+    term === "foot" ||
+    term === "xterm-foot" ||
+    term === "alacritty" ||
+    term === "xterm-ghostty" ||
+    term === "xterm-kitty" ||
+    term.endsWith("-kitty")
+  );
 }

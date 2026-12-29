@@ -67,6 +67,7 @@ src/preferences.ts         non-secret config.json model overrides (0600 atomic)
 src/doctor.ts              --doctor diagnostics (config, provider, model list, sandbox, redaction)
 src/session-keys.ts        in-memory session-only provider keys from TUI menu
 src/keychain.ts            opt-in OS keychain backends (security/secret-tool/Credential Manager)
+src/omarchy.ts            Omarchy session detection, ~/.agents/AGENTS.md loader + shared skill names
 src/tools/
   types.ts                 Tool interfaces + shared argument coercion helpers
   validate.ts              JSON-schema argument validation before execution
@@ -89,9 +90,10 @@ site/                      static product/install landing page (no build step;
                            deployed to GitHub Pages by .github/workflows/pages.yml)
 benchmarks/                local mock benchmark, SWE-bench and Harbor adapters
 scripts/
-  install.sh               one-command release installer (gh/curl + SHA-256)
+  install.sh               one-command release installer (gh/curl + SHA-256 + Omarchy launcher)
   build-release.ts         cross-platform release artifacts + SHA256SUMS
   release-notes.ts         extracts CHANGELOG release notes
+  omarchy-pkg.sh           generates Arch/Omarchy PKGBUILD + package metadata
 src/terminal/
   ansi.ts                  display width, ANSI-aware wrapping, truncation
   table.ts                 GFM table parsing and box/card table renderer
@@ -407,6 +409,14 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
   callbacks, and normalizes mid-stream aborts to `compact aborted` without
   mutating messages; auto-compact requires at least two user turns with
   compactable history.
+
+## Omarchy integration
+
+- `src/omarchy.ts` detects Omarchy via `OMARCHY_PATH` or Linux `/usr/share/omarchy` / `/usr/bin/omarchy`; loads shared instructions from `~/.agents/AGENTS.md` (12k-char cap, truncated marker) and lists valid `~/.agents/skills/<name>/SKILL.md` names (max 50) for the system prompt; read-only local files, no network.
+- `buildSystemPrompt` adds an Omarchy Linux environment line, skill paths/names (read via bash, outside workspace) and global instructions before project AGENTS.md.
+- `scripts/install.sh` detects Omarchy and runs `omarchy tui install Kern <dest> tile utilities-terminal` after install (`KERN_OMARCHY_LAUNCHER=auto|0|1`), never failing installation if launcher creation is unavailable.
+- `scripts/omarchy-pkg.sh` fetches release `SHA256SUMS` and generates `PKGBUILD` + `.omarchy/package.json` (Arch/Omarchy fast-ring upstream watch, x86_64/aarch64 prebuilt binary, LICENSE/icon, `xdg-terminal-exec` desktop entry) for local `makepkg -si` or an `omarchy-pkgs` submission.
+- Truecolor detection includes Foot, Alacritty, Kitty and Ghostty; Omarchy's Foot config maps Shift+Return to CSI-u `\x1b[13;2u`, which (plus `\x1b[27;2;13~` / `\x1b\r`) the TUI parser treats as newline without changing the terminal keyboard protocol.
 
 ## Safety and privacy
 - No telemetry, no hidden network calls. Updates are explicit (`--update`,

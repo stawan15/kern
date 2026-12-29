@@ -65,6 +65,50 @@ use `KERN_REPO=<owner>/kern` for fork clones. Versions must be
 `vMAJOR.MINOR.PATCH` (or bare `MAJOR.MINOR.PATCH`). Windows uses the manual
 steps below.
 
+### Omarchy
+
+Kern works natively on [Omarchy](https://omarchy.org) (Arch Linux with
+Hyprland/Wayland). The one-command installer detects Omarchy and, after
+installing the verified binary to `~/.local/bin` (already on Omarchy's PATH),
+creates a `Kern` TUI launcher with `omarchy tui install Kern <binary> tile
+utilities-terminal` so it appears in the app launcher (`Super + Space`). Set
+`KERN_OMARCHY_LAUNCHER=0` to skip launcher creation, or `=1` to force it.
+
+- **Shared agent instructions**: when `OMARCHY_PATH` is set (or the Linux
+  install paths `/usr/share/omarchy` / `/usr/bin/omarchy` exist), Kern loads
+  `~/.agents/AGENTS.md` into the system prompt and lists skill directories with
+  a `SKILL.md` under `~/.agents/skills` so the model can read matching skills
+  with `bash` (those paths are outside the workspace). A concise
+  `Environment: Omarchy Linux` line is added for the model; nothing is written
+  and no extra network requests are made.
+- **Terminals**: truecolor is detected for Omarchy's Foot (default) plus
+  Alacritty, Ghostty and Kitty; OSC 52 `/copy` works in Foot and the other
+  terminals. Omarchy's Foot config maps `Shift+Return` to CSI-u (`\x1b[13;2u`)
+  and the TUI parser already treats that and `\x1b[27;2;13~` / `\x1b\r` as
+  newline (no terminal protocol change is required).
+- **Optional tools**: Omarchy includes `wl-clipboard`, `libsecret` (for
+  `--keychain` via `secret-tool`) and `zsh`; `--bash-sandbox` still needs
+  `bubblewrap` (`bwrap`) available on PATH.
+- **Arch/Omarchy package recipe**: generate a ready `PKGBUILD` +
+  `.omarchy/package.json` for a release (uses the published binary checksums,
+  includes `/usr/bin/kern`, MIT license, icon and an `xdg-terminal-exec`-based
+  desktop entry):
+
+  ```sh
+  ./scripts/omarchy-pkg.sh v0.6.0 packaging/omarchy/kern
+  (cd packaging/omarchy/kern && makepkg -si)
+  ```
+
+  Pass `KERN_SHA256SUMS=dist/release/SHA256SUMS` with an explicit version to
+  generate from local artifacts instead of downloading release checksums
+  (`latest` requires the network lookup; `KERN_REPO` overrides the repo for
+  forks). To publish in Omarchy's curated package repository, copy the
+  generated `kern` folder into the `omacom/omarchy-pkgs` repository at
+  `pkgbuilds/kern/` and open a PR there (after acceptance, install with
+  `omarchy pkg add kern` and updates arrive with `omarchy update`). Omarchy's
+  built-in agents panel/default-agent list is curated upstream; local install
+  and the TUI launcher work immediately.
+
 ### Manual prebuilt binaries
 
 GitHub releases for `v*` tags attach standalone binaries and `SHA256SUMS`:
@@ -657,8 +701,8 @@ tools) and failures leave the conversation unchanged.
 
 Colors use a restrained truecolor palette (soft sage brand, slate accent, muted
 metadata, amber/red/green status tones) with 16-color fallback when supported
-(`COLORTERM=truecolor`/`24bit`, Ghostty, iTerm, WezTerm, VS Code, Warp, Windows
-Terminal). `NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT
+(`COLORTERM=truecolor`/`24bit`, Foot, Alacritty, Ghostty, Kitty, iTerm, WezTerm,
+VS Code, Warp, Windows Terminal). `NO_COLOR` and `TERM=dumb` disable styling. `TERM=dumb`, non-VT
 legacy Windows consoles and non-TTY runs fall back to the plain scrollback UI
 automatically; pass `--no-tui` to force it.
 

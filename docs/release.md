@@ -111,12 +111,20 @@ Record results in the release notes when signing off:
 3. Watch the release workflow; verify the GitHub release assets,
    `SHA256SUMS`, and release notes. If GitLab releases are used, create the
    corresponding GitLab release from the same tag/assets.
-4. Verify the README one-command installer (unauthenticated for a public
+4. After the release assets exist, generate/refresh the Omarchy/Arch package
+   recipe for the published tag (or pass `KERN_SHA256SUMS=dist/release/SHA256SUMS`
+   with matching artifacts):
+
+   ```sh
+   ./scripts/omarchy-pkg.sh vX.Y.Z packaging/omarchy/kern
+   ```
+
+5. Verify the README one-command installer (unauthenticated for a public
    repository), plus download/checksum/`--version` from the published release.
    Verify the compiled v0.6.0 binary reports up to date via `kern --update`
    (and `/update`), and that a prior compiled binary installs v0.6.0 with
    SHA-256 verification.
-5. Record any platform smoke-test caveats (for example keychain live tests) in
+6. Record any platform smoke-test caveats (for example keychain live tests) in
    the release notes.
 
 If a release is broken, delete the release/tag and publish a fixed patch

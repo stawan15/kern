@@ -783,6 +783,40 @@ describe("CLI", () => {
     }
   });
 
+  test("Omarchy sessions load shared instructions and skills into the system prompt", async () => {
+    requests = [];
+    mode = "text";
+    const omarchyHome = path.join(tmpRoot, "omarchy-home");
+    const agents = path.join(omarchyHome, ".agents");
+    await fs.mkdir(path.join(agents, "skills", "omarchy"), { recursive: true });
+    await fs.mkdir(path.join(agents, "skills", "omarchy-make-app"), { recursive: true });
+    await fs.writeFile(path.join(agents, "skills", "omarchy", "SKILL.md"), "# Omarchy\n");
+    await fs.writeFile(
+      path.join(agents, "skills", "omarchy-make-app", "SKILL.md"),
+      "# Make app\n",
+    );
+    await fs.writeFile(path.join(agents, "AGENTS.md"), "Shared Omarchy agent instructions.\n");
+    const result = await runCli(["-p", "hi", ...baseArgs()], {
+      env: {
+        KERN_API_KEY: "kern-secret-key",
+        HOME: omarchyHome,
+        OMARCHY_PATH: "/usr/share/omarchy",
+        NO_COLOR: "1",
+        KERN_CONFIG_DIR: path.join(tmpRoot, "config-omarchy"),
+      },
+    });
+    expect(result.code).toBe(0);
+    expect(result.stdout).toBe("OK from mock\n");
+    expect(requests).toHaveLength(1);
+    const system = String(
+      ((requests[0]?.body.messages ?? []) as Array<Record<string, unknown>>)[0]?.content ?? "",
+    );
+    expect(system).toContain("Environment: Omarchy Linux");
+    expect(system).toContain("Global instructions (Omarchy ~/.agents/AGENTS.md):");
+    expect(system).toContain("Shared Omarchy agent instructions.");
+    expect(system).toContain("omarchy, omarchy-make-app");
+  });
+
   test("anthropic provider streams via native messages API", async () => {
     requests = [];
     mode = "text";
