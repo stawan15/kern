@@ -28,6 +28,7 @@ import {
   setTuiMode,
   setTuiModel,
   setupBlocksTurn,
+  setupBlockedMessage,
   shouldUseTui,
   switchProviderFromMenu,
   toggleTuiMode,
@@ -1719,11 +1720,13 @@ test("connects the model field through switchProvider and setup blocks turns", a
   expect(setupBlocksTurn(false, "")).toBe(true);
   expect(setupBlocksTurn(false, "   ")).toBe(true);
   expect(setupBlocksTurn(false, "openai")).toBe(false);
-  expect(modelFetchCancelAction("ctrl-c", true)).toBe("close");
-  expect(modelFetchCancelAction("ctrl-c", false)).toBe("close");
-  expect(modelFetchCancelAction("esc", true)).toBe("cancel");
-  expect(modelFetchCancelAction("esc", false)).toBe("cancel");
-  expect(modelFetchCancelAction("down", true)).toBeNull();
+  expect(setupBlockedMessage(true)).toBe(
+    "no provider connected · run /provider or press enter to connect",
+  );
+  expect(setupBlockedMessage(false)).toBe("no provider connected · use /provider to choose one");
+  expect(modelFetchCancelAction("ctrl-c")).toBe("close");
+  expect(modelFetchCancelAction("esc")).toBe("cancel");
+  expect(modelFetchCancelAction("down")).toBeNull();
   expect(cancelClosesProviderMenu("picker", 0, "cancel")).toBe(true);
   expect(cancelClosesProviderMenu("picker", 3, "cancel")).toBe(false);
   expect(cancelClosesProviderMenu("form", 0, "cancel")).toBe(false);

@@ -4,7 +4,11 @@ import os from "node:os";
 import path from "node:path";
 import { addCustomProvider, loadCustomProviders, type ProviderChoice } from "../src/providers/index.ts";
 import { displayWidth } from "../src/terminal/ansi.ts";
-import { ProviderMenu, type ProviderMenuKey } from "../src/terminal/provider-menu.ts";
+import {
+  createSetupProviderMenu,
+  ProviderMenu,
+  type ProviderMenuKey,
+} from "../src/terminal/provider-menu.ts";
 import { createStyle } from "../src/terminal/style.ts";
 
 const plain = createStyle(false);
@@ -87,11 +91,55 @@ test("ProviderMenu lists built-in providers with availability and switches or op
   expect(menu.selected).toBe(0);
   expect(menu.selectProvider("missing", choices, "old-current")).toBe(false);
 
-  const locked = new ProviderMenu("list", { locked: true });
-  expect(locked.hint()).toContain("ctrl-c quit");
-  expect(locked.handleKey({ name: "esc" }, choices, "openai")).toBeNull();
-  expect(locked.mode).toBe("list");
-  expect(locked.handleKey({ name: "ctrl-c" }, choices, "openai")).toEqual({ action: "close" });
+});
+
+test("createSetupProviderMenu honors preferred provider and falls back to a key-based provider", () => {
+  const defaultPanel = createSetupProviderMenu(choices, "").renderPanel(60, plain, choices, "");
+  expect(defaultPanel.lines[defaultPanel.focus]).toContain("> openai");
+
+  const preferredPanel = createSetupProviderMenu(choices, "", "anthropic").renderPanel(
+    60,
+    plain,
+    choices,
+    "",
+  );
+  expect(preferredPanel.lines[preferredPanel.focus]).toContain("> anthropic");
+
+  const fallbackPanel = createSetupProviderMenu(choices, "", "missing").renderPanel(
+    60,
+    plain,
+    choices,
+    "",
+  );
+  // anthropic is the first unconfigured provider with apiKeyEnv and no base-url requirement
+  expect(fallbackPanel.lines[fallbackPanel.focus]).toContain("> anthropic");
+
+  const obscureChoices: ProviderChoice[] = [
+    { name: "needs-url", protocol: "openai", defaultModel: "m", available: false, custom: true, needsBaseUrl: true },
+    { name: "keyed", protocol: "openai", defaultModel: "m2", available: false, custom: true, apiKeyEnv: "KEY" },
+  ];
+  const obscurePanel = createSetupProviderMenu(obscureChoices, "", "unknown").renderPanel(
+    60,
+    plain,
+    obscureChoices,
+    "",
+  );
+  expect(obscurePanel.lines[obscurePanel.focus]).toContain("> keyed");
+});
+
+test("provider list truncates long names while keeping the current marker", () => {
+  const longChoices: ProviderChoice[] = [
+    {
+      name: "very-long-provider-name-that-overflows",
+      protocol: "openai",
+      defaultModel: "some-model",
+      available: true,
+      custom: true,
+    },
+  ];
+  const panel = new ProviderMenu().renderPanel(20, plain, longChoices, longChoices[0]!.name);
+  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(20);
+  expect(panel.lines.join("\n")).toContain("*");
 });
 
 test("ProviderMenu prompts for a session-only API key and connects on Enter", () => {

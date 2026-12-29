@@ -27,7 +27,7 @@ import {
 } from "../context.ts";
 import { formatUsageCompact, formatUsageDetail, type UsageSnapshot } from "../usage.ts";
 import type { ModelFetchRequest } from "../models.ts";
-import { ProviderMenu } from "./provider-menu.ts";
+import { createSetupProviderMenu, ProviderMenu } from "./provider-menu.ts";
 import { QuestionHost } from "./question-prompt.ts";
 import { SessionMenu } from "./session-menu.ts";
 import { UsagePoller } from "./usage-poller.ts";
@@ -2317,11 +2317,17 @@ export function setupBlocksTurn(setupRequired: boolean, provider: string): boole
   return setupRequired || provider.trim().length === 0;
 }
 
+/** User-facing message when a prompt is submitted before a provider is connected. */
+export function setupBlockedMessage(setupRequired: boolean): string {
+  return setupRequired
+    ? "no provider connected · run /provider or press enter to connect"
+    : "no provider connected · use /provider to choose one";
+}
+
 /** Ctrl-C closes the provider menu; Esc cancels an in-flight model fetch. */
 export function modelFetchCancelAction(
   keyName: string,
-  _setupRequired = false,
-): "exit" | "close" | "cancel" | null {
+): "close" | "cancel" | null {
   if (keyName === "ctrl-c") return "close";
   if (keyName === "esc") return "cancel";
   return null;
@@ -2805,20 +2811,19 @@ export async function runTui(opts: TuiOptions): Promise<number> {
   }
 
   function createSetupMenu(): ProviderMenu {
-    const menu = new ProviderMenu("list");
-    const choices = opts.runtime.listProviders?.() ?? [];
-    const preferred = (opts.setupProvider ?? "openai").trim() || "openai";
-    if (!menu.selectProvider(preferred, choices, opts.runtime.provider)) {
-      const fallback = choices.find(
-        (choice) => !choice.available && choice.apiKeyEnv && !choice.needsBaseUrl,
-      );
-      if (fallback) menu.selectProvider(fallback.name, choices, opts.runtime.provider);
-    }
-    return menu;
+    return createSetupProviderMenu(
+      opts.runtime.listProviders?.() ?? [],
+      opts.runtime.provider,
+      opts.setupProvider,
+    );
   }
 
   function showProviderMenu(startInForm = false): void {
-    providerMenu = new ProviderMenu(startInForm ? "form" : "list");
+    providerMenu = startInForm
+      ? new ProviderMenu("form")
+      : setupRequired
+        ? createSetupMenu()
+        : new ProviderMenu("list");
     model.scrollOffset = 0;
     safeRender();
   }
@@ -2944,6 +2949,10 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       openSessionMenu: showSessionMenu,
       undo: undoConversation,
       compactConversation,
+      onProviderChanged: (provider) => {
+        if (provider.trim()) setupRequired = false;
+        usagePoller?.sync();
+      },
       ...(opts.usage
         ? {
             usage: {
@@ -2956,9 +2965,6 @@ export async function runTui(opts: TuiOptions): Promise<number> {
               refresh: async () => {
                 await usagePoller?.refreshNow();
               },
-            },
-            onProviderChanged: () => {
-              usagePoller?.sync();
             },
           }
         : {}),
@@ -2985,11 +2991,7 @@ export async function runTui(opts: TuiOptions): Promise<number> {
       return;
     }
     if (setupBlocksTurn(setupRequired, opts.runtime.provider)) {
-      model.addError(
-        setupRequired
-          ? "no provider connected · run /provider or press enter to connect"
-          : "no provider connected · use /provider to choose one",
-      );
+      model.addError(setupBlockedMessage(setupRequired));
       safeRender();
       return;
     }
@@ -3012,15 +3014,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
         continue;
       }
       if (fetchingModels) {
-        const cancel = modelFetchCancelAction(key.name, setupRequired);
+        const cancel = modelFetchCancelAction(key.name);
         if (cancel) {
           modelFetchController?.abort();
           modelFetchController = undefined;
           fetchingModels = false;
-          if (cancel === "exit") {
-            finish(0);
-            return;
-          }
           if (
             cancelClosesProviderMenu(
               providerMenu?.mode,

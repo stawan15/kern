@@ -119,6 +119,23 @@ export function formatModelDetails(meta: ModelMetadata | undefined): string {
   return parts.join(" · ");
 }
 
+/** Creates the first-run provider list with the requested/default provider preselected. */
+export function createSetupProviderMenu(
+  choices: ProviderChoice[],
+  currentProvider: string,
+  preferredProvider?: string,
+): ProviderMenu {
+  const menu = new ProviderMenu("list");
+  const preferred = (preferredProvider ?? "openai").trim() || "openai";
+  if (!menu.selectProvider(preferred, choices, currentProvider)) {
+    const fallback = choices.find(
+      (choice) => !choice.available && choice.apiKeyEnv && !choice.needsBaseUrl,
+    );
+    if (fallback) menu.selectProvider(fallback.name, choices, currentProvider);
+  }
+  return menu;
+}
+
 /**
  * Interactive TUI provider menu: lists configured providers, adds a provider
  * via a validated form, fetches a model list on explicit request, and connects
@@ -143,14 +160,12 @@ export class ProviderMenu {
   pickerProvider = "";
   modelMetadata: Record<string, ModelMetadata> = Object.create(null) as Record<string, ModelMetadata>;
   modelQuery = "";
-  private readonly locked: boolean;
 
   constructor(
     mode: "list" | "form" | "picker" = "list",
-    opts: { locked?: boolean; currentModel?: string; providerName?: string } = {},
+    opts: { currentModel?: string; providerName?: string } = {},
   ) {
     this.mode = mode;
-    this.locked = Boolean(opts.locked);
     this.currentModel = opts.currentModel ?? "";
     this.pickerProvider = opts.providerName ?? "";
     if (mode === "picker") this.modelLoading = true;
@@ -230,9 +245,7 @@ export class ProviderMenu {
 
   hint(): string {
     if (this.mode === "list") {
-      return this.locked
-        ? "up/down move · enter select/connect · k set key · ctrl-c quit"
-        : "up/down move · enter connect · k set key · esc close";
+      return "up/down move · enter connect · k set key · esc close";
     }
     if (this.mode === "key") {
       return this.pendingProvider?.available
@@ -623,7 +636,7 @@ export class ProviderMenu {
       const items = this.listItems(choices, currentProvider);
       this.clampSelection(items.length);
       if (key.name === "esc") {
-        return this.locked ? null : { action: "close" };
+        return { action: "close" };
       }
       if (key.name === "up") {
         this.selected = (this.selected - 1 + items.length) % items.length;
@@ -803,7 +816,11 @@ export class ProviderMenu {
         }
         const choice = item.choice;
         const currentMark = choice.name === currentProvider ? " *" : "";
-        const name = `${choice.name}${currentMark}`.padEnd(nameWidth, " ");
+        const baseName = truncateToWidth(
+          choice.name,
+          Math.max(1, nameWidth - currentMark.length),
+        );
+        const name = `${baseName}${currentMark}`.padEnd(nameWidth, " ");
         const model = choice.defaultModel || "(set model)";
         addRow(
           `${selected ? ">" : " "} ${name} ${model}`,
