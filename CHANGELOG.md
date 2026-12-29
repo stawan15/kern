@@ -4,6 +4,17 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Cleaner first-run setup: the TUI no longer auto-opens the full provider
+  menu. It shows a single muted setup hint and placeholder; pressing Enter or
+  `/provider` opens a borderless minimal provider list (providers first,
+  aligned name/model columns, no repeated `(enter API key)` text, `+ Add
+  provider` last). Esc closes the menu back to the setup prompt; typed prompts
+  before connecting show a concise error instead of opening the menu.
+
 ## [0.5.0] - 2026-12-29
 
 Kern 0.5.0 returns to a single minimal-editor TUI and removes themes.

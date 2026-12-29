@@ -146,10 +146,11 @@ bun install
 bun run src/cli.ts
 ```
 
-On an interactive TTY, running `kern` with no provider configured opens the
-provider menu so you can pick a built-in provider, enter its API key, and start
-immediately. Keys entered in the menu stay in memory for that session only; set
-an environment variable to skip the prompt next time.
+On an interactive TTY, running `kern` with no provider configured shows a
+compact setup prompt; press Enter (or run `/provider`) to open the minimal
+provider list, pick a built-in provider, enter its API key, and start. Keys
+entered in the menu stay in memory for that session only; set an environment
+variable to skip the prompt next time.
 
 Or set a provider API key (keyless `ollama` / `lmstudio` also work):
 
@@ -461,21 +462,22 @@ interrupts the turn. `/provider` opens a
 keyboard provider menu overlay listing built-in provider presets and custom
 providers (`custom` appears only when `--base-url`/`KERN_BASE_URL` is set;
 otherwise use `+ Add provider`): configured providers switch with Enter;
-unconfigured ones show `(enter API key)` and open a **Connect provider**
-screen where typing or pasting the key (masked) and pressing Enter stores it
-in memory for this session and switches immediately. Tab/Up/Down toggles
+unconfigured ones appear muted and open a **Connect provider** screen where
+typing or pasting the key (masked, placeholder `(enter API key)`) and pressing
+Enter stores it in memory for this session and switches immediately. Tab/Up/Down toggles
 between the API key and editable Model field, so a custom provider without a
 default model can be connected in the same step (an already-keyed provider
 without a default model opens the same Model field prompt). Explicit `--model`
 is honored when its provider is selected; `KERN_MODEL` remains a global
 override for whichever provider is chosen. Up/Down moves in the list, Enter
 selects/connects, Esc goes back (or closes from the list), and Ctrl-C closes.
-If Kern starts on an interactive TTY with no provider configured, the menu
-opens locked on the provider (with `openai` preselected unless `--provider`/
-`KERN_PROVIDER` was given); Esc does not dismiss it and Ctrl-C quits. Pressing
-`k` in the provider list opens the key prompt to set/replace an API key for any
-provider with a key env; a failed connect rolls back the newly entered session
-key. Keys
+If Kern starts on an interactive TTY with no provider configured, the TUI
+shows a clean setup prompt (press Enter or `/provider` to open the menu, with
+`openai` preselected unless `--provider`/`KERN_PROVIDER` was given); Esc or
+Ctrl-C closes the menu back to the setup prompt, and Ctrl-C twice at the empty
+prompt exits. Pressing `k` in the provider
+list opens the key prompt to set/replace an API key for any provider with a
+key env; a failed connect rolls back the newly entered session key. Keys
 are shown only as bullets (visible ASCII without spaces), are never written
 to disk or logs, and are added to session/bash redaction. Connecting itself
 makes no API request; if you connect `opencode-go`, the usual opt-out quota

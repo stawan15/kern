@@ -152,8 +152,9 @@ provider with an env key (or keyless) switches immediately; selecting an
 unconfigured one opens a masked **Connect provider** key prompt and stores the
 entered key in memory for the current session only (`src/session-keys.ts`),
 then switches. On an interactive TTY started without a usable provider/key,
-the TUI opens this menu locked (Ctrl-C quits) so the user can select a provider,
-enter an API key, and start immediately. Keys entered there are never written
+the TUI shows a compact setup prompt; Enter or `/provider` opens the borderless
+provider list (openai preselected), where selecting a provider, entering an API
+key, and connecting completes setup. Esc closes the menu back to the prompt. Keys entered there are never written
 to disk or logs, are masked, and join the redaction/bash-stripping secret set.
 
 User-defined providers live in `<config>/providers.json` (or
@@ -307,8 +308,8 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     supports custom providers without a default model, including already-keyed
     ones); connect itself makes
     no API request (switching to opencode-go still starts normal opt-out
-    quota polling); locked setup menu on first interactive TUI run without a
-    provider key (uses trimmed --provider/KERN_PROVIDER; startup --model
+    quota polling); setup prompt on first interactive TUI run without a
+    provider key (Enter or `/provider` opens the compact provider list) (uses trimmed --provider/KERN_PROVIDER; startup --model
     applies only to the requested provider, KERN_MODEL stays global); plus Add
     provider form (Name, Protocol,
     Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
@@ -488,7 +489,7 @@ Role definitions live in `.opencode/agents/`:
   with opt-out; interactive `/provider` menu with add-provider form and
   explicit bounded/cached Fetch models picker; broad built-in provider
   presets with quick select + session-only API key connect and first-run
-  locked provider setup menu; active-provider `/model` picker with explicit
+  setup prompt + compact provider menu; active-provider `/model` picker with explicit
   bounded fetch (including OpenCode Go `/inference/go/v1/models`) and
   non-chat model filtering; model picker metadata (name/context/price),
   type-to-filter, cached refresh, save-default `config.json` overrides and
@@ -522,7 +523,7 @@ Role definitions live in `.opencode/agents/`:
 1. A new user can run `bun run src/cli.ts --help` and `kern -p "..."` against a
    configured or mock OpenAI-compatible/Anthropic provider, with streaming in
    the interactive REPL; or start interactive `kern` with no key, select a
-   built-in provider in the locked provider menu, enter an API key, and chat.
+   built-in provider in the first-run setup menu, enter an API key, and chat.
 2. The agent performs multi-step tool loops (`read` → `edit`/`write` →
    `bash`), reports clear errors, and is read-only in `plan` mode.
 3. File tools and `/export` cannot touch paths outside the workspace;
