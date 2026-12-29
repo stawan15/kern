@@ -43,6 +43,7 @@ import {
   type TuiItem,
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
+import { SessionMenu } from "../src/terminal/session-menu.ts";
 import type { Effort, Mode } from "../src/types.ts";
 import { buildSideBySideDiff } from "../src/tools/diff.ts";
 import type { UsageSnapshot } from "../src/usage.ts";
@@ -969,6 +970,52 @@ test("renderTuiFrame palette includes custom slash commands", () => {
   expect(text).toContain("/review");
   expect(text).toContain("Review changed files");
   for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(80);
+});
+
+test("runTuiCommand /help lists custom commands in their own group", async () => {
+  const h = makeCommandContext();
+  h.ctx.commands = [{ name: "/review", description: "Review changes" }];
+  await runTuiCommand("/help", h.ctx);
+  const lines = lastNoticeLines(h.model);
+  const text = lines.join("\n");
+  expect(text).toContain("CUSTOM /review");
+  expect(lines.findIndex((line) => line.startsWith("CUSTOM"))).toBeGreaterThan(
+    lines.findIndex((line) => line.includes("/allow-sensitive")),
+  );
+});
+
+test("SessionMenu preview stays visible in a short viewport with many sessions", () => {
+  const now = Date.parse("2026-12-30T00:00:00.000Z");
+  const sessions = Array.from({ length: 30 }, (_, index) => ({
+    id: `20261230-000000-${String(index).padStart(3, "0")}`,
+    cwd: "/work",
+    provider: "openai",
+    model: "gpt",
+    created: "2026-12-30T00:00:00.000Z",
+    messages: 2,
+    updated: now - index * 1000,
+    preview: `preview number ${index}`,
+  }));
+  const menu = new SessionMenu({ cwd: "/work" });
+  menu.setSessions(sessions);
+  const panel = menu.renderPanel(70, plain);
+  const model = new TuiModel();
+  const frame = renderTuiFrame(
+    frameOptions(model, {
+      width: 70,
+      height: 12,
+      menu: {
+        lines: panel.lines,
+        hint: panel.hint,
+        focus: panel.focus,
+        label: "session menu",
+      },
+    }),
+  );
+  const text = frame.lines.join("\n");
+  expect(text).toContain("20261230-000000-000");
+  expect(text).toContain("preview number 0");
+  for (const line of frame.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
 });
 
 test("TuiModel tracks per-session usage stats and copies last answer", () => {

@@ -257,7 +257,9 @@ export class ProviderMenu {
 
   hint(): string {
     if (this.mode === "list") {
-      return "type to filter · up/down move · enter connect · k set key · esc close";
+      return this.listQuery
+        ? "type to filter · enter connect · K set key · esc clear"
+        : "type to filter · up/down move · enter connect · K set key · esc close";
     }
     if (this.mode === "key") {
       return this.pendingProvider?.available
@@ -697,7 +699,7 @@ export class ProviderMenu {
         this.error = undefined;
         return null;
       }
-      if (key.name === "text" && key.text === "k" && !this.listQuery) {
+      if (key.name === "text" && key.text === "K" && !this.listQuery) {
         const item = items[this.selected];
         if (item?.kind === "provider") {
           const choice = item.choice;

@@ -12,6 +12,7 @@ import {
   type ReplRuntime,
 } from "../src/terminal/repl.ts";
 import type { Message, Mode } from "../src/types.ts";
+import { formatReplHelp } from "../src/terminal/transcript.ts";
 
 function makeRuntime(create: SessionStore["create"]): ReplRuntime {
   return {
@@ -415,4 +416,13 @@ describe("handleReplCommand", () => {
     expect(await handleReplCommand("/nope", h.ctx)).toBe("not-command");
     expect(await handleReplCommand("hello", h.ctx)).toBe("not-command");
   });
+});
+
+test("formatReplHelp lists custom commands before exit", () => {
+  const help = formatReplHelp(createStyle(false), [
+    { name: "review", description: "Review changes" },
+  ]);
+  expect(help).toContain("/review  Review changes");
+  expect(help.indexOf("/review")).toBeLessThan(help.indexOf("/exit"));
+  expect(help).toContain("/undo");
 });

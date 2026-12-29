@@ -298,7 +298,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions [query]` (keyboard overlay: search id/name/provider/model/
     workspace/date/preview, Tab scope all/workspace/recent-7d, selected preview,
-    resume, rename, delete saved sessions; active session protected), `/copy`
+    resume, rename with `R`, delete with `D`; active session protected), `/copy`
     (OSC 52), custom project/user slash commands from `.kern/commands/*.md` and
     `<config>/commands/*.md` (frontmatter description, `$ARGUMENTS` expansion,
     both TUI and REPL), `/export [path]` (markdown
@@ -320,7 +320,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     applies only to the requested provider, KERN_MODEL stays global); plus Add
     provider form (Name, Protocol,
     Base URL, API key env, Default model, Fetch models, Effort, Save, Cancel);
-    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c, `k` opens the
+    keyboard navigation (up/down/tab/shift-tab/enter/esc/ctrl-c, `K` opens the
     key prompt for an available provider to replace its session key), validation
     errors shown in panel and kept visible on short terminals, saves merged
     entry atomically to providers.json via env-only apiKeyEnv; failed connect

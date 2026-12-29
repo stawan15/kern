@@ -1441,7 +1441,7 @@ function helpNotice(
   if (customCommands.length > 0) {
     const shown = customCommands.slice(0, 8).map((command) => command.name);
     const more = customCommands.length > 8 ? ` +${customCommands.length - 8} more` : "";
-    lines.splice(1, 0, `CUSTOM ${shown.join(" ")}${more}`);
+    lines.splice(10, 0, `CUSTOM ${shown.join(" ")}${more}`);
   }
   return {
     title: "Commands",
@@ -3021,6 +3021,11 @@ export async function runTui(opts: TuiOptions): Promise<number> {
     if (text.startsWith("/")) {
       const custom = resolveCustomCommand(text, customCommands);
       if (custom) {
+        if (!custom.prompt) {
+          model.addError(`/${custom.command.name} expanded to an empty prompt`);
+          safeRender();
+          return;
+        }
         promptText = custom.prompt;
         displayText = text.trim();
       } else {

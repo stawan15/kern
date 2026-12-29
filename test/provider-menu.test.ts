@@ -665,10 +665,10 @@ test("ProviderMenu picker supports metadata, filtering, refresh and save-default
   expect(withError.hint()).toContain("esc clear · R retry");
 });
 
-test("ProviderMenu list k opens the key prompt for available providers", () => {
+test("ProviderMenu list K opens the key prompt for available providers", () => {
   const menu = new ProviderMenu();
   expect(menu.selectProvider("openai", choices, "old-current")).toBe(true);
-  expect(menu.handleKey({ name: "text", text: "k" }, choices, "old-current")).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "K" }, choices, "old-current")).toBeNull();
   expect(menu.mode).toBe("key");
   expect(menu.pendingProvider?.name).toBe("openai");
   expect(menu.pendingProvider?.available).toBe(false);
@@ -689,7 +689,7 @@ test("ProviderMenu list k opens the key prompt for available providers", () => {
   ];
   const keylessMenu = new ProviderMenu();
   expect(keylessMenu.selectProvider("local", keyless, "openai")).toBe(true);
-  expect(keylessMenu.handleKey({ name: "text", text: "k" }, keyless, "openai")).toBeNull();
+  expect(keylessMenu.handleKey({ name: "text", text: "K" }, keyless, "openai")).toBeNull();
   expect(keylessMenu.mode).toBe("list");
   expect(keylessMenu.error).toContain("does not use an API key");
 });
@@ -778,6 +778,11 @@ test("provider menu preselects the current provider and filters by typed query",
   expect(menu.listQuery).toBe("");
   expect(menu.handleKey({ name: "esc" }, choices, "old-current")).toEqual({ action: "close" });
 
+  // Lowercase k filters instead of opening the key prompt, even one key at a time.
   expect(menu.handleKey({ name: "text", text: "k" }, choices, "old-current")).toBeNull();
+  expect(menu.mode).toBe("list");
+  expect(menu.listQuery).toBe("k");
+  expect(menu.handleKey({ name: "esc" }, choices, "old-current")).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "K" }, choices, "old-current")).toBeNull();
   expect(menu.mode).toBe("key");
 });

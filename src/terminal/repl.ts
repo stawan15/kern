@@ -455,6 +455,13 @@ export async function runRepl(opts: ReplOptions): Promise<number> {
     lastSigint = 0;
     const custom =
       trimmed.startsWith("/") ? resolveCustomCommand(trimmed, customCommands) : undefined;
+    if (custom && !custom.prompt) {
+      process.stderr.write(
+        formatError(`/${custom.command.name} expanded to an empty prompt`, errorStyle) + "\n",
+      );
+      prompt();
+      continue;
+    }
     if (trimmed.startsWith("/") && !custom) {
       busy = true;
       controller = new AbortController();

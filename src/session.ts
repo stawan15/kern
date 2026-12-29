@@ -149,6 +149,14 @@ function isMessageObject(value: unknown): value is Message {
 
 const MAX_PREVIEW_CHARS = 120;
 
+function hasPreviewContent(message: Message): boolean {
+  return (
+    (message.role === "user" || message.role === "assistant") &&
+    typeof message.content === "string" &&
+    message.content.trim().length > 0
+  );
+}
+
 function previewFromMessage(message: Message, secrets: string[]): string | undefined {
   if (message.role !== "user" && message.role !== "assistant") return undefined;
   if (typeof message.content !== "string") return undefined;
@@ -208,7 +216,7 @@ export class SessionStore {
       }
       let meta: Record<string, unknown> | undefined;
       let messages = 0;
-      let preview: string | undefined;
+      let previewSource: Message | undefined;
       let renamed: string | undefined;
       for (const line of text.split("\n")) {
         if (!line.trim()) continue;
@@ -219,15 +227,13 @@ export class SessionStore {
           if (record.type === "meta" && !meta) meta = record;
           else if (record.type === "message" && isMessageObject(record.message)) {
             messages++;
-            const nextPreview = previewFromMessage(record.message, secrets);
-            if (nextPreview) preview = nextPreview;
+            if (hasPreviewContent(record.message)) previewSource = record.message;
           } else if (record.type === "compact" && Array.isArray(record.messages)) {
             const compactMessages = record.messages.filter(isMessageObject);
             messages = compactMessages.length;
-            preview = undefined;
+            previewSource = undefined;
             for (const message of compactMessages) {
-              const nextPreview = previewFromMessage(message, secrets);
-              if (nextPreview) preview = nextPreview;
+              if (hasPreviewContent(message)) previewSource = message;
             }
           } else if (record.type === "rename" && meta && typeof record.name === "string") {
             const valid = cleanSessionNameSafe(redactString(record.name, secrets));
@@ -242,6 +248,7 @@ export class SessionStore {
         renamed ??
         (typeof meta.name === "string" && meta.name.trim() ? redactString(meta.name, secrets) : undefined);
       const name = rawName ? cleanSessionNameSafe(rawName) : undefined;
+      const preview = previewSource ? previewFromMessage(previewSource, secrets) : undefined;
       summaries.push({
         id: entry.id,
         cwd: typeof meta.cwd === "string" ? meta.cwd : "",

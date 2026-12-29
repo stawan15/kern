@@ -57,7 +57,7 @@ test("SessionMenu lists, navigates, resumes and closes", () => {
 test("SessionMenu renames with validation and deletes with confirmation", () => {
   const menu = new SessionMenu();
   menu.setSessions(sessions);
-  expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "R" })).toBeNull();
   expect(menu.mode).toBe("rename");
   expect(menu.handleKey({ name: "enter" })).toBeNull();
   expect(menu.error).toBe("session name must not be empty");
@@ -73,12 +73,12 @@ test("SessionMenu renames with validation and deletes with confirmation", () => 
     name: "new name",
   });
   expect(menu.mode).toBe("list");
-  expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "R" })).toBeNull();
   expect(menu.handleKey({ name: "esc" })).toBeNull();
   expect(menu.mode).toBe("list");
 
   const thai = "น้ำ".repeat(40);
-  expect(menu.handleKey({ name: "text", text: "r" })).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "R" })).toBeNull();
   menu.handleKey({ name: "paste", text: thai });
   expect(menu.handleKey({ name: "enter" })).toEqual({
     action: "rename",
@@ -92,13 +92,13 @@ test("SessionMenu renames with validation and deletes with confirmation", () => 
   menu.mode = "list";
   menu.error = undefined;
 
-  expect(menu.handleKey({ name: "text", text: "d" })).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "D" })).toBeNull();
   expect(menu.confirmDeleteId).toBe(sessions[0]!.id);
-  expect(menu.renderPanel(70, plain).lines.join("\n")).toContain("press d again");
+  expect(menu.renderPanel(70, plain).lines.join("\n")).toContain("press D again");
   expect(menu.handleKey({ name: "esc" })).toBeNull();
   expect(menu.confirmDeleteId).toBeUndefined();
-  expect(menu.handleKey({ name: "text", text: "d" })).toBeNull();
-  expect(menu.handleKey({ name: "text", text: "d" })).toEqual({
+  expect(menu.handleKey({ name: "text", text: "D" })).toBeNull();
+  expect(menu.handleKey({ name: "text", text: "D" })).toEqual({
     action: "delete",
     id: sessions[0]!.id,
   });
@@ -202,4 +202,53 @@ test("SessionMenu accepts an initial query and keyboard navigation stays within 
     action: "resume",
     id: "20261225-222222-bbb",
   });
+});
+
+test("SessionMenu search handles single-character r/d queries without triggering shortcuts", () => {
+  const menu = new SessionMenu();
+  menu.setSessions(sessions);
+  for (const char of "refactor") {
+    expect(menu.handleKey({ name: "text", text: char })).toBeNull();
+  }
+  expect(menu.mode).toBe("list");
+  expect(menu.searching).toBe(true);
+  expect(menu.query).toBe("refactor");
+  expect(menu.visibleSessions()).toHaveLength(0);
+  menu.handleKey({ name: "esc" });
+  expect(menu.query).toBe("");
+  for (const char of "decode") {
+    menu.handleKey({ name: "text", text: char });
+  }
+  expect(menu.mode).toBe("list");
+  expect(menu.query).toBe("decode");
+  menu.handleKey({ name: "esc" });
+
+  // Uppercase R/D remain available as actions when not searching.
+  expect(menu.handleKey({ name: "text", text: "R" })).toBeNull();
+  expect(menu.mode).toBe("rename");
+  menu.handleKey({ name: "esc" });
+  expect(menu.mode).toBe("list");
+  expect(menu.handleKey({ name: "text", text: "D" })).toBeNull();
+  expect(menu.confirmDeleteId).toBe(sessions[0]!.id);
+});
+
+test("SessionMenu renders the selected preview directly beneath its row and anchors scrolling on it", () => {
+  const many: SessionSummary[] = Array.from({ length: 30 }, (_, index) => ({
+    id: `20261230-000000-${String(index).padStart(3, "0")}`,
+    cwd: "/work",
+    provider: "openai",
+    model: "gpt",
+    created: "2026-12-30T00:00:00.000Z",
+    messages: 2,
+    updated: Date.parse("2026-12-30T00:00:00.000Z") - index * 1000,
+    preview: `preview number ${index}`,
+  }));
+  const menu = new SessionMenu({ cwd: "/work" });
+  menu.setSessions(many);
+  const panel = menu.renderPanel(70, plain);
+  const selectedRow = panel.lines.findIndex((line) => line.includes("20261230-000000-000"));
+  expect(selectedRow).toBeGreaterThan(0);
+  expect(panel.lines[selectedRow + 1]).toContain("preview number 0");
+  expect(panel.focus).toBe(selectedRow + 1);
+  for (const line of panel.lines) expect(displayWidth(line)).toBeLessThanOrEqual(70);
 });

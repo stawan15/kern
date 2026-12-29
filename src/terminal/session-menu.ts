@@ -147,11 +147,11 @@ export class SessionMenu {
   hint(): string {
     if (this.loading) return "loading sessions... esc close";
     if (this.mode === "rename") return "type name · enter save · esc back";
-    if (this.confirmDeleteId) return "press d again to delete · esc cancel";
+    if (this.confirmDeleteId) return "press D again to delete · esc cancel";
     if (this.searching || this.query) {
       return `type to search · esc clear · tab filter: ${this.scope} · up/down enter resume`;
     }
-    return `type or / search · tab filter: ${this.scope} · up/down move · enter resume · r rename · d delete · esc close`;
+    return `type or / search · tab filter: ${this.scope} · up/down move · enter resume · R rename · D delete · esc close`;
   }
 
   private cycleScope(): void {
@@ -283,14 +283,14 @@ export class SessionMenu {
     const session = this.selectedSession();
     if (!session) return null;
     if (key.name === "enter") return { action: "resume", id: session.id };
-    if (!this.searching && !this.query && key.name === "text" && key.text === "r") {
+    if (!this.searching && !this.query && key.name === "text" && key.text === "R") {
       this.mode = "rename";
       this.renameInput = "";
       this.error = undefined;
       this.confirmDeleteId = undefined;
       return null;
     }
-    if (!this.searching && !this.query && key.name === "text" && key.text === "d") {
+    if (!this.searching && !this.query && key.name === "text" && key.text === "D") {
       if (this.confirmDeleteId === session.id) {
         this.confirmDeleteId = undefined;
         this.error = undefined;
@@ -383,15 +383,14 @@ export class SessionMenu {
             const stamp = formatStamp(session.updated);
             const row = `${marks} ${session.id}${name}  ${session.provider || "?"}/${session.model || "?"}  ${session.messages} msg${stamp ? `  ${stamp}` : ""}`;
             addRow(row, selected ? "selected" : "normal", selected);
+            if (selected && session.preview) {
+              addRow(`preview: ${session.preview}`, "muted", true);
+            }
           });
-          const selectedSession = this.selectedSession();
-          if (selectedSession?.preview) {
-            addRow(`preview: ${selectedSession.preview}`, "muted");
-          }
         }
       }
       if (this.confirmDeleteId) {
-        addRow(`delete ${this.confirmDeleteId}? press d again · esc cancels`, "warn");
+        addRow(`delete ${this.confirmDeleteId}? press D again · esc cancels`, "warn");
       }
       if (this.error) addRow(this.error, "error");
     }

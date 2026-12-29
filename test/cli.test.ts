@@ -789,6 +789,7 @@ describe("CLI", () => {
       path.join(commandsDir, "review.md"),
       "---\ndescription: Review a file\n---\nReview $ARGUMENTS carefully.\n",
     );
+    await fs.writeFile(path.join(commandsDir, "onlyargs.md"), "$ARGUMENTS\n");
     const result = await runCli(baseArgs(), {
       cwd: workspace,
       env: {
@@ -796,12 +797,13 @@ describe("CLI", () => {
         NO_COLOR: "1",
         KERN_CONFIG_DIR: path.join(tmpRoot, "config-repl-custom-command"),
       },
-      stdin: "/help\n/review src/a.ts\n/exit\n",
+      stdin: "/help\n/review src/a.ts\n/onlyargs\n/exit\n",
     });
     expect(result.code).toBe(0);
     expect(result.stdout).toContain("/review");
     expect(result.stdout).toContain("Review a file");
     expect(result.stdout).toContain("OK from mock");
+    expect(result.stderr).toContain("/onlyargs expanded to an empty prompt");
     expect(requests).toHaveLength(1);
     const messages = (requests[0]?.body.messages ?? []) as Array<Record<string, unknown>>;
     const lastUser = messages.filter((message) => message.role === "user").at(-1);

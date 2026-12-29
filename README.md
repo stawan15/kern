@@ -409,7 +409,7 @@ Interactive TUI commands:
 - `/sessions [query]` — interactive overlay with last-message preview: type or
   press `/` to search id/name/provider/model/workspace/date/preview, Tab cycles
   scope (`all` → `workspace` → `recent` 7 days), Up/Down moves, Enter resumes,
-  `r` renames (clear search first), `d` twice deletes (active session cannot be
+  `R` renames (clear search first), `D` twice deletes (active session cannot be
   deleted), Esc clears search or closes; an optional query pre-fills search
 - `/copy` — copy the last answer via OSC 52
 - `/export [path]` — write the conversation as Markdown inside the workspace
@@ -429,8 +429,9 @@ frontmatter block sets the palette/help description
 (`---\ndescription: Review changes\n---`), otherwise the first heading/line is
 used. The body is the prompt; `$ARGUMENTS` is replaced with the text after the
 command (or arguments are appended when no placeholder is present). Files must
-be regular `.md` files no larger than 64 KiB, names use letters/digits/`.`/`_`/`-`,
-and project files must resolve inside the workspace. Custom commands run as
+be regular `.md` files no larger than 64 KiB, names start with a letter/digit and use letters/digits/`.`/`_`/`-`,
+and project files must resolve inside the workspace (project `.kern` and
+sensitive paths are rejected). Custom commands run as
 normal prompts in both the TUI and scrollback REPL (so modes, setup checks and
 session persistence still apply) and appear in palette completion and `/help`.
 
@@ -503,7 +504,7 @@ If Kern starts on an interactive TTY with no provider configured, the TUI
 shows a clean setup prompt (press Enter or `/provider` to open the menu, with
 `openai` preselected unless `--provider`/`KERN_PROVIDER` was given); Esc or
 Ctrl-C closes the menu back to the setup prompt, and Ctrl-C twice at the empty
-prompt exits. Pressing `k` in the provider
+prompt exits. Pressing `K` in the provider
 list opens the key prompt to set/replace an API key for any provider with a
 key env; a failed connect rolls back the newly entered session key. Keys
 are shown only as bullets (visible ASCII without spaces), are never written
@@ -839,7 +840,7 @@ canonical conversation messages (including tool calls and tool results).
 - `/compact` appends a compact snapshot that replaces prior messages on load;
   `/sessions [query]` in the TUI can search/filter (including workspace and
   recent-7-day scope), preview the last user/assistant message, resume, rename
-  (`r`, stored as a rename record) and delete (`d` twice) saved sessions while
+  (`R`, stored as a rename record) and delete (`D` twice) saved sessions while
   keeping JSONL append-only.
   Resuming while `--no-session` is active loads the transcript in memory only
   and does not reattach or write the session file. Session names allow up to

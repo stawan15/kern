@@ -107,3 +107,71 @@ test("loadCustomCommands loads project and user files with safety filters and pr
     await fs.rm(root, { recursive: true, force: true });
   }
 });
+
+test("loadCustomCommands rejects symlinks, sensitive targets and oversized files", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-custom-commands-sec-"));
+  try {
+    const workspace = path.join(root, "workspace");
+    const configDir = path.join(root, "config");
+    const commandsDir = path.join(workspace, ".kern", "commands");
+    await fs.mkdir(commandsDir, { recursive: true });
+    await fs.mkdir(configDir, { recursive: true });
+    const outside = path.join(root, "outside.md");
+    await fs.writeFile(outside, "Outside $ARGUMENTS\n");
+    if (process.platform !== "win32") {
+      await fs.symlink(outside, path.join(commandsDir, "linked.md"));
+    }
+    await fs.writeFile(path.join(commandsDir, "v1.2.md"), "Dotted command\n");
+    await fs.writeFile(path.join(commandsDir, "exact.md"), "x".repeat(64 * 1024));
+    await fs.writeFile(path.join(commandsDir, "too-big.md"), "x".repeat(64 * 1024 + 1));
+    const loaded = await loadCustomCommands(workspace, configDir);
+    expect(loaded.map((command) => command.name)).toEqual(["exact", "v1.2"]);
+    expect(loaded.find((command) => command.name === "linked")).toBeUndefined();
+    expect(loaded.find((command) => command.name === "too-big")).toBeUndefined();
+
+    if (process.platform !== "win32") {
+      const escape = path.join(root, "escape");
+      const outsideCommands = path.join(escape, "commands");
+      await fs.mkdir(outsideCommands, { recursive: true });
+      await fs.writeFile(path.join(outsideCommands, "stolen.md"), "Stolen\n");
+      const escapeWorkspace = path.join(root, "escape-workspace");
+      await fs.mkdir(escapeWorkspace, { recursive: true });
+      await fs.symlink(escape, path.join(escapeWorkspace, ".kern"));
+      expect(await loadCustomCommands(escapeWorkspace)).toEqual([]);
+
+      const sensitiveWorkspace = path.join(root, "sensitive-workspace");
+      await fs.mkdir(path.join(sensitiveWorkspace, ".ssh", "commands"), { recursive: true });
+      await fs.writeFile(path.join(sensitiveWorkspace, ".ssh", "commands", "secret.md"), "Secret\n");
+      await fs.symlink(path.join(sensitiveWorkspace, ".ssh"), path.join(sensitiveWorkspace, ".kern"));
+      expect(await loadCustomCommands(sensitiveWorkspace)).toEqual([]);
+    }
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
+
+test("loadCustomCommands keeps project commands when merging past the cap", async () => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "kern-custom-commands-cap-"));
+  try {
+    const workspace = path.join(root, "workspace");
+    const configDir = path.join(root, "config");
+    const projectDir = path.join(workspace, ".kern", "commands");
+    const userDir = path.join(configDir, "commands");
+    await fs.mkdir(projectDir, { recursive: true });
+    await fs.mkdir(userDir, { recursive: true });
+    await Promise.all(
+      Array.from({ length: 101 }, (_, index) =>
+        fs.writeFile(
+          path.join(userDir, `user${String(index).padStart(3, "0")}.md`),
+          `User command ${index}\n`,
+        ),
+      ),
+    );
+    await fs.writeFile(path.join(projectDir, "zzz.md"), "Project command\n");
+    const loaded = await loadCustomCommands(workspace, configDir);
+    expect(loaded).toHaveLength(100);
+    expect(loaded.some((command) => command.name === "zzz" && command.source === "project")).toBe(true);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
+  }
+});
