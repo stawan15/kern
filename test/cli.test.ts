@@ -269,7 +269,7 @@ describe("CLI", () => {
 
     const version = await runCli(["--version"]);
     expect(version.code).toBe(0);
-    expect(version.stdout).toBe("kern 0.2.0\n");
+    expect(version.stdout).toBe(`kern ${VERSION}\n`);
   });
 
   test("--auto-update persists the preference and source --update refuses safely", async () => {
@@ -786,7 +786,7 @@ describe("CLI", () => {
       stdin: "/help\nhello\n/clear\n/exit\n",
     });
     expect(result.code).toBe(0);
-    expect(result.stdout).toContain("  >_  kern 0.2.0");
+    expect(result.stdout).toContain(`  >_  kern ${VERSION}`);
     expect(result.stdout).toContain("      terminal coding harness");
     expect(result.stdout).toContain("      model  custom/mock-model");
     expect(result.stdout).toContain("      mode   auto");

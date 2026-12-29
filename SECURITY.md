@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes target the latest `0.1.x` release and `main`.
+Security fixes target the latest `0.2.x` release and `main`.
 
 ## Reporting a vulnerability
 
@@ -43,8 +43,14 @@ in scope:
   workspace and temporary directories on supported platforms; unsandboxed
   bash remains the default and can access what the user account can.
 - **Network:** no telemetry or hidden calls; outbound requests are the
-  configured provider, the opt-out OpenCode Go quota lookup, and explicit
-  model-list requests.
+  configured provider, the opt-out OpenCode Go quota lookup, explicit
+  model-list requests, explicit or opt-in updates (`--update`, `/update`, or
+  startup checks only after `--auto-update`; update requests go only to GitHub
+  releases for `stawan15/kern` and verify SHA-256 before replacing the
+  binary), and — only when explicitly enabled — the opt-in Second Brain API
+  (loopback HTTP by default; remote requires `KERN_BRAIN_ALLOW_REMOTE=1` with
+  HTTPS; redirects rejected; PIN never logged, written by Kern, or exposed to
+  bash/sessions).
 - **Terminal safety:** untrusted file/model content is sanitized before ANSI
   styling; terminal escape injection is treated as a bug.
 

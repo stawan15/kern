@@ -278,7 +278,7 @@ test("landing page claims stay in sync with Kern sources and benchmark artifacts
   expect(decoded).toContain(`${minMedian}–${maxMedian}<span> ms</span>`);
   const expectedVersion = `v${VERSION}`;
   const htmlWithoutBenchmarkPaths = html.replace(
-    /benchmarks\/results\/2026-12-27-v\d+\.\d+\.\d+/g,
+    /benchmarks\/results\/\d{4}-\d{2}-\d{2}-v\d+\.\d+\.\d+/g,
     "benchmarks/results/...",
   );
   const htmlVersions = [...htmlWithoutBenchmarkPaths.matchAll(/\bv\d+\.\d+\.\d+\b/g)].map(

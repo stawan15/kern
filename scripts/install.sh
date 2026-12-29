@@ -6,7 +6,7 @@
 #
 # Examples:
 #   scripts/install.sh            # latest release
-#   scripts/install.sh v0.1.0     # a specific tag (also accepts 0.1.0)
+#   scripts/install.sh v1.2.3     # a specific tag (also accepts 1.2.3)
 #
 # Environment:
 #   KERN_VERSION       release tag when no positional version is given
@@ -34,7 +34,7 @@ validate_tag() {
     fail "invalid version: version must not contain newlines"
   fi
   printf '%s' "$1" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
-    fail "invalid version: $1 (expected vMAJOR.MINOR.PATCH, for example v0.1.0)"
+    fail "invalid version: $1 (expected vMAJOR.MINOR.PATCH, for example v1.2.3)"
 }
 
 command -v uname >/dev/null 2>&1 || fail "uname is required"
@@ -58,7 +58,7 @@ case "$VERSION" in
   latest) tag="" ;;
   v*) tag="$VERSION" ;;
   [0-9]*) tag="v$VERSION" ;;
-  *) fail "invalid version: $VERSION (use latest, v0.1.0, or 0.1.0)" ;;
+  *) fail "invalid version: $VERSION (use latest, v1.2.3, or 1.2.3)" ;;
 esac
 if [ -n "$tag" ]; then
   validate_tag "$tag"
@@ -100,7 +100,7 @@ if [ -z "$tag" ]; then
       esac
     fi
   fi
-  [ -n "$tag" ] || fail "could not determine the latest release; pass a version (for example v0.1.0) or run 'gh auth login' for a private repository"
+  [ -n "$tag" ] || fail "could not determine the latest release; pass a version (for example v1.2.3) or run 'gh auth login' for a private repository"
   validate_tag "$tag"
 fi
 

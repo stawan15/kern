@@ -18,7 +18,8 @@ import {
   type UpdateFetch,
 } from "../src/update.ts";
 
-const NEXT_VERSION = "0.3.0";
+const [CURRENT_MAJOR = 0, CURRENT_MINOR = 0] = VERSION.split(".").map(Number);
+const NEXT_VERSION = `${CURRENT_MAJOR}.${CURRENT_MINOR + 1}.0`;
 const NEXT_TAG = `v${NEXT_VERSION}`;
 
 function sha256(bytes: Uint8Array): string {

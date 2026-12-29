@@ -98,9 +98,10 @@ release.
   `macOS (manual)` workflow because GitHub-hosted macOS runners were
   capacity-limited. macOS release binaries are cross-compiled on Ubuntu and
   smoke-tested manually on matching hardware.
-- The compiled v0.2.0 binary verifies `kern --update` and `/update` against the
-  published GitHub release; source runs report that self-update requires the
-  compiled binary.
+- Release checklist (`docs/release.md` §5): after publishing, verify the
+  compiled v0.2.0 binary reports up to date via `kern --update` and that a
+  prior compiled binary installs v0.2.0 with SHA-256 verification; source runs
+  report that self-update requires the compiled binary.
 
 ## [0.1.0] - 2026-12-27
 
