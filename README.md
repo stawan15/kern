@@ -236,6 +236,7 @@ Overrides:
   `--bash-sandbox`)
 - `KERN_AUTO_COMPACT=0` — disable automatic context compaction in the TUI
 - `KERN_AUTO_UPDATE=1|0` — override the saved startup auto-update setting for this run
+- `KERN_SYSTEM_THEME=dark|light` — override OS appearance detection for theme `auto`
 - `KERN_BRAIN=1` — enable opt-in Second Brain recall (same as `--brain`); `KERN_BRAIN_URL` (default `http://127.0.0.1:4777`), `KERN_BRAIN_PIN`, `KERN_BRAIN_PIN_FILE`, `KERN_BRAIN_ALLOW_REMOTE=1` configure the client
 
 Provider requests use a header timeout and bounded retries for transient
@@ -351,7 +352,7 @@ kern -p "prompt" [options]
 | `--provider <name>` | provider preset or custom provider name |
 | `--model <id>` | model id (default from preset; env `KERN_MODEL`) |
 | `--effort <level>` | `low`, `medium`, `high` or `off` (env `KERN_EFFORT`) |
-| `--theme <name>` | TUI theme: `pink-night` (default), `sky-day` or `minimal` |
+| `--theme <name>` | TUI/REPL theme: `auto` (default; follows system dark/light), `pink-night`, `sky-day` or `minimal` |
 | `--base-url <url>` | override provider API base URL |
 | `--mode <mode>` | `auto` (default) or `plan` (read-only) |
 | `-p, --print <text>` | run one prompt without the interactive REPL |
@@ -388,8 +389,9 @@ Interactive TUI commands:
 - `/mode [auto|plan]` — show the current mode or set `auto`/`plan` directly
   (same two modes as `Shift+Tab`)
 - `/effort [level]` — show or set `low`/`medium`/`high`/`off` for this run
-- `/theme [pink-night|sky-day|minimal]` — show or switch the TUI/REPL theme
-  (saved as non-secret `theme` in `config.json`)
+- `/theme [auto|pink-night|sky-day|minimal]` — show or switch the TUI/REPL
+  theme; `auto` follows system dark/light appearance (saved as non-secret
+  `theme` in `config.json`)
 - `/status` — mode, model, session, messages, context estimate and local usage
   summary
 - `/compact` — summarize older conversation turns via the current model and
@@ -416,7 +418,7 @@ Interactive TUI commands:
 - `/exit`, `/quit` — leave Kern
 
 The plain scrollback fallback supports `/help`, `/mode [auto|plan]`, `/status`,
-`/theme [name]`, `/diff`, `/export [path]`, `/brain [query|recent|status]`,
+`/theme [auto|pink-night|sky-day|minimal]`, `/diff`, `/export [path]`, `/brain [query|recent|status]`,
 `/undo [n]`, `/compact`, `/update [auto on|off]`, `/clear`, `/exit` and `/quit`
 (interactive overlays such as `/provider`, `/model`, `/sessions`, `/copy`, `/usage` and
 `/sandbox` remain full-screen TUI commands).
@@ -525,7 +527,7 @@ switching providers and back keeps your last choice. Pressing `S` in the picker
 also saves a non-secret override in `$KERN_CONFIG_DIR/config.json`:
 
 ```json
-{ "modelOverrides": { "opencode-go": "kimi-k3" }, "theme": "pink-night" }
+{ "modelOverrides": { "opencode-go": "kimi-k3" }, "theme": "auto" }
 ```
 
 Resolution order is `--model`, `KERN_MODEL`, saved override, then the
@@ -594,12 +596,16 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-The default TUI theme is `pink-night` (a pink/plum dark palette with orange pixel
-cat accents); `sky-day` is a bright blue/paper palette for light terminals and
-`minimal` keeps the original restrained sage/slate editor. Switch with
-`/theme <name>` to save the non-secret `theme` in `config.json`, or
-`--theme <name>` to override for that run only (without overwriting the saved
-choice).
+The default theme selection is `auto`: Kern detects system dark/light
+appearance locally (macOS `defaults`, Windows registry, GNOME `gsettings`, or
+`COLORFGBG` fallback; `KERN_SYSTEM_THEME=dark|light` overrides it) and uses
+`pink-night` (pink/plum dark palette with orange pixel cat accents) for dark
+mode or `sky-day` (bright blue/paper palette) for light mode. Explicit
+`pink-night`, `sky-day` and `minimal` (original sage/slate editor) remain
+available. Switch with `/theme <name>` to save the non-secret `theme` in
+`config.json`, or `--theme <name>` to override for that run only (without
+overwriting the saved choice). `auto` re-resolves when applied and on terminal
+resize; restart/reapply `/theme auto` after changing OS appearance otherwise.
 Themes use truecolor when supported (`COLORTERM=truecolor`/`24bit`, Ghostty,
 iTerm, WezTerm, VS Code, Warp, Windows Terminal) with a 16-color foreground
 fallback, and full-line theme backgrounds are applied only in truecolor.

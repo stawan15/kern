@@ -1,12 +1,12 @@
 import fs from "node:fs";
 import path from "node:path";
 import { ConfigError } from "./providers/errors.ts";
-import { THEME_NAMES, type ThemeName } from "./terminal/style.ts";
+import { THEME_CHOICES, isThemeChoice, type ThemeChoice } from "./terminal/style.ts";
 
 export interface Preferences {
   modelOverrides: Record<string, string>;
   autoUpdate?: boolean;
-  theme?: ThemeName;
+  theme?: ThemeChoice;
 }
 
 const PROVIDER_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
@@ -79,12 +79,12 @@ export function loadPreferences(configDir: string): Preferences {
     }
     autoUpdate = value.autoUpdate;
   }
-  let theme: ThemeName | undefined;
+  let theme: ThemeChoice | undefined;
   if (Object.hasOwn(value, "theme")) {
-    if (typeof value.theme !== "string" || !(THEME_NAMES as readonly string[]).includes(value.theme)) {
-      throw new ConfigError(`${file}: theme must be one of ${THEME_NAMES.join(", ")}`);
+    if (typeof value.theme !== "string" || !isThemeChoice(value.theme)) {
+      throw new ConfigError(`${file}: theme must be one of ${THEME_CHOICES.join(", ")}`);
     }
-    theme = value.theme as ThemeName;
+    theme = value.theme;
   }
   return {
     modelOverrides,
@@ -156,8 +156,8 @@ export function saveAutoUpdate(configDir: string, enabled: boolean): boolean {
 }
 
 /** Saves the TUI theme preference (non-secret) in config.json. */
-export function saveTheme(configDir: string, theme: ThemeName): ThemeName {
-  if (!(THEME_NAMES as readonly string[]).includes(theme)) {
+export function saveTheme(configDir: string, theme: ThemeChoice): ThemeChoice {
+  if (!isThemeChoice(theme)) {
     throw new ConfigError(`invalid theme: ${String(theme)}`);
   }
   const existing = loadPreferences(configDir);

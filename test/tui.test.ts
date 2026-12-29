@@ -8,6 +8,8 @@ import type { SessionStore, SessionSummary, SessionWriter } from "../src/session
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { createStyle } from "../src/terminal/style.ts";
 import {
+  applyAutoTheme,
+  createAutoThemeScheduler,
   applySessionResume,
   applyTurnEvent,
   commandCompletions,
@@ -39,6 +41,7 @@ import {
   type TuiCommandAgent,
   type TuiCommandContext,
   type TuiFrameOptions,
+  type TuiHeaderInfo,
   type TuiItem,
 } from "../src/terminal/tui.ts";
 import { ProviderMenu } from "../src/terminal/provider-menu.ts";
@@ -2407,6 +2410,73 @@ test("runTuiCommand keeps the quota header when re-selecting opencode-go", async
   expect(h.ctx.info.usage).toBe("Go 5h 2% · 7d 38% · 30d 55% (stale)");
 });
 
+test("applyAutoTheme reconciles auto choice from appearance", () => {
+  const style = createStyle(false, false, "pink-night");
+  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(true);
+  expect(style.theme).toBe("sky-day");
+  expect(infoCopy.theme).toBe("sky-day");
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "light" })).toBe(false);
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "minimal", appearance: "dark" })).toBe(false);
+  expect(applyAutoTheme({ style, info: infoCopy, choice: "auto", appearance: "dark" })).toBe(true);
+  expect(style.theme).toBe("pink-night");
+  expect(infoCopy.theme).toBe("pink-night");
+});
+
+test("auto theme scheduler debounces, re-reads latest choice and cancels", () => {
+  const style = createStyle(false, false, "pink-night");
+  const infoCopy: TuiHeaderInfo = { ...info, model: "m" };
+  let choice: "auto" | "minimal" | "pink-night" | "sky-day" | undefined = "auto";
+  let appearance: "dark" | "light" = "light";
+  let pending: (() => void) | undefined;
+  let cleared = 0;
+  let changes = 0;
+  const scheduler = createAutoThemeScheduler({
+    getChoice: () => choice,
+    getAppearance: () => appearance,
+    style,
+    info: infoCopy,
+    onChanged: () => changes++,
+    delayMs: 5,
+    setTimeoutFn: (fn) => {
+      pending = fn;
+      return "handle";
+    },
+    clearTimeoutFn: () => {
+      cleared++;
+    },
+  });
+
+  scheduler.schedule();
+  scheduler.schedule();
+  expect(cleared).toBe(1);
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+  expect(infoCopy.theme).toBe("sky-day");
+  expect(changes).toBe(1);
+
+  // Choice changed to explicit before the debounce fires: never override it.
+  choice = "auto";
+  scheduler.schedule();
+  choice = "minimal";
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+  expect(changes).toBe(1);
+
+  // Explicit choice skips scheduling callbacks entirely when already applied.
+  choice = "pink-night";
+  appearance = "dark";
+  scheduler.schedule();
+  pending?.();
+  expect(style.theme).toBe("sky-day");
+
+  choice = "auto";
+  scheduler.schedule();
+  const clearedBeforeCancel = cleared;
+  scheduler.cancel();
+  expect(cleared).toBe(clearedBeforeCancel + 1);
+});
+
 test("runTuiCommand handles /theme listing, switching and validation", async () => {
   const h = makeCommandContext();
   const saved: string[] = [];
@@ -2415,7 +2485,7 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
   await runTuiCommand("/theme", h.ctx);
   expect(h.model.items.at(-1)).toMatchObject({ kind: "notice", title: "Theme" });
   expect(lastNoticeLines(h.model).join("\n")).toContain("current: minimal (SAGE · MINIMAL)");
-  expect(lastNoticeLines(h.model).join("\n")).toContain("pink-night, sky-day, minimal");
+  expect(lastNoticeLines(h.model).join("\n")).toContain("auto, pink-night, sky-day, minimal");
 
   await runTuiCommand("/theme pink-night", h.ctx);
   expect(h.ctx.style.theme).toBe("pink-night");
@@ -2426,13 +2496,20 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
   await runTuiCommand("/theme neon", h.ctx);
   expect(lastErrorMessage(h.model)).toContain("unknown theme: neon");
   await runTuiCommand("/theme sky day", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("usage: /theme [pink-night|sky-day|minimal]");
+  expect(lastErrorMessage(h.model)).toBe("usage: /theme [auto|pink-night|sky-day|minimal]");
 
   h.ctx.setThemePreference = () => {
     throw new Error("disk full");
   };
   await runTuiCommand("/theme sky-day", h.ctx);
-  expect(lastErrorMessage(h.model)).toBe("could not save theme: disk full");
+  expect(h.ctx.style.theme).toBe("sky-day");
+  expect(h.model.items.at(-1)).toMatchObject({
+    kind: "notice",
+    title: "Theme",
+    footer: "not saved: disk full",
+    tone: "warn",
+  });
+  expect(lastNoticeLines(h.model).join("\n")).toContain("theme set to sky-day (SAKURA · DAY)");
 
   const noHook = makeCommandContext();
   noHook.ctx.style = createStyle(false, false, "minimal");
@@ -2447,6 +2524,18 @@ test("runTuiCommand handles /theme listing, switching and validation", async () 
     kind: "notice",
     footer: "this run only (not persisted)",
   });
+
+  const auto = makeCommandContext();
+  auto.ctx.style = createStyle(false, false, "pink-night");
+  auto.ctx.getThemeChoice = () => "auto";
+  auto.ctx.systemAppearance = () => "light";
+  const autoSaved: string[] = [];
+  auto.ctx.setThemePreference = (theme) => autoSaved.push(theme);
+  await runTuiCommand("/theme auto", auto.ctx);
+  expect(auto.ctx.style.theme).toBe("sky-day");
+  expect(autoSaved).toEqual(["auto"]);
+  expect(lastNoticeLines(auto.model).join("\n")).toContain("theme set to auto → sky-day (SAKURA · DAY)");
+  expect((auto.info as { themeChoice?: string }).themeChoice).toBe("auto");
 });
 
 test("runTuiCommand /update runs the updater and toggles auto-update", async () => {

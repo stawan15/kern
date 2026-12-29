@@ -4,6 +4,17 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Added
+
+- System-following default theme: `auto` (new default) detects OS dark/light
+  appearance locally (macOS defaults, Windows registry, GNOME gsettings,
+  COLORFGBG fallback; `KERN_SYSTEM_THEME=dark|light` override) and resolves to
+  `pink-night` for dark or `sky-day` for light. `/theme auto` persists the
+  choice, `--theme auto` overrides one run, and auto re-resolves on terminal
+  resize; no network calls are made for detection.
+
 ## [0.3.2] - 2026-12-29
 
 Kern 0.3.2 replaces the hero mascot with a pixel cat and makes the KERN/HARNESS wordmark readable.

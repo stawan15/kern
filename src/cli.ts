@@ -26,7 +26,19 @@ import { SessionKeyStore } from "./session-keys.ts";
 import { configDir, ephemeralProviderSessionId, providerSessionId, secretsFromEnv, SessionStore, type SessionWriter } from "./session.ts";
 import { runHeadless } from "./terminal/headless.ts";
 import { runRepl, type ReplRuntime } from "./terminal/repl.ts";
-import { colorEnabled, createStyle, truecolorEnabled } from "./terminal/style.ts";
+import {
+  colorEnabled,
+  createStyle,
+  DEFAULT_THEME,
+  resolveThemeChoice,
+  truecolorEnabled,
+  type ThemeChoice,
+  type ThemeName,
+} from "./terminal/style.ts";
+import {
+  appearanceOverride,
+  detectSystemAppearance,
+} from "./terminal/system-theme.ts";
 import { formatBanner } from "./terminal/transcript.ts";
 import { runTui, shouldUseTui } from "./terminal/tui.ts";
 import type { Message } from "./types.ts";
@@ -57,6 +69,27 @@ export interface CliRuntimeHandle {
   runtime: ReplRuntime;
   effectiveEnv: () => Record<string, string | undefined>;
   sessionKeys: SessionKeyStore;
+}
+
+/**
+ * Resolves the startup theme without probing the OS for headless or
+ * non-interactive uncolored runs where the theme cannot be observed.
+ */
+export function resolveCliStartupTheme(
+  input: {
+    choice: ThemeChoice;
+    headless?: boolean;
+    wantsTui?: boolean;
+    colored?: boolean;
+    env?: Record<string, string | undefined>;
+  },
+  detect: typeof detectSystemAppearance = detectSystemAppearance,
+): ThemeName {
+  if (input.choice !== "auto") return input.choice;
+  if (input.headless) return DEFAULT_THEME;
+  const env = input.env ?? process.env;
+  if (!input.wantsTui && !input.colored && !appearanceOverride(env)) return DEFAULT_THEME;
+  return resolveThemeChoice("auto", detect(env));
 }
 
 /** Builds the TUI/REPL runtime and session-key wiring independently of main(). */
@@ -193,9 +226,13 @@ export function createCliRuntime(opts: CliRuntimeFactoryOptions): CliRuntimeHand
         ...(actionOptions?.onProgress ? { onProgress: actionOptions.onProgress } : {}),
       });
     },
+    getThemeChoice: () => cfg.theme,
+    systemAppearance: () => detectSystemAppearance(runtimeEnv),
     setThemePreference: (theme) => {
-      saveTheme(cfg.configDir, theme);
+      // Keep the in-memory selection in sync even if persisting fails; the
+      // command applies the theme for this run and reports the save error.
       cfg.theme = theme;
+      saveTheme(cfg.configDir, theme);
     },
     getAutoUpdate: () => loadPreferences(cfg.configDir).autoUpdate === true,
     autoUpdateEnvOverride: () => autoUpdateEnvOverride(runtimeEnv),
@@ -388,8 +425,16 @@ export async function main(argv: string[]): Promise<number> {
     });
 
     const truecolor = truecolorEnabled(process.env);
-    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor, cfg.theme);
-    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor, cfg.theme);
+    const resolvedTheme = resolveCliStartupTheme({
+      choice: cfg.theme,
+      headless: cfg.print !== undefined,
+      wantsTui,
+      colored:
+        colorEnabled(process.env, process.stdout) || colorEnabled(process.env, process.stderr),
+      env: runtimeEnv,
+    });
+    const stdoutStyle = createStyle(colorEnabled(process.env, process.stdout), truecolor, resolvedTheme);
+    const stderrStyle = createStyle(colorEnabled(process.env, process.stderr), truecolor, resolvedTheme);
 
     if (cfg.print !== undefined) {
       return await runHeadless({
@@ -442,7 +487,8 @@ export async function main(argv: string[]): Promise<number> {
           model: cfg.needsProviderSetup ? "not connected" : modelLabel(cfg.provider),
           mode: cfg.mode,
           cwd: cfg.cwd,
-          theme: cfg.theme,
+          theme: resolvedTheme,
+          themeChoice: cfg.theme,
           ...(cfg.effort ? { effort: cfg.effort } : {}),
         },
         runtime,

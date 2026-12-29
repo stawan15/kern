@@ -129,6 +129,8 @@ test("preferences persist the TUI theme and preserve other preferences", async (
     saveDefaultModel(dir, "openai", "gpt");
     saveAutoUpdate(dir, true);
     expect(saveTheme(dir, "sky-day")).toBe("sky-day");
+    expect(saveTheme(dir, "auto")).toBe("auto");
+    expect(saveTheme(dir, "sky-day")).toBe("sky-day");
     expect(loadPreferences(dir)).toEqual({
       modelOverrides: { openai: "gpt" },
       autoUpdate: true,

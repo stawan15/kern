@@ -403,7 +403,7 @@ describe("tool, receipt and banner lines", () => {
         "Commands:",
         "  /help    show this help",
         "  /mode    show or set mode: auto or plan",
-        "  /theme   switch theme: pink-night, sky-day or minimal",
+        "  /theme   switch theme: auto, pink-night, sky-day or minimal",
         "  /status  show mode, model, session, messages and context estimate",
         "  /diff    show files changed by write/edit this session",
         "  /export  export the transcript as markdown inside the workspace",

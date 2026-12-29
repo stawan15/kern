@@ -258,11 +258,12 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
 `--no-bash-sandbox`/`/sandbox off` keeps normal auto behavior available.
 
 ## CLI / TUI
-- Interactive TTY: full-screen alt-screen TUI; default `pink-night`/`sky-day`
-  sakura themes (pixel hero, rounded input, context bar, `/theme`) with the
-  original `minimal` editor theme still available
+- Interactive TTY: full-screen alt-screen TUI; default theme selection `auto`
+  follows system dark/light to `pink-night`/`sky-day` sakura themes (pixel cat
+  hero, rounded input, context bar, `/theme`) with the original `minimal`
+  editor theme still available
   (`src/terminal/tui.ts`):
-  - sakura themes (`pink-night` default, `sky-day` light): one-line top bar
+  - sakura themes (`auto` default: dark -> `pink-night`, light -> `sky-day`): one-line top bar
     (`>_ kern <version>` + `● SAKURA · NIGHT/DAY`), responsive pixel cat +
     `KERN HARNESS` hero with model/effort, cwd, tip and tagline (full at width
     >=79/rows >=16, medium cat+KERN at width >=55/rows >=13), compact fallback
@@ -301,7 +302,7 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `/compact` (summarize older turns via the
     current model, compact snapshot persisted; auto-compacts at 85% of a known
     context limit unless `KERN_AUTO_COMPACT=0`), `/effort [level]`,
-    `/theme [pink-night|sky-day|minimal]`, `/status` (mode/session/context estimate/usage summary), `/usage`
+    `/theme [auto|pink-night|sky-day|minimal]`, `/status` (mode/session/context estimate/usage summary), `/usage`
     (OpenCode Go quota detail), `/diff` (tracked write/edit changes),
     `/sessions` (keyboard overlay: resume, rename, delete saved sessions;
     active session protected), `/copy` (OSC 52), `/export [path]` (markdown
@@ -343,14 +344,18 @@ workspace/temp; unsafe/unavailable sandbox fails clearly, and
     `config.json` (0600 atomic)
   - retry/rate-limit waits shown in the footer; tool start/result status and
     local per-session token/turn/elapsed summary via `/status` with no telemetry
-  - palettes: `pink-night` (pink/plum dark), `sky-day` (blue/paper light) and
-    `minimal` (sage/slate) truecolor themes with 16-color fallback, full-line
-    theme backgrounds in truecolor, and `NO_COLOR` support
+  - palettes/theme selection: default `auto` follows system dark/light
+    appearance (local probes: macOS defaults, Windows registry, GNOME gsettings,
+    COLORFGBG fallback; `KERN_SYSTEM_THEME=dark|light` override) -> `pink-night`
+    (pink/plum dark) or `sky-day` (blue/paper light); explicit `pink-night`,
+    `sky-day` and `minimal` (sage/slate) also selectable. Truecolor with
+    16-color fallback, full-line theme backgrounds in truecolor, `NO_COLOR`
+    support; `/theme auto|...` saves choice, `--theme` overrides one run.
 - Plain scrollback REPL fallback for pipes/TTY with `--no-tui`:
   - startup: compact multi-line ASCII header with `>_` mark, version,
     tagline, model, mode and cwd, plus a key-hint line
   - prompt: `> ` with readline editing/history; `\` continuation;
-    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [name]`,
+    `/exit`, `/quit`, `/clear`, `/help`, `/mode [auto|plan]`, `/theme [auto|pink-night|sky-day|minimal]`,
     `/status`, `/diff`, `/export [path]`, `/undo [n]`, `/compact` local commands
     (sanitized dynamic values, Ctrl-C aborts a running compact/undo); retry
     waits visible

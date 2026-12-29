@@ -18,7 +18,8 @@ honest. This repository follows the workflow:
 - **Design:** interactive TTYs use a full-screen alt-screen TUI
   (`src/terminal/tui.ts`). The default `pink-night` and `sky-day` sakura themes
   render a responsive pixel-cat/KERN HARNESS hero, rounded input box, context
-  progress bar, and side-by-side edit/write diffs; `minimal` keeps the compact
+  progress bar, and side-by-side edit/write diffs; default theme selection `auto`
+  follows system dark/light (`pink-night` or `sky-day`), while `minimal` keeps the compact
   `>_` mark, thin hairline rules and sage/slate palette. Include a functional
   ASCII spinner while busy, truecolor palette with 16-color fallback, and
   redraw/reflow on resize/tiling. No decorative emoji, glow or third-party

@@ -5,7 +5,11 @@ import { HERO_CAT, PIXEL_FONT, renderHeroLines } from "../src/terminal/hero.ts";
 import {
   createStyle,
   DEFAULT_THEME,
+  DEFAULT_THEME_CHOICE,
+  parseThemeChoice,
   parseThemeName,
+  resolveThemeChoice,
+  THEME_CHOICES,
   THEME_NAMES,
   themeHasBackground,
   themeLabel,
@@ -65,7 +69,17 @@ function stripAnsi(value: string | undefined): string {
 
 test("theme parser, labels and palette switching", () => {
   expect(DEFAULT_THEME).toBe("pink-night");
+  expect(DEFAULT_THEME_CHOICE).toBe("auto");
   expect(THEME_NAMES).toEqual(["pink-night", "sky-day", "minimal"]);
+  expect(THEME_CHOICES).toEqual(["auto", "pink-night", "sky-day", "minimal"]);
+  expect(parseThemeChoice("auto")).toBe("auto");
+  expect(parseThemeChoice("system")).toBe("auto");
+  expect(parseThemeChoice("pink-night")).toBe("pink-night");
+  expect(parseThemeChoice("bogus")).toBeNull();
+  expect(resolveThemeChoice("auto", "dark")).toBe("pink-night");
+  expect(resolveThemeChoice("auto", "light")).toBe("sky-day");
+  expect(resolveThemeChoice("minimal", "dark")).toBe("minimal");
+  expect(resolveThemeChoice("minimal", "light")).toBe("minimal");
   expect(parseThemeName("pink-night")).toBe("pink-night");
   expect(parseThemeName("PINK")).toBe("pink-night");
   expect(parseThemeName("night")).toBe("pink-night");
