@@ -24,7 +24,7 @@ welcome when they keep it small, readable and honest.
   credential paths are blocked unless explicitly allowed. Do not weaken these
   without tests.
 - **TUI:** full-screen alt-screen terminal UI with sakura `pink-night` (default)
-  and `sky-day` themes (responsive pixel-whale/KERN HARNESS hero, rounded input
+  and `sky-day` themes (responsive pixel-cat/KERN HARNESS hero, rounded input
   box, context bar, side-by-side edit/write diffs) plus the original `minimal`
   theme; functional ASCII spinner, truecolor palette with 16-color fallback,
   and resize/tiling redraws. Headless, piped, `--no-tui` and `TERM=dumb` runs

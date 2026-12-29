@@ -449,7 +449,7 @@ line; `Ctrl-C` interrupts a turn and twice at an empty prompt exits.
 
 On an interactive TTY, Kern opens a full-screen alt-screen TUI. The default
 `pink-night` and light `sky-day` sakura themes render a one-line top bar
-(`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive pixel-whale
+(`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive pixel-cat
 and block `KERN HARNESS` hero, rounded input box, context progress bar and
 footer with model/effort/cache/mode/context; the original `minimal` theme keeps
 the compact `>_` header, quiet metadata line and thin-ruled input (sample
@@ -594,8 +594,8 @@ and shows a notice; set `KERN_AUTO_COMPACT=0` to disable auto-compaction.
 Compaction requests are explicit model calls using the active provider (no
 tools) and failures leave the conversation unchanged.
 
-The default TUI theme is `pink-night` (a pink/plum dark palette with blue pixel
-whale accents); `sky-day` is a bright blue/paper palette for light terminals and
+The default TUI theme is `pink-night` (a pink/plum dark palette with orange pixel
+cat accents); `sky-day` is a bright blue/paper palette for light terminals and
 `minimal` keeps the original restrained sage/slate editor. Switch with
 `/theme <name>` to save the non-secret `theme` in `config.json`, or
 `--theme <name>` to override for that run only (without overwriting the saved
@@ -633,9 +633,10 @@ With the `minimal` theme the compact editor layout looks like this:
 
 In the sakura themes (`pink-night`, `sky-day`) the TUI opens with a one-line
 top bar (`>_ kern <version>` and `● SAKURA · NIGHT`/`DAY`), a responsive hero
-with a pixel whale, block `KERN HARNESS` lettering, model/effort, cwd, help tip
-and tagline, then the transcript. On narrower or shorter terminals the hero
-collapses to a compact text header. The bottom has a rounded input box, a
+with a pixel cat, bold block `KERN HARNESS` lettering, model/effort, cwd, help
+tip and tagline, then the transcript. The full wordmark shows at width >=79
+cols and transcript rows >=16; medium terminals show the cat + `KERN` at width
+>=55 and rows >=13; narrower/shorter terminals use the compact text header. The bottom has a rounded input box, a
 context progress bar (used/limit tokens and percent when known) and a footer
 with model, effort, cache rate, mode and `ctx` percentage. Successful `edit` and
 `write` tool calls show a side-by-side diff card (old lines left, new lines

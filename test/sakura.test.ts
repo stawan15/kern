@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { displayWidth } from "../src/terminal/ansi.ts";
 import { renderSideBySideDiff } from "../src/terminal/diff-view.ts";
-import { renderHeroLines } from "../src/terminal/hero.ts";
+import { HERO_CAT, PIXEL_FONT, renderHeroLines } from "../src/terminal/hero.ts";
 import {
   createStyle,
   DEFAULT_THEME,
@@ -126,7 +126,7 @@ test("theme parser, labels and palette switching", () => {
   expect(style.pixel([7, 8, 9], [7, 8, 9])).toBe("\x1b[38;2;7;8;9m█\x1b[0m");
 });
 
-test("hero renders responsive pixel whale and KERN HARNESS blocks without overflow", () => {
+test("hero renders responsive pixel cat and readable KERN HARNESS blocks without overflow", () => {
   const pixelStyle = createStyle(true, true, "pink-night");
   const full = renderHeroLines(heroInfo, 100, pixelStyle, 40);
   const fullPlain = stripAnsi(full.join("\n"));
@@ -135,8 +135,10 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(fullPlain).toContain("/Users/you/kern");
   expect(fullPlain).toContain("Tip: type /help");
   expect(fullPlain).toMatch(/[▀▄█]/);
-  expect(full.join("\n")).toContain("38;2;91;140;255");
-  expect(full.join("\n")).toContain("38;2;235;244;255");
+  expect(full.join("\n")).toContain("38;2;255;166;102");
+  expect(full.join("\n")).toContain("38;2;255;196;140");
+  expect(full.join("\n")).toContain("38;2;255;244;224");
+  expect(full.join("\n")).toContain("255;140;170");
   expect(full.join("\n")).toContain("38;2;255;121;188");
   for (const line of full) expect(displayWidth(line)).toBeLessThanOrEqual(100);
 
@@ -156,8 +158,8 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
   expect(plainCompact.join("\n")).toContain(`KERN ${VERSION}`);
   expect(plainCompact.join("\n")).not.toContain("\x1b");
 
-  for (const width of [20, 40, 52, 58, 62, 80, 120]) {
-    for (const height of [5, 12, 16, 24, 32]) {
+  for (const width of [20, 40, 54, 55, 58, 62, 78, 79, 80, 120]) {
+    for (const height of [5, 12, 13, 15, 16, 24, 32]) {
       for (const style of [pixelStyle, plainStyle, createStyle(true, false, "pink-night")]) {
         for (const line of renderHeroLines(heroInfo, width, style, height)) {
           expect(displayWidth(line)).toBeLessThanOrEqual(width);
@@ -170,21 +172,41 @@ test("hero renders responsive pixel whale and KERN HARNESS blocks without overfl
     .join("\n");
   expect(day).toContain("38;2;45;94;197");
 
-  // Exact breakpoints: width 54/69 and available rows 12/14.
-  expect(stripAnsi(renderHeroLines(heroInfo, 53, pixelStyle, 40).join("\n"))).toContain(
+  // Art integrity: every glyph is 7x9, and the cat is a symmetric 20x16 sprite.
+  expect(Object.keys(PIXEL_FONT).sort()).toEqual(["A", "E", "H", "K", "N", "R", "S"]);
+  for (const glyph of Object.values(PIXEL_FONT)) {
+    expect(glyph).toHaveLength(9);
+    for (const row of glyph) {
+      expect(row).toHaveLength(7);
+      expect(row).toMatch(/^[#.]+$/);
+    }
+  }
+  expect(HERO_CAT).toHaveLength(16);
+  for (const row of HERO_CAT) {
+    expect(row).toHaveLength(20);
+    expect(row).toBe([...row].reverse().join(""));
+  }
+  // N keeps a continuous right stem (no transparent notch at row 5).
+  expect(PIXEL_FONT.N?.[5]).toBe("##..###");
+
+  // Exact breakpoints: medium at width 55/rows 13, full at width 79/rows 16.
+  expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 40).join("\n"))).toContain(
     `KERN ${VERSION}`,
   );
-  expect(stripAnsi(renderHeroLines(heroInfo, 54, pixelStyle, 12).join("\n"))).toMatch(
+  expect(stripAnsi(renderHeroLines(heroInfo, 55, pixelStyle, 13).join("\n"))).toMatch(
     /[▀▄█]/,
   );
-  expect(stripAnsi(renderHeroLines(heroInfo, 69, pixelStyle, 13).join("\n"))).not.toContain(
-    "HARNESS",
-  );
-  const fullAtBreakpoint = renderHeroLines(heroInfo, 69, pixelStyle, 14);
+  const mediumWidth = renderHeroLines(heroInfo, 78, pixelStyle, 40);
+  const fullAtBreakpoint = renderHeroLines(heroInfo, 79, pixelStyle, 16);
+  expect(mediumWidth).toHaveLength(13);
+  expect(fullAtBreakpoint).toHaveLength(16);
+  expect(fullAtBreakpoint.length).toBeGreaterThan(mediumWidth.length);
+  for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(79);
+  const mediumRows = renderHeroLines(heroInfo, 100, pixelStyle, 15);
+  expect(full.length).toBeGreaterThan(mediumRows.length);
   expect(fullAtBreakpoint.length).toBeGreaterThan(
-    renderHeroLines(heroInfo, 69, pixelStyle, 13).length,
+    renderHeroLines(heroInfo, 79, pixelStyle, 15).length,
   );
-  for (const line of fullAtBreakpoint) expect(displayWidth(line)).toBeLessThanOrEqual(69);
 
   // 16-color/plain fallback never emits half-block art, and minimal (no bg) stays compact.
   const sixteen = createStyle(true, false, "pink-night");

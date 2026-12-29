@@ -4,6 +4,16 @@ All notable changes to Kern are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+### Changed
+
+- Replaced the hero whale with an orange pixel cat (cream belly, pink nose,
+  dark eyes) and switched the wordmark to a bold 7x9 pixel font for readable
+  `KERN` / `HARNESS` lettering. Full wordmark shows at width >=79 cols and
+  transcript rows >=16; medium cat + `KERN` shows at width >=55 and rows >=13;
+  otherwise the clean compact header is used.
+
 ## [0.3.1] - 2026-12-29
 
 Kern 0.3.1 fixes the sakura TUI hero pixel art and context bar edge cases.
